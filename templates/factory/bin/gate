@@ -8,7 +8,9 @@
 3. Fails if the branch modified or deleted any file matching
    config.protected_paths (fnmatch globs, relative to the repo root).
 4. Runs the MAIN checkout's factory/checks.sh with cwd=<worktree>, so a branch
-   can't edit the checks it is judged by.
+   can't edit the checks it is judged by. checks.sh inherits FACTORY_JOB_ID
+   from `job next`, so it can call `factory/bin/job progress "$FACTORY_JOB_ID"
+   --text ... --url ...` to say what it is waiting on (e.g. a CI run).
 
 Writes <out.md> (## Summary + Result line) and <out>.log (full output).
 Prints one line "PASS" or "FAIL <reason>"; exit 0 on PASS, 1 on FAIL.

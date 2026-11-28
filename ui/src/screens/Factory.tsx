@@ -5,11 +5,12 @@ import { useLive } from "../data/live.tsx";
 import type { ApiJob } from "../shared/contract.ts";
 import { FLOW_STAGES } from "../shared/contract.ts";
 import {
-  DAY, PHASES, YOUR_MOVE, attentionItems, attentionKind, attentionReason, duration, gateFailStreak, isActive, lastWrite,
-  medianMerged, openSpend, phaseOf, runState, spend7d, throughput7d, ts, usd,
+  DAY, PHASES, YOUR_MOVE, attentionItems, attentionKind, attentionReason, countKinds, duration, freshProgress, gateFailStreak,
+  isActive, lastWrite, medianMerged, moveSplit, openSpend, phaseOf, progressLabel, runLabel, runState, spend7d, throughput7d,
+  ts, usd, workingJobs,
 } from "../shared/derive.ts";
 import { DecisionCards, SectionTitle, WatchList } from "../components/attention.tsx";
-import { Ago, Badge, Kpi, Pips, ReviewerChip, RiskMeter, RunBadge, StageBadge, StageTag } from "../components/ui.tsx";
+import { Ago, Badge, Kpi, Pips, ProgressLink, ReviewerChip, RiskMeter, RunBadge, StageBadge, StageTag } from "../components/ui.tsx";
 import { NotFound, Spinner } from "../components/states.tsx";
 
 export default function Factory(props: RouteSectionProps) {
@@ -25,6 +26,13 @@ export default function Factory(props: RouteSectionProps) {
   const done = createMemo(() => (f()?.jobs ?? []).filter((j) => (j.stage === "merged" || j.stage === "rejected") && live.now() - ts(j.stage_entered_at) < 7 * DAY)
     .sort((a, b) => ts(b.stage_entered_at) - ts(a.stage_entered_at)));
   const state = createMemo(() => (f() ? runState(f()!, live.now()) : "idle"));
+  const label = createMemo(() => (f() && state() === "running" ? runLabel(f()!, live.now()) : ""));
+  // The gate's CI link, when exactly one job is working and it gave one.
+  const detail = createMemo(() => {
+    const w = f() && state() === "running" ? workingJobs(f()!, live.now()) : [];
+    return w.length === 1 ? w[0].progress?.detail : undefined;
+  });
+  const blocked = createMemo(() => countKinds(mine()).blocked);
   const tp = createMemo(() => throughput7d(f()?.jobs ?? [], live.now()));
   const median = createMemo(() => medianMerged(f()?.jobs ?? [], live.now()));
   const slots = () => f()?.config?.concurrency ?? f()?.run?.concurrency;
@@ -38,7 +46,8 @@ export default function Factory(props: RouteSectionProps) {
         <div class="head">
           <div>
             <div style={{ display: "flex", "align-items": "center", gap: "12px", "flex-wrap": "wrap" }}>
-              <h1>{f()!.name}</h1><RunBadge state={state()} />
+              <h1>{f()!.name}</h1><RunBadge state={state()} label={label()} />
+              <Show when={detail()?.url}><ProgressLink url={detail()!.url} text={detail()!.text} /></Show>
             </div>
             <div class="sub">
               <span class="mono">{f()!.displayPath}</span>
@@ -73,7 +82,7 @@ export default function Factory(props: RouteSectionProps) {
           </Show>
 
           <section class="kpis" aria-label={`${f()!.name} totals`}>
-            <Kpi tone={mine().length ? "attn" : undefined} label="Your move" value={mine().length} sub={mine().length ? mine().map((m) => m.reason.toLowerCase()).join(", ") : "nothing blocked"} delay={1} />
+            <Kpi tone={blocked() ? "attn" : mine().length ? "ok" : undefined} label="Your move" value={mine().length} sub={moveSplit(mine())} delay={1} />
             <Kpi tone={watch().length ? "warn" : undefined} label="Watch" value={watch().length} sub="gate failing · author asked" delay={2} />
             <Kpi tone="run" label="In flight" value={<>{active()}<Show when={slots()}><span class="faint" style={{ "font-size": "20px" }}> / {slots()}</span></Show></>} sub={state() === "running" ? "slots busy" : "not running"} delay={3} />
             <Kpi tone="ok" label="Merged · 7 days" value={tp().merged} sub={`${tp().rejected} rejected${median() ? ` · median ${duration(median()!.ms)}` : ""}`} delay={4} />
@@ -81,7 +90,7 @@ export default function Factory(props: RouteSectionProps) {
           </section>
 
           <Show when={mine().length}>
-            <section aria-labelledby="fymH"><SectionTitle id="fymH" title="Your move" count={mine().length} tone="attn" /><DecisionCards items={mine()} showFactory={false} /></section>
+            <section aria-labelledby="fymH"><SectionTitle id="fymH" title="Your move" count={mine().length} tone={blocked() ? "attn" : "ok"} /><DecisionCards items={mine()} showFactory={false} /></section>
           </Show>
           <Show when={watch().length}>
             <section aria-labelledby="fwH"><SectionTitle id="fwH" title="Watch" count={watch().length} tone="warn" /><WatchList items={watch()} showFactory={false} /></section>
@@ -101,7 +110,7 @@ export default function Factory(props: RouteSectionProps) {
                   {(p) => {
                     const jobs = () => open().filter((j) => phaseOf(j.stage) === p.key);
                     return (
-                      <section class={`col ${p.key === "you" && jobs().length ? "attn" : ""}`} aria-label={`${p.name}, ${jobs().length} jobs`}>
+                      <section class={`col ${p.key === "you" && jobs().some((j) => attentionKind(j) !== "ready-for-approval") ? "attn" : ""}`} aria-label={`${p.name}, ${jobs().length} jobs`}>
                         <div class="col-head"><div><h3>{p.name}</h3><div class="sub">{p.sub}</div></div><span class="n">{jobs().length}</span></div>
                         <For each={jobs()} keyed={(j) => j.id} fallback={<div class="faint col-empty">Nothing here</div>}>
                           {(j) => <JobCard job={j()} factory={f()!.name} />}
@@ -160,7 +169,9 @@ function liveVerdict(j: ApiJob, reviewer: string): string | null {
 export function JobCard(props: { job: ApiJob; factory: string }) {
   const live = useLive();
   const kind = () => attentionKind(props.job);
-  const flag = () => (kind() === "max-rounds" || kind() === "escalated" ? "attn" : kind() ? "warn" : "");
+  const ready = () => kind() === "ready-for-approval";
+  const flag = () => (kind() === "max-rounds" || kind() === "escalated" ? "attn" : ready() ? "ok" : kind() ? "warn" : "");
+  const working = () => (freshProgress(props.job, live.now()) ? progressLabel(props.job) : "");
   const progress = () => {
     const i = FLOW_STAGES.indexOf(props.job.stage);
     return i < 0 ? null : Math.round(((i + 0.5) / FLOW_STAGES.length) * 100);
@@ -168,7 +179,7 @@ export function JobCard(props: { job: ApiJob; factory: string }) {
   return (
     <a class={`jcard ${flag()}`} href={jobHref(props.factory, props.job.id)}>
       <div class="top">
-        <StageTag stage={props.job.stage} stuck={gateFailStreak(props.job) >= 2} />
+        <StageTag stage={props.job.stage} stuck={gateFailStreak(props.job) >= 2} ready={ready()} />
         <span class="mono">{props.job.id}</span><span class="spacer" /><RiskMeter risk={props.job.risk} />
       </div>
       <div class="ttl">{props.job.title}</div>
@@ -177,7 +188,10 @@ export function JobCard(props: { job: ApiJob; factory: string }) {
         <div class="row"><For each={props.job.reviewers}>{(r) => <ReviewerChip name={r.name} model={r.model} state={liveVerdict(props.job, r.name)} />}</For></div>
       </Show>
       <Show when={kind()}>
-        <div class={`flag ${flag()}`}>{flag() === "attn" ? "▲" : kind() === "needs-info" ? "?" : "◆"} {attentionReason(props.job, kind()!)}</div>
+        <div class={`flag ${flag()}`}>{flag() === "attn" ? "▲" : ready() ? "✓" : kind() === "needs-info" ? "?" : "◆"} {attentionReason(props.job, kind()!)}</div>
+      </Show>
+      <Show when={working()}>
+        <div class="working"><span class="ping run" aria-hidden="true" />{working()}</div>
       </Show>
       <Show when={progress() != null && isActive(props.job.stage)}>
         <div class="progress" title={`Pipeline position: ${props.job.stage}`} aria-hidden="true"><i style={{ width: `${progress()}%` }} /></div>

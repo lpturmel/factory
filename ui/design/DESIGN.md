@@ -24,7 +24,7 @@ Principles:
 - **Readable at a glance.**
   - 14 px body, with big display numerals for the counts that matter.
   - One status color per meaning, used the same way on badges, rails, cards and charts.
-  - Status is always glyph + word, never color alone: ▲ blocked, ◆ stuck, ? waiting on author, ● running, ✓ merged/pass, ✕ error/fail, ■ stopped, ○ idle.
+  - Status is always glyph + word, never color alone: ▲ blocked, ✓ ready for your approval (mint), ◆ stuck, ? waiting on author, ● running, ✓ merged/pass, ✕ error/fail, ■ stopped, ○ idle.
 - **Alive, not busy.** Motion signals state and draws the eye, and the design leans flashy (owner's request):
   - **Live things move:** ping dots and running stripes.
   - **Blocked things breathe:** glowing borders and a pulsing count.
@@ -44,7 +44,7 @@ All factories                      /                       registry.json + every
 ```
 
 - **Navigation** is a breadcrumb in the top bar (`All / tidepool / local-dash-cooldown`). There is no sidebar, because the hierarchy is only three levels deep.
-- **The top bar's "▲ N blocked on you" pill** counts the global "Your move" items and links to the overview from any page.
+- **The top bar's "▲ N blocked on you" pill** counts the global blocked "Your move" items (not the ones only ready for approval) and links to the overview from any page.
 - **Routing** uses `@solidjs/router` with browser history; the local server falls back to `index.html` (§8). `hashHistory()` is the documented alternative if the app ever runs from `file://` or a desktop shell.
 - **Route parameters:** `<name>` is the registry `name`, which is unique. `<job-id>` is the folder name (`gh-142`, `local-dash-cooldown`).
 
@@ -66,22 +66,23 @@ From top to bottom:
 
 1. **Head.** "All factories" (30 px display) and a muted line: "5 registered · 2 running · 7 jobs in flight", plus the registry path in mono.
 2. **KPI row**, five tiles. Each has a 3 px top rule in its status color and a 36 px display numeral:
-   - **Your move** (coral, glowing): blocked count
+   - **Your move** (coral, glowing; mint when every item is only ready for approval): count, with the sub-line "N blocked · M ready to approve"
    - **Watch** (amber): stuck or waiting
    - **In flight** (cyan): across running factories
    - **Merged · 7 days** (mint): with the rejected count
    - **Spend · 7 days** (neutral): API-equivalent
-3. **Your move.** A section title with a filled coral count, then **decision cards** in a 3-column grid, one per blocked item, oldest first. Ranking: unreadable, then max-rounds, then escalated. Each card:
-   - **Border:** 1.5 px, a slowly rotating coral glow.
-   - **Contents:** badge (`▲ Max rounds 3/3`, `▲ Escalated`, `✕ Unreadable`), factory, job id, title (18 px display), then **the question** in a coral-tinted box (15 px).
-   - **Footer:** time waiting and cost, plus a filled primary action ("Decide →", "Review PR #388 →", "Open factory →").
+3. **Your move.** A section title with a filled coral count, then **decision cards** in a 3-column grid, one per item, oldest first. Ranking: unreadable, then max-rounds, then escalated, then ready for approval. The count is coral while anything is blocked, mint otherwise. Each card:
+   - **Border:** 1.5 px, a slowly rotating coral glow. A **ready for approval** card (gate and every reviewer passed, the approver escalated only for a sign-off) has a still mint border instead.
+   - **Contents:** badge (`▲ Max rounds 3/3`, `▲ Escalated`, `✓ Ready for your approval`, `✕ Unreadable`), factory, job id, title (18 px display), then **the question** in a coral-tinted box (mint for ready cards, 15 px).
+   - **Footer:** time waiting and cost, plus a filled primary action ("Decide →", "Review PR #388 →", "Approve →", "Open factory →"). Ready cards copy `/factory approve <id>`.
    - **Command:** the exact command, in a mono "command chip" below the footer.
 4. **Watch.** An amber-outlined list with one row per item: badge (`◆ Gate 3× fail`, `? Needs info`), factory · id · title, one line of reason, and on the right the time, cost and next step ("Watch round 3/4 →").
 5. **Factories table.** Columns:
    - **Factory:** a 4 px status rail, name (17 px display), a kind chip (game, web, ops, tool), and the path and backlog.
    - **Status:** badge plus a sub-line, e.g. "3 of 3 slots · last write 4s ago" or "2 open jobs · quiet for 3d".
    - **Pipeline now:** the pipeline strip (§5): 4 segments (you · queue · build · review). A filled coral segment pulses when something needs you, amber means stuck, and cyan stripes move where jobs are running. A labelled legend sits under it, and an `aria-label` reads out the counts.
-   - **Waiting on you:** count badges (▲ 1, ◆ 2).
+   - **Waiting on you:** count badges (▲ 1 blocked, ✓ 1 ready, ◆ 2 watch). The status rail is coral only for blocked items; a factory waiting only on sign-offs keeps its run colour.
+   - **Status** reads what a running factory waits on, from `progress.json`: "Building · round 2 · builder", "Gating · E2E run", "Reviewing", or "Running · 3 working" when several jobs are busy.
    - **Merged 7d:** sparkline plus a 22 px numeral.
    - **Spend 7d:** 22 px numeral.
    - **Last activity.**
@@ -90,7 +91,7 @@ From top to bottom:
 
 ### 3.3 One factory: artboard "One factory: tidepool"
 
-1. **Head.** The name, a running badge with a ping dot, and a kind chip. Sub-line: path, backlog, merge mode, slots, last write.
+1. **Head.** The name, a running badge with a ping dot that names what it waits on ("Building · round 2 · builder"), a "↗" link to the CI run when the gate gave one, and a kind chip. Sub-line: path, backlog, merge mode, slots, last write.
 2. **Stopped or idle banner** (only when not running). The violet stopped banner is drawn in the "States" artboard.
 3. **KPI row:** Your move · Watch · In flight (n / concurrency) · Merged 7 days (with the median job time) · Spend 7 days (with spend on open jobs).
 4. **Pipeline board: 4 phase columns, grouped by who acts next** (the contract's suggested grouping):
@@ -104,13 +105,14 @@ From top to bottom:
 
    - Each column header shows its stages and a big count. An empty column shows "Nothing here".
    - **Job card:**
-     - A **stage tag** (a cyan running stage carries a light sweep; needs-human is solid coral; needs-info is amber).
+     - A **stage tag** (a cyan running stage carries a light sweep; needs-human is solid coral, or mint when the job is only ready for approval; needs-info is amber).
+     - A cyan "● Building · round 2 · builder" line while the job's `progress.json` is fresh.
      - The id, a risk meter (1–3 bars + word), the title (16 px display), and surface chips.
      - Reviewer chips with model, each with a verdict dot: mint pass, amber changes, cyan blinking running.
-     - A flag line when it needs attention ("▲ Max rounds reached: decide the cooldown", "◆ Gate failed 3× in a row").
+     - A flag line when it needs attention ("▲ Max rounds reached: decide the cooldown", "◆ Gate failed 3× in a row", "✓ Ready for your approval").
      - A thin **progress bar** while in an active stage.
      - A footer with round pips (the last one coral at max), `R2/3`, ⏱ elapsed and cost.
-   - Attention cards glow (coral ring, or amber for stuck) and lift on hover.
+   - Attention cards glow (coral ring, amber for stuck, a quiet mint ring for ready for approval) and lift on hover. The "Needs you" column is tinted coral only while it holds a blocked job.
 5. **Done table**, last 7 days: job, title, result badge, rounds, took, cost, when.
 
 The 4-column board replaces the earlier 9-lane board. Lanes were mostly empty, and the stage still shows as the card's tag. A table view of open jobs stays available as a toggle in the app; it isn't drawn on the canvas.
@@ -127,6 +129,7 @@ The 4-column board replaces the earlier 9-lane board. Lanes were mostly empty, a
    - Title: the reason in plain words ("Max rounds reached. Your call on the cooldown.").
    - The question, with the options in bold.
    - The command chips to run (`/factory feedback … "…"` runs round n+1, `/factory reject … "reason"`).
+   - **Ready for approval** takes a calm variant instead: a mint-tinted panel with a still "✓" tile, "Ready for your approval", the approver's question, "Review PR #n ↗", and `/factory approve <id>` before the feedback chip. The flow's current node reads "ready to approve" in mint.
 3. **Pipeline flow.** Eight round nodes joined by edges:
    - Done nodes are mint with ✓; mint edges carry a travelling light.
    - The current node is coral with a pulsing ring, labelled "needs you" when blocked.
@@ -274,7 +277,7 @@ Every component is a Solid function component styled with the classes in [`fd.cs
 | `ThemeToggle` | `.theme-btn` | `<button>` | system / light / dark |
 | `KpiTile` | `.kpi` + `attn`/`warn`/`run`/`ok` | `<div>` in `role="group"` | top-rule color, glowing when attn |
 | `SectionTitle` | `.sec-title` `.count` | `<h2>` | count filled coral / amber |
-| `DecisionCard` | `.decision` > `.in`, `.q`, `.go`, `.cmd` | `<article>` + `<a>` | max-rounds / escalated / unreadable |
+| `DecisionCard` | `.decision` (`.ok` for ready) > `.in`, `.q`, `.go`, `.cmd` | `<article>` + `<a>` | max-rounds / escalated / ready-for-approval / unreadable |
 | `WatchList` / `WatchRow` | `.watch` `.watch-row` | `<a>` rows | gate streak / needs-info |
 | `FactoryTable` → `FactoryCard` (phone) | `.ftable` `.fname` `.rail` | `<table>` / `<a>` | rail: attn / stale / line |
 | `PipelineStrip` | `.pstrip` `.pseg` + `on-attn`/`on-warn`/`on-run` | `<div aria-label>` | per segment |
@@ -286,7 +289,7 @@ Every component is a Solid function component styled with the classes in [`fd.cs
 | `PhaseColumn` | `.col` (+ `attn`) `.col-head` | `<section>` | tinted when Needs you has jobs |
 | `JobCard` | `.jcard` (+ `attn`/`warn`), `.stage-tag`, `.progress`, `.pips` | `<a>` | glow ring, hover lift |
 | `ViewToggle` | (app) | 2 × `<button aria-pressed>` | Board / Table |
-| `DecisionBanner` | `.banner.attn` `.siren` | `<section>` | blocked only |
+| `DecisionBanner` | `.banner.attn` `.siren` (`.banner.ok` `.seal` for ready-for-approval) | `<section>` | your move only |
 | `StateBanner` | `.banner.stale` / `.banner.attn` | `<section role="status"/"alert">` | stopped / read error |
 | `PipelineFlow` | `.flow` `.node` `.edge` | `<nav>` | node done / cur / future; edge done |
 | `RoundGroup` | `.round` | `<details>`/`<summary>` | folded / open |
@@ -319,7 +322,7 @@ Every component is a Solid function component styled with the classes in [`fd.cs
 
 **Stale (factory stopped).** Show the violet banner, a violet rail and a "■ Stopped" badge. Cards stay readable, dimmed to 85 %.
 
-**Attention ranking.** Unreadable, then max-rounds, then escalated, then gate streak, then needs-info; ties go to the oldest `stage_entered_at`.
+**Attention ranking.** Unreadable, then max-rounds, then escalated, then ready for approval, then gate streak, then needs-info; ties go to the oldest `stage_entered_at`. The first three are **blocked** (`BLOCKED_KINDS`); ready for approval is still "your move" but is counted apart ("N blocked · M ready to approve") and never turns a rail, column or the top-bar pill coral.
 
 **Folded rounds.** Every finished round folds to one line, and the newest round is open. The one-line takeaway is the first Summary bullet of the deciding file (the review that asked for CHANGES, or the failing gate).
 
@@ -524,10 +527,11 @@ export const Router = createRouter({
 
 | Function | From the contract | Rule |
 |---|---|---|
-| `attentionKind(job)` | `stage`, `waiting_on`, `note`, `verdicts`, `round`, `max_rounds` | `needs-human` and `round >= max_rounds` and the last verdict was CHANGES or FAIL → `max-rounds`. `needs-human` and `verdicts.approve[round] === "ESCALATE"` → `escalated`. Any other `needs-human` → `escalated`, with `note` as the reason (e.g. a merge problem). `needs-info` → `needs-info`. A gate streak of 2 or more while active → `gate`. |
+| `attentionKind(job)` | `stage`, `waiting_on`, `note`, `verdicts`, `round`, `max_rounds` | `needs-human` and `round >= max_rounds` and the last verdict was CHANGES or FAIL → `max-rounds`. `needs-human`, `verdicts.approve[round] === "ESCALATE"`, `verdicts.gate[round] === "PASS"` and at least one `verdicts.review[round]` entry, all `PASS` → `ready-for-approval`. Otherwise `needs-human` and `verdicts.approve[round] === "ESCALATE"` → `escalated`. Any other `needs-human` → `escalated`, with `note` as the reason (e.g. a merge problem). `needs-info` → `needs-info`. A gate streak of 2 or more while active → `gate`. |
 | `gateFailStreak(job)` | `verdicts.gate` | Number of consecutive `FAIL` at the highest rounds. |
 | `attentionQuestion(job, files)` | Summary of `approve-<round>.md` (escalated); `note` + the last CHANGES reviewer's Summary (max-rounds); Summary of `intake.md` (needs-info); Summary of `gate-<round>.md` (gate) | The quoted line in attention rows. The overview needs it for every attention job, so the reader includes `attention: { question }` in `/api/factories/:name` for jobs in an attention state. |
-| `runState(factory)` | `job.updated_at`, `stage` | See open question Q1. Interim: **running** if any active-stage job has `updated_at` within 15 min. **Stopped** if active-stage jobs exist but none was updated in 15 min. **Idle** if there are no active-stage jobs. **Error** if unreadable. |
+| `runState(factory)` | `job.updated_at`, `stage`, `job.progress` | **Error** if unreadable. **Running** with a fresh `run.json` heartbeat, or when any active-stage job has a fresh `progress.json` (`freshProgress`: its `stage` is the job's, now < `until`, and `heartbeat_at` is under 3 h old), however old `updated_at` is. Otherwise as before: **idle** with no active-stage jobs, **running** if one was updated within 15 min, else **stopped**. |
+| `progressLabel(job)` / `runLabel(factory)` | `job.progress` | "Building · round N · builder", "Gating · <detail text>", "Reviewing", or "<Stage> · <agent>". `runLabel` is the one working job's label, or "Running · N working". A `detail.url` renders as a link only if its protocol is `http:`/`https:`. |
 | `throughput7d` | `history[]` entries with `stage: "merged"` | Count per day for 7 days (sparkline), plus a total. |
 | `spend7d` | `cost.usd` of jobs whose `updated_at` falls in the window | Approximate: the contract has no per-day cost. |
 | `stageDurations(job)` | `history[]` | Gaps between consecutive entries; the current stage runs to now. |
@@ -558,7 +562,7 @@ The contract arrived during the design pass, and the mockup was revised to match
 
 Remaining assumptions the contract does not settle:
 
-1. **Run state and heartbeat.** The contract has no "factory is running" signal, so stopped versus idle versus running is inferred from `updated_at` (§8.6). This was requested from the factory session (Q1).
+1. **Run state and heartbeat.** Resolved (Q1): `factory/bin/job` writes a per-job `factory/jobs/<id>/progress.json` while agents or the gate run, and the reader attaches it to each job as `progress`. Without one, stopped versus idle versus running is still inferred from `updated_at` (§8.7).
 2. **Model per fixed agent** comes from `job.models` (e.g. `builder: opus`), and per reviewer from `reviewers[].model`. The aliases are shown, not `model_id`.
 3. **Escalation question text** is in the Summary of `approve-<round>.md`. The contract doesn't define a dedicated question field.
 4. **7-day spend** is approximate (whole-job cost attributed to `updated_at`).
@@ -594,7 +598,7 @@ Open recommendations:
 
 ### Product and contract (for the owner or the factory session)
 
-- **Q1. Run state.** Can the orchestrator write `factory/run.json` (`{pid, started_at, heartbeat_at, concurrency}`), refreshed every 30 s while `/factory run` is active? Without it, "stopped" is a guess from `updated_at`. (A note asking for this was left for the factory session in the shared notes folder.)
+- **Q1. Run state.** Resolved with a per-job `progress.json` instead of one `factory/run.json` (it works with concurrency above 1 and needs no timer): `job` writes it when it prints SPAWN (60 min deadline) or runs the gate (`gate_timeout_sec` + 5 min), `job check` and the builder's stop hook refresh it, and `checks.sh` can add a CI link with `job progress`. See docs/state-contract.md. A dead run reads as stopped at most about an hour after its last refresh. `run.json` is still read if something writes it.
 - **Q2. Throughput and spend history.** Should merged and rejected jobs be kept, or summarized, so 7-day and 30-day numbers survive job-folder cleanup? Does the factory ever delete job folders?
 - **Q3. Gate streak threshold.** Is "failing repeatedly" two consecutive FAILs (the mockup) or three?
 - **Q4. Reader process.** The design uses a localhost-only, read-only Node reader (§8.3). Is that acceptable, or should the dashboard ship as a desktop shell (e.g. Tauri or Electron, with `hashHistory()`) instead?

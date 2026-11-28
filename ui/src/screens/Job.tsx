@@ -92,7 +92,7 @@ function JobView(props: { detail: ApiJobDetail; onOpen: (name: string) => void }
       <div class="head">
         <div style={{ flex: "1 1 600px", "min-width": "0" }}>
           <div style={{ display: "flex", "flex-wrap": "wrap", "align-items": "center", gap: "10px" }}>
-            <span class="mono faint">{j().id}</span><StageTag stage={j().stage} /><RiskMeter risk={j().risk} />
+            <span class="mono faint">{j().id}</span><StageTag stage={j().stage} ready={kind() === "ready-for-approval"} /><RiskMeter risk={j().risk} />
             <For each={j().surfaces}>{(s) => <span class="chip">{s}</span>}</For>
           </div>
           <h1 style={{ "margin-top": "8px" }}>{j().title}</h1>
@@ -123,6 +123,7 @@ function JobView(props: { detail: ApiJobDetail; onOpen: (name: string) => void }
             </div>
           </section>
         }>
+          <Show when={kind() === "ready-for-approval"} fallback={
           <section class="banner attn" aria-labelledby="decH">
             <div class="siren" aria-hidden="true">!</div>
             <div style={{ display: "flex", "flex-direction": "column", gap: "10px", "min-width": "0" }}>
@@ -135,6 +136,21 @@ function JobView(props: { detail: ApiJobDetail; onOpen: (name: string) => void }
               </div>
             </div>
           </section>
+          }>
+            <section class="banner ok" aria-labelledby="decH">
+              <div class="seal" aria-hidden="true">✓</div>
+              <div style={{ display: "flex", "flex-direction": "column", gap: "10px", "min-width": "0" }}>
+                <div class="big" id="decH">Ready for your approval</div>
+                <div class="muted">Gate passed and every reviewer passed in round {j().round}. The approver asked for a human sign-off.</div>
+                <For each={question()}>{(q, i) => <div style={{ "font-size": i() === 0 ? "15.5px" : "14px", color: i() === 0 ? "var(--text)" : "var(--muted)" }}>{q}</div>}</For>
+                <div style={{ display: "flex", "flex-wrap": "wrap", gap: "10px", "align-items": "center" }}>
+                  <Show when={j().pr}><a class="go" href={j().pr!.url} target="_blank" rel="noreferrer">Review PR #{j().pr!.number} ↗</a></Show>
+                  <CopyButton text={`/factory approve ${j().id}`} /><span class="muted">merges it, or</span>
+                  <CopyButton text={`/factory feedback ${j().id} "…"`} />
+                </div>
+              </div>
+            </section>
+          </Show>
         </Show>
       </Show>
 
@@ -344,7 +360,11 @@ function Flow(props: { job: JobJson }) {
   let box!: HTMLElement;
   const cur = createMemo(() => {
     const s = props.job.stage;
-    if (s === "needs-human") return { idx: FLOW_STAGES.indexOf("approve"), label: "needs you", tone: "attn" };
+    if (s === "needs-human") {
+      return attentionKind(props.job) === "ready-for-approval"
+        ? { idx: FLOW_STAGES.indexOf("approve"), label: "ready to approve", tone: "ready" }
+        : { idx: FLOW_STAGES.indexOf("approve"), label: "needs you", tone: "attn" };
+    }
     if (s === "needs-info") return { idx: 0, label: "needs info", tone: "warn" };
     if (s === "rejected") {
       const prev = [...props.job.history].reverse().find((h) => FLOW_STAGES.includes(h.stage));
@@ -365,7 +385,7 @@ function Flow(props: { job: JobJson }) {
             <>
               <Show when={i() > 0}><span class={`edge ${i() <= cur().idx ? "done" : ""}`} aria-hidden="true" /></Show>
               <div class={`node ${state()} ${state() === "cur" ? `t-${cur().tone}` : ""}`} aria-current={state() === "cur" ? "step" : undefined}>
-                <span class="c">{state() === "done" ? "✓" : state() === "cur" ? (cur().tone === "attn" ? "▲" : cur().tone === "warn" ? "?" : cur().tone === "mute" ? "✕" : "●") : i() + 1}</span>
+                <span class="c">{state() === "done" ? "✓" : state() === "cur" ? (cur().tone === "attn" ? "▲" : cur().tone === "ready" ? "✓" : cur().tone === "warn" ? "?" : cur().tone === "mute" ? "✕" : "●") : i() + 1}</span>
                 <span class="l">{state() === "cur" ? cur().label : s}</span>
               </div>
             </>

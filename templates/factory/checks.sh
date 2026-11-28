@@ -4,7 +4,11 @@
 # with the job worktree as the current directory, so this file is judged code,
 # never judged by a branch. Exit non-zero on any failure.
 #
-# Env: FACTORY_WORKTREE (= $PWD), FACTORY_ROOT (main checkout).
+# Env: FACTORY_WORKTREE (= $PWD), FACTORY_ROOT (main checkout), and FACTORY_JOB_ID
+# when the gate runs it. A long wait (e.g. on CI) can tell the dashboard what it
+# waits on; this never fails the checks:
+#   [ -n "${FACTORY_JOB_ID:-}" ] && "$FACTORY_ROOT/factory/bin/job" progress "$FACTORY_JOB_ID" \
+#     --text "E2E run" --url "$RUN_URL" || true
 set -euo pipefail
 
 step() { printf '\n==> %s\n' "$*"; "$@"; }

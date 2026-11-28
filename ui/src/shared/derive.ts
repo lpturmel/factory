@@ -1,5 +1,7 @@
 // Pure derivations from the state contract (DESIGN.md §8.7). No DOM, no Node.
-import { ACTIVE_STAGES, type ApiFactory, type ApiJob, type ApiJobDetail, type JobJson, type Stage } from "./contract.ts";
+import {
+  ACTIVE_STAGES, type ApiFactory, type ApiJob, type ApiJobDetail, type JobJson, type ProgressFile, type Stage,
+} from "./contract.ts";
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -8,6 +10,8 @@ export const DAY = 24 * HOUR;
 export const STOPPED_AFTER = 15 * MIN;
 /** A heartbeat (factory/run.json) older than this no longer counts as running. */
 export const HEARTBEAT_STALE = 2 * MIN;
+/** A progress.json record whose heartbeat is older than this never counts, whatever its `until`. */
+export const PROGRESS_CAP = 3 * HOUR;
 /** Consecutive gate FAILs that count as "failing repeatedly". */
 export const GATE_STREAK = 2;
 
@@ -17,10 +21,13 @@ export const isActive = (stage: Stage): boolean => ACTIVE_STAGES.includes(stage)
 
 // ---------- attention ----------
 
-export type AttentionKind = "unreadable" | "max-rounds" | "escalated" | "gate" | "needs-info";
-export const YOUR_MOVE: readonly AttentionKind[] = ["unreadable", "max-rounds", "escalated"];
+export type AttentionKind = "unreadable" | "max-rounds" | "escalated" | "ready-for-approval" | "gate" | "needs-info";
+/** Kinds a human must act on. */
+export const YOUR_MOVE: readonly AttentionKind[] = ["unreadable", "max-rounds", "escalated", "ready-for-approval"];
+/** The part of YOUR_MOVE where something is wrong (red ▲); ready-for-approval is not blocked. */
+export const BLOCKED_KINDS: readonly AttentionKind[] = ["unreadable", "max-rounds", "escalated"];
 export const ATTENTION_RANK: Record<AttentionKind, number> = {
-  unreadable: 0, "max-rounds": 1, escalated: 2, gate: 3, "needs-info": 4,
+  unreadable: 0, "max-rounds": 1, escalated: 2, "ready-for-approval": 3, gate: 4, "needs-info": 5,
 };
 
 const roundKeysDesc = (rec: Record<string, unknown> | undefined): number[] =>
@@ -37,8 +44,17 @@ export function gateFailStreak(job: Pick<JobJson, "verdicts">): number {
   return n;
 }
 
+/** Everything passed this round and the approver escalated only for a sign-off. */
+function readyForApproval(job: JobJson): boolean {
+  const r = String(job.round);
+  if (job.verdicts?.approve?.[r] !== "ESCALATE" || job.verdicts?.gate?.[r] !== "PASS") return false;
+  const rev = Object.values(job.verdicts?.review?.[r] ?? {});
+  return rev.length > 0 && rev.every((v) => v === "PASS");
+}
+
 export function attentionKind(job: JobJson): AttentionKind | null {
   if (job.stage === "needs-human") {
+    if (readyForApproval(job)) return "ready-for-approval";
     if (job.verdicts?.approve?.[String(job.round)] === "ESCALATE") return "escalated";
     if (job.round >= job.max_rounds) return "max-rounds";
     return "escalated";
@@ -51,6 +67,7 @@ export function attentionKind(job: JobJson): AttentionKind | null {
 export function attentionReason(job: JobJson, kind: AttentionKind): string {
   switch (kind) {
     case "max-rounds": return `Max rounds reached (${job.round}/${job.max_rounds})`;
+    case "ready-for-approval": return "Ready for your approval";
     case "escalated":
       return job.verdicts?.approve?.[String(job.round)] === "ESCALATE" ? "Approver escalated" : job.note || "Needs a human";
     case "gate": return `Gate failed ${gateFailStreak(job)}× in a row`;
@@ -64,6 +81,7 @@ export function attentionFile(job: JobJson, kind: AttentionKind): string | null 
   const r = job.round;
   switch (kind) {
     case "escalated": return job.verdicts?.approve?.[String(r)] ? `approve-${r}.md` : null;
+    case "ready-for-approval": return `approve-${r}.md`;
     case "needs-info": return "intake.md";
     case "gate": {
       const failed = roundKeysDesc(job.verdicts?.gate).find((k) => job.verdicts?.gate?.[String(k)] === "FAIL");
@@ -109,12 +127,110 @@ export function attentionItems(factories: readonly ApiFactory[], only?: string):
   return items.sort((a, b) => ATTENTION_RANK[a.kind] - ATTENTION_RANK[b.kind] || a.since - b.since);
 }
 
+/** Attention items split into blocked (red ▲), ready to approve (✓) and watch. */
+export function countKinds(items: readonly { kind: AttentionKind }[]): { blocked: number; ready: number; watch: number } {
+  return {
+    blocked: items.filter((a) => BLOCKED_KINDS.includes(a.kind)).length,
+    ready: items.filter((a) => a.kind === "ready-for-approval").length,
+    watch: items.filter((a) => !YOUR_MOVE.includes(a.kind)).length,
+  };
+}
+
+/** The "Your move" KPI sub-text: "N blocked · M ready to approve". */
+export function moveSplit(items: readonly { kind: AttentionKind }[]): string {
+  const c = countKinds(items);
+  if (!c.blocked && !c.ready) return "nothing blocked";
+  return [c.blocked ? `${c.blocked} blocked` : "", c.ready ? `${c.ready} ready to approve` : ""].filter(Boolean).join(" · ");
+}
+
 // ---------- factory state ----------
 
 export type RunState = "running" | "idle" | "stopped" | "error";
 
-export function lastWrite(f: ApiFactory): number {
-  const times = [...f.jobs.map((j) => ts(j.updated_at)), ts(f.run?.heartbeat_at)].filter((n) => !Number.isNaN(n));
+/**
+ * The job's progress record if it still counts: same stage as the job, before its
+ * deadline, and heartbeat within PROGRESS_CAP. Stale or mismatched records are ignored.
+ */
+export function freshProgress(job: ApiJob, now: number): ProgressFile | null {
+  const p = job.progress;
+  if (!p || p.stage !== job.stage) return null;
+  const until = ts(p.until), beat = ts(p.heartbeat_at);
+  if (!(now < until) || !(now < beat + PROGRESS_CAP)) return null;
+  return p;
+}
+
+/** What a job's progress record says it is waiting on, e.g. "Building · round 2 · builder". */
+export function progressLabel(job: ApiJob): string {
+  const p = job.progress;
+  if (!p) return "";
+  const agents = (p.agents ?? []).join(", ");
+  const round = p.round ?? job.round;
+  switch (p.stage) {
+    case "build": return ["Building", round ? `round ${round}` : "", agents].filter(Boolean).join(" · ");
+    case "gate": return ["Gating", p.detail?.text ?? ""].filter(Boolean).join(" · ");
+    case "review": return "Reviewing";
+    default: {
+      const name = p.stage.charAt(0).toUpperCase() + p.stage.slice(1);
+      return [name, p.waiting_on === "gate" ? "gate" : agents].filter(Boolean).join(" · ");
+    }
+  }
+}
+
+/** The detail link of a progress record, only if it is http(s). */
+export function safeHttpUrl(u: unknown): string | null {
+  if (typeof u !== "string" || !u) return null;
+  try {
+    const p = new URL(u).protocol;
+    return p === "http:" || p === "https:" ? u : null;
+  } catch { return null; }
+}
+
+/** Active jobs with a fresh progress record, newest heartbeat first. */
+export function workingJobs(f: ApiFactory, now: number): ApiJob[] {
+  return f.jobs.filter((j) => isActive(j.stage) && freshProgress(j, now))
+    .sort((a, b) => ts(b.progress!.heartbeat_at) - ts(a.progress!.heartbeat_at));
+}
+
+/** The run badge label for a running factory: one job's progress, "Running · N working", or "". */
+export function runLabel(f: ApiFactory, now: number): string {
+  const w = workingJobs(f, now);
+  if (w.length > 1) return `Running · ${w.length} working`;
+  return w.length ? progressLabel(w[0]) : "";
+}
+
+/**
+ * Keeps only the known fields of a parsed progress.json, with the right types.
+ * Returns null when a required field is missing. detail.url survives only if http(s).
+ */
+export function sanitizeProgress(raw: unknown): ProgressFile | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown): v is string => typeof v === "string";
+  if (!str(r.stage) || !ALL_STAGES.includes(r.stage as Stage)) return null;
+  if (r.waiting_on !== "agent" && r.waiting_on !== "gate") return null;
+  if (!str(r.heartbeat_at) || !str(r.until)) return null;
+  const out: ProgressFile = { stage: r.stage as Stage, waiting_on: r.waiting_on, heartbeat_at: r.heartbeat_at, until: r.until };
+  if (typeof r.version === "number") out.version = r.version;
+  if (str(r.job)) out.job = r.job;
+  if (typeof r.round === "number" && Number.isFinite(r.round)) out.round = r.round;
+  if (Array.isArray(r.agents)) out.agents = r.agents.filter(str).map((a) => a.slice(0, 80));
+  if (str(r.started_at)) out.started_at = r.started_at;
+  if (r.detail && typeof r.detail === "object" && !Array.isArray(r.detail)) {
+    const d = r.detail as Record<string, unknown>;
+    const detail: { text?: string; url?: string } = {};
+    if (str(d.text) && d.text) detail.text = d.text.slice(0, 200);
+    const url = str(d.url) && d.url.length <= 2000 ? safeHttpUrl(d.url) : null;
+    if (url) detail.url = url;
+    if (detail.text || detail.url) out.detail = detail;
+  }
+  return out;
+}
+
+const ALL_STAGES: readonly Stage[] = [...ACTIVE_STAGES, "needs-info", "needs-human", "merged", "rejected"];
+
+export function lastWrite(f: ApiFactory, now: number = Date.now()): number {
+  const beats = f.jobs.map((j) => (j.progress && freshProgress(j, now) ? ts(j.progress.heartbeat_at) : NaN));
+  const times = [...f.jobs.map((j) => ts(j.updated_at)), ...beats, ts(f.run?.heartbeat_at)].filter((n) => !Number.isNaN(n));
   return times.length ? Math.max(...times) : NaN;
 }
 
@@ -123,6 +239,7 @@ export function runState(f: ApiFactory, now: number): RunState {
   if (f.run && !f.run.stopped_at && now - ts(f.run.heartbeat_at) < HEARTBEAT_STALE) return "running";
   const active = f.jobs.filter((j) => isActive(j.stage));
   if (!active.length) return "idle";
+  if (active.some((j) => freshProgress(j, now))) return "running";
   const latest = Math.max(...active.map((j) => ts(j.updated_at)).filter((n) => !Number.isNaN(n)));
   return now - latest < STOPPED_AFTER ? "running" : "stopped";
 }

@@ -50,6 +50,32 @@ describe("reader", () => {
     expect(dash.attentionSummary[0]).toMatch(/0\.35 s/);
   });
 
+  it("attaches progress.json to the job", async () => {
+    const f = JSON.parse((await get("/api/factories/tidepool")).body);
+    const save = f.jobs.find((j: { id: string }) => j.id === "local-save-migration");
+    expect(save.progress.waiting_on).toBe("gate");
+    expect(save.progress.stage).toBe("gate");
+    expect(save.progress.detail).toEqual({ text: "E2E run", url: "https://ci.example.com/tidepool/runs/7781" });
+    const ledger = JSON.parse((await get("/api/factories/ledgerline")).body);
+    const build = ledger.jobs.find((j: { id: string }) => j.id === "gh-153");
+    expect(build.progress.agents).toEqual(["builder"]);
+    expect(ledger.jobs.find((j: { id: string }) => j.id === "gh-140").progress).toBeUndefined();
+  });
+
+  it("strips a non-http detail url", async () => {
+    const ledger = JSON.parse((await get("/api/factories/ledgerline")).body);
+    const j = ledger.jobs.find((x: { id: string }) => x.id === "gh-149");
+    expect(j.progress.detail).toEqual({ text: "see run" });
+  });
+
+  it("serves a job with a malformed progress.json, without progress", async () => {
+    const infra = JSON.parse((await get("/api/factories/infra-scripts")).body);
+    const j = infra.jobs.find((x: { id: string }) => x.id === "gh-64");
+    expect(j).toBeDefined();
+    expect(j.progress).toBeUndefined();
+    expect(infra.readErrors).toEqual([]);
+  });
+
   it("reports a missing project as data, not an HTTP error", async () => {
     const r = await get("/api/factories/docs-site");
     expect(r.status).toBe(200);

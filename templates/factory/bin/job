@@ -18,7 +18,17 @@
     factory/bin/job merge <id>           sync with base, gate again, merge (stage merging)
     factory/bin/job move <id> <stage>    low-level move, still checked against TRANSITIONS
     factory/bin/job cost <id>            recompute cost from subagent transcripts
-    factory/bin/job check <id>           run checks.sh in the job's worktree (read-only; for the builder)
+    factory/bin/job check <id>           run checks.sh in the job's worktree (read-only; for the builder);
+                                         also refreshes the job's progress.json agent record
+    factory/bin/job progress <id> [--text T] [--url U]
+                                         for checks.sh (FACTORY_JOB_ID): say what the gate is
+                                         waiting on, e.g. a CI run and its http(s) link. Only
+                                         changes a gate record; takes no job lock; exits 0
+
+`next`, `feedback`, `approve`, `merge` and `reject` clear factory/jobs/<id>/progress.json
+when they start, write an agent record when they print SPAWN (deadline now + 60 min) and a
+gate record while the gate runs (deadline now + gate_timeout_sec + 5 min). The dashboard
+reads it to show what the factory is waiting on; nothing in the pipeline depends on it.
 
 `next` prints exactly one of:
     <id> <stage> SPAWN <agent>:<model>[:<effort>] [<agent>:<model>[:<effort>] ...] [out=<file>,...]
@@ -295,6 +305,14 @@ def spawn(job, *agents, out=None):
             counts[name] = counts.get(name, 0) + 1
     if out or changed:
         save(job)
+    try:
+        F.progress_write(job["id"], {
+            "stage": job["stage"], "round": job["round"], "waiting_on": "agent",
+            "agents": [tok.split(":", 1)[0] for tok in agents],
+            "until": F.iso_in(F.PROGRESS_AGENT_WINDOW_SEC),
+        })
+    except OSError:
+        pass  # liveness is best-effort; never block the pipeline on it
     line = "%s %s SPAWN %s" % (job["id"], job["stage"], " ".join(agents))
     if out:
         line += " out=" + ",".join(out)
@@ -416,8 +434,23 @@ def gh_pr(config, job, *args, check=True):
     return F.run(cmd, cwd=F.ROOT, check=check)
 
 
-def run_gate(job, out_name):
-    p = F.run([str(HERE / "gate"), job["worktree"], job["base"], str(jpath(job, out_name))], cwd=F.ROOT)
+def run_gate(config, job, out_name):
+    timeout = int(config.get("gate_timeout_sec", 1800))
+    try:
+        F.progress_write(job["id"], {
+            "stage": job["stage"], "round": job["round"], "waiting_on": "gate", "agents": [],
+            "until": F.iso_in(timeout + 300),
+        })
+    except OSError:
+        pass
+    env = dict(os.environ, FACTORY_JOB_ID=job["id"])
+    try:
+        p = F.run([str(HERE / "gate"), job["worktree"], job["base"], str(jpath(job, out_name))], cwd=F.ROOT, env=env)
+    finally:
+        try:
+            F.progress_clear(job["id"])
+        except OSError:
+            pass
     line = (p.stdout.strip().splitlines() or ["FAIL gate crashed: " + p.stderr.strip()[-300:]])[-1]
     return p.returncode == 0, line
 
@@ -516,7 +549,7 @@ def step(config, job):
             push_and_pr(config, job)
         except RuntimeError as e:
             return "ERROR %s: push/PR failed: %s" % (job["id"], str(e)[:300])
-        ok, line = run_gate(job, "gate-%d.md" % job["round"])
+        ok, line = run_gate(config, job, "gate-%d.md" % job["round"])
         job["verdicts"]["gate"][str(job["round"])] = "PASS" if ok else "FAIL"
         if not ok:
             return next_round(config, job, "gate %s" % line)
@@ -638,7 +671,7 @@ def do_merge(config, job):
             F.git("merge", "--abort", cwd=wt, check=False)
             conflict_feedback(job, job["base"], files)
             return next_round(config, job, "merge conflict with %s" % job["base"])
-        ok, line = run_gate(job, "merge-gate-%d.md" % job["round"])
+        ok, line = run_gate(config, job, "merge-gate-%d.md" % job["round"])
         job["verdicts"]["merge_gate"][str(job["round"])] = "PASS" if ok else "FAIL"
         if not ok:
             F.atomic_write(next_feedback_path(job), F.summary_md([
@@ -755,8 +788,10 @@ def cmd_retry(job):
 
 
 def cmd_check(job):
-    """Run the main checkout's checks.sh in the job worktree. Changes no state."""
+    """Run the main checkout's checks.sh in the job worktree. Changes no job state;
+    it only refreshes the job's progress.json agent record (the builder is alive)."""
     import subprocess
+    touch_progress(job["id"])
     wt = job.get("worktree")
     if not wt or not Path(wt).is_dir():
         print("ERROR %s has no worktree" % job["id"])
@@ -764,9 +799,46 @@ def cmd_check(job):
     env = dict(os.environ, FACTORY_WORKTREE=wt, FACTORY_ROOT=str(F.ROOT), PYTHONDONTWRITEBYTECODE="1")
     p = subprocess.run(["bash", str(F.FACTORY / "checks.sh")], cwd=wt, env=env, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    touch_progress(job["id"])
     print("\n".join(p.stdout.rstrip().splitlines()[-80:]))
     print("CHECKS %s (exit %d)" % ("PASS" if p.returncode == 0 else "FAIL", p.returncode))
     return 0 if p.returncode == 0 else 1
+
+
+def touch_progress(jid):
+    try:
+        F.progress_touch(jid, F.PROGRESS_AGENT_WINDOW_SEC)
+    except OSError:
+        pass
+
+
+def cmd_progress(args):
+    """job progress <id> [--text T] [--url U]: set the detail of a gate record.
+    Called from checks.sh while `job next` holds the job lock, so it never takes
+    that lock, and it exits 0 whenever the usage is right."""
+    if not args:
+        return None
+    jid, rest = args[0], args[1:]
+    text = url = None
+    while rest:
+        if rest[0] in ("--text", "--url") and len(rest) >= 2:
+            if rest[0] == "--text":
+                text = rest[1]
+            else:
+                url = rest[1]
+            rest = rest[2:]
+        else:
+            return None
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", jid) or not (F.JOBS / jid).is_dir():
+        print("%s progress: no such job; ignored" % jid)
+        return 0
+    try:
+        wrote = F.progress_detail(jid, text, url)
+    except OSError as e:
+        print("%s progress: not written (%s)" % (jid, e))
+        return 0
+    print("%s progress %s" % (jid, "updated" if wrote else "ignored: not waiting on the gate"))
+    return 0
 
 
 # ---------------- cost ----------------
@@ -861,6 +933,14 @@ def refresh_cost(config, job):
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
     args = argv[2:]
+    if cmd == "progress":
+        # Before config and the efforts check, and without locked(): checks.sh calls
+        # this while `job next` holds the job lock, and it must never fail checks.sh.
+        rc = cmd_progress(args)
+        if rc is None:
+            print("usage: job progress <id> [--text T] [--url U]")
+            return 2
+        return rc
     config = F.load_config()
     try:
         if cmd == "sync" and not args:
@@ -891,6 +971,16 @@ def main(argv):
                     raise Refused(err)
             with locked(jid):
                 job = load(jid)
+                # A new step starts: whatever the last one was waiting on is over.
+                # spawn() and run_gate() write a fresh record if this step needs one.
+                # Feedback only starts a step where it starts a new round; elsewhere it
+                # records a file (or is refused) while the running agent keeps its record.
+                if cmd in ("next", "approve", "merge", "reject") or (
+                        cmd == "feedback" and job["stage"] in ("gate", "review", "approve", "needs-human")):
+                    try:
+                        F.progress_clear(jid)
+                    except OSError:
+                        pass
                 if cmd == "next":
                     out = step(config, job)
                     refresh_cost(config, job)

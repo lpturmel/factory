@@ -2,13 +2,13 @@
 import { For, Show, createEffect, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useLive, useTheme } from "../data/live.tsx";
-import { YOUR_MOVE, attentionItems } from "../shared/derive.ts";
+import { BLOCKED_KINDS, attentionItems } from "../shared/derive.ts";
 import { Ago } from "./ui.tsx";
 
 export function Shell(props: { pathname: string; children?: JSX.Element }) {
   const live = useLive();
   const theme = useTheme();
-  const blocked = createMemo(() => attentionItems(live.factories()).filter((i) => YOUR_MOVE.includes(i.kind)).length);
+  const blocked = createMemo(() => attentionItems(live.factories()).filter((i) => BLOCKED_KINDS.includes(i.kind)).length);
 
   createEffect(blocked, (n) => { document.title = n ? `(${n}) Factories` : "Factories"; });
 

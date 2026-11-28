@@ -20,7 +20,7 @@ import type {
   ConfigSubset, JobJson, RegistryFile, RegistryProject, RunFile,
 } from "../src/shared/contract.ts";
 import { JOB_FILE_PATTERN, JOB_ID_PATTERN, compareFiles, parseStageFile } from "../src/shared/parse.ts";
-import { attentionFile, attentionKind } from "../src/shared/derive.ts";
+import { attentionFile, attentionKind, sanitizeProgress } from "../src/shared/derive.ts";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.READER_PORT ?? 4317);
@@ -110,6 +110,12 @@ async function apiFactory(p: RegistryProject): Promise<ApiFactory> {
         const f = attentionFile(job, kind);
         if (f) out.attentionSummary = await summaryOf(jdir, f);
       }
+      // Optional liveness record: a missing or bad file just means no progress.
+      try {
+        const progress = sanitizeProgress(await readJson<unknown>(join(jdir, "progress.json")));
+        if (progress) out.progress = progress;
+        else delete out.progress;
+      } catch { delete out.progress; }
       base.jobs.push(out);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") base.readErrors.push({ id, message: (e as Error).message });
