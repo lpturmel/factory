@@ -360,7 +360,7 @@ Who writes it:
 - `job check <id>` and the `builder-check` stop hook push `heartbeat_at` and
   `until` (now + 60 min) forward on an agent record. Nothing runs on a timer.
 - `job progress <id> [--text T] [--url U]` sets `detail` on a gate record, for a
-  `checks.sh` that waits on CI. It changes nothing else, never takes the job's
+  `checks.sh` that waits on CI. It changes nothing else but `heartbeat_at`, never takes the job's
   `.lock` (the gate holds it), drops a URL that is not `http://` or `https://`,
   and exits 0 whenever its arguments parse, so it can never fail `checks.sh`.
 
