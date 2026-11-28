@@ -17,3 +17,4 @@ step bash -c 'cd ui && bun test'
 step bash -c 'cd ui && bun run build'
 step bash -c 'python3 -c '"'"'import ast,os,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:] if not os.path.isdir(f)]'"'"' skills/factory-onboard/install.py templates/factory/bin/*'
 step bash -c 'bash -n templates/factory/checks.sh'
+step python3 -m unittest discover -s tests
