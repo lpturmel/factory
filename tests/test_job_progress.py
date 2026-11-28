@@ -81,8 +81,13 @@ class ProgressTest(unittest.TestCase):
 
     # ---- agent records ----
 
+    def spec_job(self, jid):
+        j = job_fixture(jid, "spec")
+        j["round"] = 0  # a job in spec has not built yet; spec -> build starts round 1
+        return j
+
     def test_spawn_writes_agent_record(self):
-        self.add_job(job_fixture("local-a", "spec"))
+        self.add_job(self.spec_job("local-a"))
         (self.jobs / "local-a" / "spec.md").write_text("## Summary\n\n- x\n")
         self.assertEqual(self.next_line("local-a"), "local-a build SPAWN builder:opus out=build-1.md")
         rec = self.progress("local-a")
@@ -104,7 +109,7 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(self.progress("local-a")["agents"], ["code-reviewer", "ui-reviewer"])
 
     def test_error_removes_record(self):
-        self.add_job(job_fixture("local-a", "spec"))
+        self.add_job(self.spec_job("local-a"))
         (self.jobs / "local-a" / "spec.md").write_text("## Summary\n\n- x\n")
         self.assertIn("SPAWN", self.next_line("local-a"))
         self.assertTrue(self.progress_file("local-a").exists())
