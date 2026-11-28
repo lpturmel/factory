@@ -66,6 +66,8 @@ body:has(.fd.t-light) { background: #f3f5f9; }
 .fd .node.cur.t-run .l { color: var(--run); }
 .fd .node.cur.t-mute .c, .fd .node.cur.t-ok .c { background: var(--mute); border-color: var(--mute); color: var(--surface); box-shadow: none; animation: none; }
 .fd .node.cur.t-mute .l, .fd .node.cur.t-ok .l { color: var(--muted); }
+.fd .node.cur.t-ready .c { background: var(--ok); border-color: var(--ok); color: var(--on-ok); box-shadow: 0 0 0 6px var(--ok-bg); animation: none; }
+.fd .node.cur.t-ready .l { color: var(--ok); }
 .fd.t-light .node.cur.t-warn .c, .fd.t-light .node.cur.t-run .c { color: #fff; }
 .fd .filelist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
 .fd .filelist li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }

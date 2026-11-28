@@ -2,7 +2,7 @@
 import { For, Show, createMemo } from "solid-js";
 import { useLive } from "../data/live.tsx";
 import type { ApiFactory } from "../shared/contract.ts";
-import { YOUR_MOVE, attentionItems, isActive, lastWrite, runState, spend7d, throughput7d, usd, type RunState } from "../shared/derive.ts";
+import { BLOCKED_KINDS, YOUR_MOVE, attentionItems, countKinds, isActive, lastWrite, moveSplit, runLabel, runState, spend7d, throughput7d, usd, type AttentionItem, type RunState } from "../shared/derive.ts";
 import { DecisionCards, SectionTitle, WatchList } from "../components/attention.tsx";
 import { Ago, Badge, Kpi, PipelineStrip, RunBadge, Sparkline } from "../components/ui.tsx";
 import { EmptyRegistry, LoadingOverview, RegistryError } from "../components/states.tsx";
@@ -13,6 +13,7 @@ export default function Overview() {
   const live = useLive();
   const items = createMemo(() => attentionItems(live.factories()));
   const mine = createMemo(() => items().filter((i) => YOUR_MOVE.includes(i.kind)));
+  const blocked = createMemo(() => mine().filter((i) => BLOCKED_KINDS.includes(i.kind)).length);
   const watch = createMemo(() => items().filter((i) => !YOUR_MOVE.includes(i.kind)));
 
   const rows = createMemo(() => {
@@ -21,7 +22,7 @@ export default function Overview() {
       const state = runState(f, now);
       const attn = items().filter((i) => i.factory === f.name);
       const tp = throughput7d(f.jobs, now);
-      return { f, state, attn, tp, spend: spend7d(f.jobs, now), last: lastWrite(f), active: f.jobs.filter((j) => isActive(j.stage)).length };
+      return { f, state, label: state === "running" ? runLabel(f, now) : "", attn, tp, spend: spend7d(f.jobs, now), last: lastWrite(f, now), active: f.jobs.filter((j) => isActive(j.stage)).length };
     }).sort((a, b) => {
       const ra = a.attn.length && a.state !== "error" ? 1 : RANK[a.state];
       const rb = b.attn.length && b.state !== "error" ? 1 : RANK[b.state];
@@ -50,7 +51,7 @@ export default function Overview() {
           </div>
 
           <section class="kpis" aria-label="Totals">
-            <Kpi tone={mine().length ? "attn" : undefined} label="Your move" value={mine().length} sub="blocked until you decide" delay={1} />
+            <Kpi tone={blocked() ? "attn" : mine().length ? "ok" : undefined} label="Your move" value={mine().length} sub={moveSplit(mine())} delay={1} />
             <Kpi tone={watch().length ? "warn" : undefined} label="Watch" value={watch().length} sub="stuck or waiting on an author" delay={2} />
             <Kpi tone="run" label="In flight" value={totals().inFlight} sub={`across ${totals().running} running ${totals().running === 1 ? "factory" : "factories"}`} delay={3} />
             <Kpi tone="ok" label="Merged · 7 days" value={totals().merged} sub={`${totals().rejected} rejected`} delay={4} />
@@ -58,7 +59,7 @@ export default function Overview() {
           </section>
 
           <section id="your-move" aria-labelledby="ymH">
-            <SectionTitle id="ymH" title="Your move" count={mine().length} tone="attn" hint="Blocked until you decide · oldest first" />
+            <SectionTitle id="ymH" title="Your move" count={mine().length} tone={blocked() ? "attn" : "ok"} hint="Blocked first, then ready to approve · oldest first" />
             <Show when={mine().length} fallback={<div class="clear-move" role="status"><span aria-hidden="true">✓</span> Nothing is blocked on you.</div>}>
               <DecisionCards items={mine()} />
             </Show>
@@ -90,9 +91,9 @@ export default function Overview() {
             <div class="f-cards">
               <For each={rows()} keyed={(r) => r.f.name}>
                 {(r) => (
-                  <a class="jcard f-card" href={`/f/${encodeURIComponent(r().f.name)}`} style={{ "box-shadow": `inset 4px 0 0 ${rail(r().state, r().attn.length)}, var(--glow)` }}>
+                  <a class="jcard f-card" href={`/f/${encodeURIComponent(r().f.name)}`} style={{ "box-shadow": `inset 4px 0 0 ${rail(r().state, r().attn)}, var(--glow)` }}>
                     <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
-                      <span class="fname">{r().f.name}</span><RunBadge state={r().state} /><span class="spacer" />
+                      <span class="fname">{r().f.name}</span><RunBadge state={r().state} label={r().label} /><span class="spacer" />
                       <span class="faint num" style={{ "font-size": "12.5px" }}><Show when={r().last}><Ago t={r().last} /></Show></span>
                     </div>
                     <div class="muted" style={{ "margin-top": "6px", "font-size": "13px" }}>
@@ -111,16 +112,16 @@ export default function Overview() {
   );
 }
 
-const rail = (state: RunState, attn: number) => (state === "error" || attn ? "var(--attn)" : state === "stopped" ? "var(--stale)" : state === "running" ? "var(--run)" : "var(--line2)");
+// Only blocked items paint the rail red; a factory waiting only on sign-offs keeps its run colour.
+const rail = (state: RunState, attn: readonly AttentionItem[]) => (state === "error" || countKinds(attn).blocked ? "var(--attn)" : state === "stopped" ? "var(--stale)" : state === "running" ? "var(--run)" : countKinds(attn).ready ? "var(--ok)" : "var(--line2)");
 
-function waitingText(attn: { kind: string }[]): string {
-  const mine = attn.filter((a) => a.kind !== "gate" && a.kind !== "needs-info").length;
-  const watch = attn.length - mine;
-  return `${mine ? `▲ ${mine} · ` : ""}${watch ? `◆ ${watch} · ` : ""}`;
+function waitingText(attn: readonly AttentionItem[]): string {
+  const c = countKinds(attn);
+  return `${c.blocked ? `▲ ${c.blocked} · ` : ""}${c.ready ? `✓ ${c.ready} · ` : ""}${c.watch ? `◆ ${c.watch} · ` : ""}`;
 }
 
 interface Row {
-  f: ApiFactory; state: RunState; attn: ReturnType<typeof attentionItems>; tp: ReturnType<typeof throughput7d>; spend: number; last: number; active: number;
+  f: ApiFactory; state: RunState; label: string; attn: ReturnType<typeof attentionItems>; tp: ReturnType<typeof throughput7d>; spend: number; last: number; active: number;
 }
 
 function FactoryRow(props: { row: Row; index: number }) {
@@ -132,20 +133,21 @@ function FactoryRow(props: { row: Row; index: number }) {
     if (r.state === "stopped") return `${r.active} open ${r.active === 1 ? "job" : "jobs"} · quiet`;
     return "queue empty";
   };
-  const mine = () => props.row.attn.filter((a) => a.kind === "max-rounds" || a.kind === "escalated" || a.kind === "unreadable").length;
-  const watch = () => props.row.attn.length - mine();
+  const mine = () => countKinds(props.row.attn).blocked;
+  const ready = () => countKinds(props.row.attn).ready;
+  const watch = () => countKinds(props.row.attn).watch;
   return (
     <tr class={`d${Math.min(5, props.index + 1)}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) location.assign(href()); }}>
       <td>
         <div style={{ display: "flex", gap: "12px", "align-items": "stretch" }}>
-          <span class="rail" style={{ background: rail(props.row.state, props.row.attn.length) }} aria-hidden="true" />
+          <span class="rail" style={{ background: rail(props.row.state, props.row.attn) }} aria-hidden="true" />
           <div>
             <a class="fname" href={href()}>{props.row.f.name}</a>
             <div class="fpath">{props.row.f.displayPath} · {props.row.f.backlog === "github" ? `GitHub ${props.row.f.repo ?? ""}` : "local backlog"} · merge {props.row.f.merge}</div>
           </div>
         </div>
       </td>
-      <td><RunBadge state={props.row.state} /><div class="faint" style={{ "font-size": "12.5px", "margin-top": "4px" }}>{sub()}<Show when={props.row.last}> · <Ago t={props.row.last} /> ago</Show></div></td>
+      <td><RunBadge state={props.row.state} label={props.row.label} /><div class="faint" style={{ "font-size": "12.5px", "margin-top": "4px" }}>{sub()}<Show when={props.row.last}> · <Ago t={props.row.last} /> ago</Show></div></td>
       <td>
         <Show when={props.row.f.status === "ok"} fallback={<span class="err-text">{props.row.f.error}</span>}>
           <Show when={props.row.f.jobs.some((j) => j.stage !== "merged" && j.stage !== "rejected")} fallback={<span class="faint">nothing open</span>}>
@@ -155,7 +157,8 @@ function FactoryRow(props: { row: Row; index: number }) {
       </td>
       <td>
         <div style={{ display: "flex", "flex-wrap": "wrap", gap: "6px" }}>
-          <Show when={mine()}><Badge tone="attn">▲ {mine()}</Badge></Show>
+          <Show when={mine()}><Badge tone="attn" title={`${mine()} blocked`}>▲ {mine()}</Badge></Show>
+          <Show when={ready()}><Badge tone="ok" title={`${ready()} ready for your approval`}>✓ {ready()}</Badge></Show>
           <Show when={watch()}><Badge tone="warn">◆ {watch()}</Badge></Show>
           <Show when={!props.row.attn.length}><span class="faint">—</span></Show>
         </div>

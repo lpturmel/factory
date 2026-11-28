@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { ApiFactory, ApiJobDetail, JobJson } from "../src/shared/contract.ts";
+import type { ApiFactory, ApiJob, ApiJobDetail, JobJson, ProgressFile } from "../src/shared/contract.ts";
 import {
-  DAY, MIN, attentionFile, attentionItems, attentionKind, gateFailStreak, phaseOf, reviewMatrix, runState, sameDetail, spanMs,
-  stageSpans, throughput7d,
+  BLOCKED_KINDS, DAY, HOUR, MIN, YOUR_MOVE, attentionFile, attentionItems, attentionKind, freshProgress, gateFailStreak, moveSplit,
+  phaseOf, progressLabel, reviewMatrix, runLabel, runState, safeHttpUrl, sameDetail, sanitizeProgress, spanMs, stageSpans, throughput7d,
 } from "../src/shared/derive.ts";
 import { compareFiles, parseStageFile } from "../src/shared/parse.ts";
 
@@ -82,6 +82,123 @@ describe("runState", () => {
   });
   it("error when unreadable", () => {
     expect(runState(factory([], { status: "missing" }), NOW)).toBe("error");
+  });
+});
+
+function progress(p: Partial<ProgressFile>): ProgressFile {
+  return { version: 1, job: "gh-1", stage: "build", round: 2, waiting_on: "agent", agents: ["builder"], started_at: iso(25 * MIN), heartbeat_at: iso(20 * MIN), until: iso(-40 * MIN), ...p };
+}
+const working = (p: Partial<ProgressFile>, j: Partial<JobJson> = {}): ApiJob => ({ ...job({ stage: "build", round: 2, updated_at: iso(20 * MIN), ...j }), progress: progress(p) });
+
+describe("runState with progress.json", () => {
+  it("running for a fresh build record although job.json is 20 min old", () => {
+    expect(runState(factory([working({})]), NOW)).toBe("running");
+  });
+  it("running for a gate record waiting on CI", () => {
+    const j = working({ stage: "gate", waiting_on: "gate", agents: [], heartbeat_at: iso(28 * MIN), until: iso(-70 * MIN) }, { stage: "gate", updated_at: iso(28 * MIN) });
+    expect(runState(factory([j]), NOW)).toBe("running");
+  });
+  it("stopped when the record is past until", () => {
+    expect(runState(factory([working({ until: iso(MIN) })]), NOW)).toBe("stopped");
+  });
+  it("stopped when the heartbeat is past the 3 h cap, whatever until says", () => {
+    expect(runState(factory([working({ heartbeat_at: iso(3 * HOUR + MIN), until: iso(-HOUR) })], {}), NOW)).toBe("stopped");
+  });
+  it("stopped when the record's stage is not the job's", () => {
+    expect(runState(factory([working({ stage: "review" })]), NOW)).toBe("stopped");
+  });
+  it("unchanged without progress: stopped when quiet, running when recent, idle when nothing is active", () => {
+    expect(runState(factory([job({ updated_at: iso(20 * MIN) })]), NOW)).toBe("stopped");
+    expect(runState(factory([job({ updated_at: iso(5 * MIN) })]), NOW)).toBe("running");
+    expect(runState(factory([job({ stage: "merged", updated_at: iso(3 * DAY) })]), NOW)).toBe("idle");
+  });
+  it("a fresh record on an inactive job does not make the factory run", () => {
+    const j: ApiJob = { ...job({ stage: "needs-human", updated_at: iso(DAY) }), progress: progress({ stage: "needs-human" }) };
+    expect(runState(factory([j]), NOW)).toBe("idle");
+  });
+});
+
+describe("freshProgress", () => {
+  it("returns the record only while it counts", () => {
+    expect(freshProgress(working({}), NOW)?.stage).toBe("build");
+    expect(freshProgress(working({ until: iso(0) }), NOW)).toBeNull();
+    expect(freshProgress(job({}), NOW)).toBeNull();
+  });
+});
+
+describe("progressLabel and runLabel", () => {
+  it("names what each stage waits on", () => {
+    expect(progressLabel(working({}))).toBe("Building · round 2 · builder");
+    expect(progressLabel(working({ stage: "gate", waiting_on: "gate", agents: [] }, { stage: "gate" }))).toBe("Gating");
+    expect(progressLabel(working({ stage: "gate", waiting_on: "gate", agents: [], detail: { text: "E2E run", url: "https://ci/1" } }, { stage: "gate" }))).toBe("Gating · E2E run");
+    expect(progressLabel(working({ stage: "review", agents: ["code-reviewer", "ui-reviewer"] }, { stage: "review" }))).toBe("Reviewing");
+    expect(progressLabel(working({ stage: "approve", agents: ["approver"] }, { stage: "approve" }))).toBe("Approve · approver");
+    expect(progressLabel(job({}))).toBe("");
+  });
+  it("counts several working jobs", () => {
+    const f = factory([working({}, { id: "a" }), working({ stage: "review" }, { id: "b", stage: "review" }), job({ id: "c" })]);
+    expect(runLabel(f, NOW)).toBe("Running · 2 working");
+    expect(runLabel(factory([working({})]), NOW)).toBe("Building · round 2 · builder");
+    expect(runLabel(factory([job({})]), NOW)).toBe("");
+  });
+});
+
+describe("safeHttpUrl and sanitizeProgress", () => {
+  it("allows only http and https", () => {
+    expect(safeHttpUrl("https://github.com/a/b/actions/runs/1")).toBe("https://github.com/a/b/actions/runs/1");
+    expect(safeHttpUrl("http://ci.local/1")).toBe("http://ci.local/1");
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "not a url", "", 5]) expect(safeHttpUrl(bad)).toBeNull();
+  });
+  it("keeps known fields of the right type and strips a bad url", () => {
+    const p = sanitizeProgress({ ...progress({}), extra: "x", agents: ["builder", 3], detail: { text: "t", url: "javascript:alert(1)", other: 1 } });
+    expect(p).toEqual({ ...progress({}), agents: ["builder"], detail: { text: "t" } });
+  });
+  it("refuses records without the required fields", () => {
+    for (const bad of [null, [], "x", { ...progress({}), stage: "nope" }, { ...progress({}), waiting_on: "ci" }, { ...progress({}), until: 5 }]) {
+      expect(sanitizeProgress(bad)).toBeNull();
+    }
+  });
+});
+
+describe("ready-for-approval", () => {
+  const esc = (v: Partial<JobJson["verdicts"]>) => job({ stage: "needs-human", round: 2, max_rounds: 3, verdicts: { approve: { 2: "ESCALATE" }, gate: { 2: "PASS" }, review: { 2: { a: "PASS", b: "PASS" } }, ...v } });
+  it("for a fully passing escalation", () => {
+    expect(attentionKind(esc({}))).toBe("ready-for-approval");
+    expect(attentionFile(esc({}), "ready-for-approval")).toBe("approve-2.md");
+  });
+  it("escalated when the gate failed, a review asked for changes, or there are no review verdicts", () => {
+    expect(attentionKind(esc({ gate: { 2: "FAIL" } }))).toBe("escalated");
+    expect(attentionKind(esc({ review: { 2: { a: "PASS", b: "CHANGES" } } }))).toBe("escalated");
+    expect(attentionKind(esc({ review: { 2: {} } }))).toBe("escalated");
+    expect(attentionKind(esc({ review: {} }))).toBe("escalated");
+  });
+  it("only looks at the current round", () => {
+    expect(attentionKind(esc({ gate: { 1: "PASS" }, review: { 1: { a: "PASS" } } }))).toBe("escalated");
+  });
+  it("escalated (not ready) when there is no ESCALATE, e.g. a merge problem", () => {
+    expect(attentionKind(esc({ approve: { 2: "APPROVE" } }))).toBe("escalated");
+    expect(attentionKind(esc({ approve: {} }))).toBe("escalated");
+  });
+  it("max-rounds unchanged", () => {
+    expect(attentionKind(job({ stage: "needs-human", round: 3, max_rounds: 3, verdicts: { gate: { 3: "PASS" }, review: { 3: { a: "CHANGES" } } } }))).toBe("max-rounds");
+  });
+  it("is your move but not blocked, and ranks after every blocked kind", () => {
+    expect(YOUR_MOVE).toContain("ready-for-approval");
+    expect(BLOCKED_KINDS).not.toContain("ready-for-approval");
+    const items = attentionItems([
+      factory([
+        { ...esc({}), id: "r", stage_entered_at: iso(DAY) },
+        job({ id: "n", stage: "needs-info" }),
+        job({ id: "m", stage: "needs-human", round: 3 }),
+        { ...esc({ gate: { 2: "FAIL" } }), id: "e" },
+        job({ id: "g", stage: "build", round: 3, verdicts: { gate: { 1: "FAIL", 2: "FAIL" } } }),
+      ]),
+      factory([], { name: "gone", status: "missing", error: "gone" }),
+    ]);
+    expect(items.map((i) => i.kind)).toEqual(["unreadable", "max-rounds", "escalated", "ready-for-approval", "gate", "needs-info"]);
+    expect(moveSplit(items)).toBe("3 blocked · 1 ready to approve");
+    expect(moveSplit(items.filter((i) => i.kind === "ready-for-approval"))).toBe("1 ready to approve");
+    expect(moveSplit([])).toBe("nothing blocked");
   });
 });
 

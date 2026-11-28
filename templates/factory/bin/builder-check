@@ -20,6 +20,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import factorylib as F  # noqa: E402
 
 
+def touch_progress(folder):
+    """Refresh the job's progress.json agent record (the builder is still working),
+    but only for a folder that is a direct child of the factory's jobs/ folder."""
+    try:
+        d = folder.resolve()
+        if d.parent != F.JOBS.resolve() or not d.is_dir():
+            return
+        F.progress_touch(d.name, F.PROGRESS_AGENT_WINDOW_SEC)
+    except (OSError, RuntimeError, ValueError):
+        pass
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -39,6 +51,7 @@ def main():
         wt = json.loads(job_json.read_text()).get("worktree")
     except (OSError, ValueError):
         return 0
+    touch_progress(Path(m.group(1)))
     checks = F.FACTORY / "checks.sh"
     if not wt or not Path(wt).is_dir() or not checks.exists():
         return 0

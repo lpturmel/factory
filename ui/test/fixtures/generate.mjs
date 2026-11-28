@@ -67,6 +67,17 @@ function job(project, spec) {
   write(join(dir, "job.json"), JSON.stringify(j, null, 2) + "\n");
   write(join(dir, "issue.md"), `> ${spec.title}\n\n(quoted issue text)\n`);
   for (const [name, f] of Object.entries(spec.files ?? {})) write(join(dir, name), typeof f === "string" ? f : md(f[0], f[1] ?? {}, f[2] ?? ""));
+  // progress.json: a string is written as-is (to test bad files); an object is a record
+  // { waiting_on, agents, beatAgo (min), untilIn (min), detail } for the job's current stage.
+  if (typeof spec.progress === "string") write(join(dir, "progress.json"), spec.progress);
+  else if (spec.progress) {
+    const p = spec.progress;
+    write(join(dir, "progress.json"), JSON.stringify({
+      version: 1, job: spec.id, stage: last.stage, round: j.round, waiting_on: p.waiting_on ?? "agent", agents: p.agents ?? [],
+      started_at: iso(NOW - (p.beatAgo ?? 1) * M - 10 * M), heartbeat_at: iso(NOW - (p.beatAgo ?? 1) * M), until: iso(NOW + (p.untilIn ?? 45) * M),
+      ...(p.detail ? { detail: p.detail } : {}),
+    }, null, 2) + "\n");
+  }
 }
 
 function project(name, opts) {
@@ -117,6 +128,7 @@ job(tide, {
   id: "local-save-migration", title: "Save slots survive game updates", risk: "high", surfaces: [], reviewers: [R("code-reviewer", "sonnet")], round: 3, max: 4, cost: 11.05,
   steps: [["intake", 0, 2], ["spec", 0, 12], ["build", 1, 70], ["gate", 1, 30], ["build", 2, 60, "gate FAIL"], ["gate", 2, 30], ["build", 3, 55, "gate FAIL"], ["gate", 3, 1]],
   verdicts: { gate: { 1: "FAIL", 2: "FAIL" } }, updatedAgo: 1,
+  progress: { waiting_on: "gate", beatAgo: 1, untilIn: 34, detail: { text: "E2E run", url: "https://ci.example.com/tidepool/runs/7781" } },
   files: {
     "intake.md": [["Accepted as written.", "Risk high: player save data."], { Decision: "ACCEPT", Risk: "high", Surfaces: "none" }],
     "spec.md": [["Versioned save format with a v3 → v4 migration.", "Round-trip test over every shipped save fixture."]],
@@ -169,6 +181,8 @@ job(ledger, {
   id: "gh-149", title: "Fix rounding in multi-currency totals", risk: "low", surfaces: [], reviewers: [R("code-reviewer", "haiku")], round: 3, max: 3, cost: 3.37, pr: 389,
   steps: [["intake", 0, 2], ["spec", 0, 9], ["build", 1, 24], ["gate", 1, 6], ["build", 2, 41, "gate FAIL"], ["gate", 2, 7], ["build", 3, 3, "gate FAIL"]],
   verdicts: { gate: { 1: "FAIL", 2: "FAIL" } }, updatedAgo: 0.2,
+  // A record that only a hand-edited or hostile file would have: the reader must strip the link.
+  progress: { agents: ["builder"], beatAgo: 0.2, detail: { text: "see run", url: "javascript:alert(1)" } },
   files: {
     "intake.md": [["Accepted as written.", "Risk low: pure function in money/convert.ts."], { Decision: "ACCEPT", Risk: "low", Surfaces: "none" }],
     "spec.md": [["Round half-even at the final sum, not per line.", "Property test over 3 currencies."]],
@@ -184,7 +198,9 @@ job(ledger, { id: "gh-151", title: "Show VAT breakdown on invoice PDF", risk: "m
   steps: [["intake", 0, 3], ["spec", 0, 12], ["build", 1, 60], ["gate", 1, 5], ["review", 1, 30], ["build", 2, 40, "review CHANGES"], ["gate", 2, 5], ["review", 2, 6, "gate PASS"]], updatedAgo: 0.4,
   verdicts: { gate: { 1: "PASS", 2: "PASS" }, review: { 1: { "code-reviewer": "PASS", "ux-reviewer": "CHANGES", "ui-reviewer": "PASS" }, 2: { "ux-reviewer": "PASS" } } } });
 job(ledger, { id: "gh-153", title: "Rate-limit password reset endpoint", risk: "medium", surfaces: ["security"], reviewers: [R("code-reviewer", "sonnet"), R("security-reviewer", "opus")], round: 1, cost: 1.96,
-  steps: [["intake", 0, 3], ["spec", 0, 45], ["build", 1, 22]], updatedAgo: 0.6 });
+  // A long builder round: job.json is 22 min old, but progress.json says the builder is working.
+  steps: [["intake", 0, 3], ["spec", 0, 45], ["build", 1, 22]], updatedAgo: 22,
+  progress: { agents: ["builder"], beatAgo: 4, untilIn: 56 } });
 job(ledger, { id: "gh-155", title: "Add CSV import for bank statements", round: 0, cost: 0.21, steps: [["intake", 0, 2]], updatedAgo: 0.5 });
 job(ledger, { id: "gh-140", title: "Paginate customer list API", risk: "low", reviewers: [R("code-reviewer", "haiku")], round: 1, cost: 1.42, pr: 384,
   steps: [["intake", 0, 2], ["spec", 0, 8], ["build", 1, 30], ["gate", 1, 5], ["review", 1, 10], ["approve", 1, 4], ["merging", 1, 5], ["merged", 1, 20 * 60]],
@@ -196,7 +212,8 @@ job(ledger, { id: "gh-136", title: "Rewrite billing engine in Rust", round: 0, c
 const infra = project("infra-scripts", { backlog: "github", merge: "pr", repo: "acme/infra-scripts" });
 job(infra, { id: "gh-61", title: "Rotate staging DB credentials monthly", round: 0, cost: 0.24, steps: [["intake", 0, 60], ["needs-info", 0, 3 * 24 * 60 + 180]],
   files: { "intake.md": [["Which secret store holds the staging credentials today?"], { Decision: "NEEDS-INFO" }] } });
-job(infra, { id: "gh-64", title: "Terraform fmt check in CI", risk: "low", reviewers: [R("code-reviewer", "haiku")], round: 1, cost: 0.92, steps: [["intake", 0, 3], ["spec", 0, 10], ["build", 1, 30]], idle: 3 * 24 * 60 + 120 });
+job(infra, { id: "gh-64", title: "Terraform fmt check in CI", risk: "low", reviewers: [R("code-reviewer", "haiku")], round: 1, cost: 0.92, steps: [["intake", 0, 3], ["spec", 0, 10], ["build", 1, 30]], idle: 3 * 24 * 60 + 120,
+  progress: "{ not json" });
 
 // ---------- factory (idle) ----------
 const fac = project("factory", { backlog: "local", merge: "local" });

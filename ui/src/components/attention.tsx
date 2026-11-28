@@ -10,6 +10,7 @@ const jobHref = (it: AttentionItem) =>
 function action(it: AttentionItem): { label: string; cmd: string } {
   const j = it.job;
   if (!j) return { label: "Open factory", cmd: "~/.claude/factory/registry.json" };
+  if (it.kind === "ready-for-approval") return { label: j.pr ? `Review PR #${j.pr.number}` : "Approve", cmd: `/factory approve ${j.id}` };
   if (it.kind === "escalated" && j.pr) return { label: `Review PR #${j.pr.number}`, cmd: `/factory feedback ${j.id} "…"` };
   if (it.kind === "escalated" || it.kind === "max-rounds") return { label: "Decide", cmd: `/factory feedback ${j.id} "…"` };
   return { label: "Open job", cmd: "" };
@@ -20,7 +21,7 @@ export function DecisionCards(props: { items: AttentionItem[]; showFactory?: boo
     <div class="decisions">
       <For each={props.items} keyed={(it) => `${it.factory}/${it.job?.id ?? ""}/${it.kind}`}>
         {(it, i) => (
-          <article class={`decision d${Math.min(5, i() + 1)}`} aria-label={`${it().reason}: ${it().job?.title ?? it().factory}`}>
+          <article class={`decision ${it().kind === "ready-for-approval" ? "ok" : ""} d${Math.min(5, i() + 1)}`} aria-label={`${it().reason}: ${it().job?.title ?? it().factory}`}>
             <div class="in">
               <div class="who">
                 <KindBadge kind={it().kind} extra={it().kind === "max-rounds" && it().job ? `${it().job!.round}/${it().job!.max_rounds}` : undefined} />
@@ -67,7 +68,7 @@ export function WatchList(props: { items: AttentionItem[]; showFactory?: boolean
   );
 }
 
-export function SectionTitle(props: { id: string; title: string; count?: number; tone?: "attn" | "warn"; hint?: string }) {
+export function SectionTitle(props: { id: string; title: string; count?: number; tone?: "attn" | "warn" | "ok"; hint?: string }) {
   return (
     <div class="sec-title">
       <h2 id={props.id}>{props.title}</h2>

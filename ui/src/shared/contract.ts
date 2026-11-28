@@ -91,13 +91,36 @@ export interface ConfigSubset {
   reviewers?: { name: string }[];
 }
 
-/** Optional heartbeat, see DESIGN.md Q1. Read if present, never required. */
+/**
+ * Optional factory-wide heartbeat (factory/run.json). Nothing in the factory writes it
+ * today; per-job liveness comes from factory/jobs/<id>/progress.json (ProgressFile).
+ * Read if present, never required.
+ */
 export interface RunFile {
   pid?: number;
   started_at?: string;
   heartbeat_at?: string;
   stopped_at?: string | null;
   concurrency?: number;
+}
+
+/**
+ * Optional per-job liveness, factory/jobs/<id>/progress.json (docs/state-contract.md).
+ * Written by factory/bin/job while agents or the gate run; gone when the step ends.
+ * The reader keeps only these fields, with these types.
+ */
+export interface ProgressFile {
+  version?: number;
+  job?: string;
+  stage: Stage;
+  round?: number;
+  waiting_on: "agent" | "gate";
+  agents?: string[];
+  started_at?: string;
+  heartbeat_at: string;
+  until: string;
+  /** Set by checks.sh through `job progress`; url is http(s) only. */
+  detail?: { text?: string; url?: string };
 }
 
 // ---------- reader API ----------
@@ -115,6 +138,8 @@ export interface ApiRegistry {
 export interface ApiJob extends JobJson {
   /** Summary bullets of the file that explains why this job needs attention, if it does. */
   attentionSummary?: string[];
+  /** progress.json, sanitized, when the file exists and parses. */
+  progress?: ProgressFile;
 }
 
 export type FactoryStatus = "ok" | "missing" | "unreadable";

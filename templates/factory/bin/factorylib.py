@@ -51,6 +51,123 @@ def atomic_write_json(path, obj):
     atomic_write(path, json.dumps(obj, indent=2, sort_keys=False) + "\n")
 
 
+# ---------- progress.json (liveness for the dashboard) ----------
+#
+# factory/jobs/<id>/progress.json says what a job is waiting on while `job next`
+# (or feedback/approve/merge) has spawned agents or is running the gate. It is
+# optional, never read by the scripts' own logic, and never touches job.json.
+# Writes hold an flock on jobs/<id>/.progress.lock (never the job's .lock, which
+# `job next` holds while the gate runs checks.sh, and checks.sh may call
+# `job progress`).
+
+PROGRESS_AGENT_WINDOW_SEC = 60 * 60
+PROGRESS_TEXT_MAX = 200
+PROGRESS_URL_MAX = 2000
+_PROGRESS_URL_RE = re.compile(r"^https?://", re.I)
+
+
+def iso_in(sec):
+    t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=int(sec))
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def progress_path(jid):
+    return JOBS / jid / "progress.json"
+
+
+class _progress_lock:
+    def __init__(self, jid):
+        self.path = JOBS / jid / ".progress.lock"
+        self.fh = None
+
+    def __enter__(self):
+        import fcntl
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.fh = open(self.path, "w")
+        fcntl.flock(self.fh, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        import fcntl
+        try:
+            fcntl.flock(self.fh, fcntl.LOCK_UN)
+        finally:
+            self.fh.close()
+        return False
+
+
+def _progress_read(jid):
+    try:
+        rec = json.loads(progress_path(jid).read_text())
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def progress_write(jid, record):
+    """Replace the job's progress record. Fills version/job/started_at/heartbeat_at."""
+    t = now()
+    rec = {"version": 1, "job": jid}
+    rec.update(record)
+    rec.setdefault("started_at", t)
+    rec.setdefault("heartbeat_at", t)
+    with _progress_lock(jid):
+        atomic_write_json(progress_path(jid), rec)
+    return rec
+
+
+def progress_touch(jid, window_sec=PROGRESS_AGENT_WINDOW_SEC):
+    """Push heartbeat_at and until forward on an agent record. No-op otherwise.
+    Returns True if it wrote."""
+    with _progress_lock(jid):
+        rec = _progress_read(jid)
+        if not rec or rec.get("waiting_on") != "agent":
+            return False
+        rec["heartbeat_at"] = now()
+        rec["until"] = iso_in(window_sec)
+        atomic_write_json(progress_path(jid), rec)
+    return True
+
+
+def progress_clear(jid):
+    with _progress_lock(jid):
+        try:
+            progress_path(jid).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def clean_progress_url(url):
+    """The URL if it is http(s) and at most PROGRESS_URL_MAX characters, else None."""
+    if not isinstance(url, str) or len(url) > PROGRESS_URL_MAX or not _PROGRESS_URL_RE.match(url):
+        return None
+    if any(c.isspace() or ord(c) < 32 for c in url):
+        return None
+    return url
+
+
+def progress_detail(jid, text=None, url=None):
+    """Set detail {text?, url?} on a gate record. No-op (returns False) when there
+    is no record or it is not waiting on the gate."""
+    with _progress_lock(jid):
+        rec = _progress_read(jid)
+        if not rec or rec.get("waiting_on") != "gate":
+            return False
+        detail = {}
+        if isinstance(text, str) and text.strip():
+            detail["text"] = " ".join(text.split())[:PROGRESS_TEXT_MAX]
+        u = clean_progress_url(url)
+        if u:
+            detail["url"] = u
+        if detail:
+            rec["detail"] = detail
+        else:
+            rec.pop("detail", None)
+        rec["heartbeat_at"] = now()
+        atomic_write_json(progress_path(jid), rec)
+    return True
+
+
 def summary_md(bullets, body=""):
     """A script-written stage file: ## Summary with 3-5 bullets, then body."""
     bullets = [b for b in bullets if b][:5]

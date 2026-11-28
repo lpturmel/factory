@@ -3,7 +3,7 @@ import { For, Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { ApiFactory, Risk, Stage } from "../shared/contract.ts";
 import { ACTIVE_STAGES } from "../shared/contract.ts";
-import { type AttentionKind, type RunState, ago, gateFailStreak, phaseOf, shortReviewer } from "../shared/derive.ts";
+import { type AttentionKind, type RunState, ago, gateFailStreak, phaseOf, safeHttpUrl, shortReviewer } from "../shared/derive.ts";
 import { useLive } from "../data/live.tsx";
 
 export type Tone = "attn" | "warn" | "run" | "ok" | "stale" | "mute";
@@ -21,8 +21,9 @@ export function StageBadge(props: { stage: Stage }) {
   return <Badge tone={stageTone(props.stage)}><span aria-hidden="true">{STAGE_GLYPH[props.stage] ?? "●"}</span>{props.stage}</Badge>;
 }
 
-export function StageTag(props: { stage: Stage; stuck?: boolean }) {
-  const cls = () => (props.stage === "needs-human" ? "attn" : props.stage === "needs-info" || props.stuck ? "warn" : ACTIVE_STAGES.includes(props.stage) ? "run" : "");
+/** `ready`: a needs-human job that only waits on a sign-off takes the calm ok tone, not attn. */
+export function StageTag(props: { stage: Stage; stuck?: boolean; ready?: boolean }) {
+  const cls = () => (props.stage === "needs-human" ? (props.ready ? "ok" : "attn") : props.stage === "needs-info" || props.stuck ? "warn" : ACTIVE_STAGES.includes(props.stage) ? "run" : "");
   return <span class={`stage-tag ${cls()}`}>{props.stage}</span>;
 }
 
@@ -30,6 +31,7 @@ export const KIND_BADGE: Record<AttentionKind, { tone: Tone; glyph: string; labe
   unreadable: { tone: "attn", glyph: "✕", label: "Unreadable" },
   "max-rounds": { tone: "attn", glyph: "▲", label: "Max rounds" },
   escalated: { tone: "attn", glyph: "▲", label: "Escalated" },
+  "ready-for-approval": { tone: "ok", glyph: "✓", label: "Ready for your approval" },
   gate: { tone: "warn", glyph: "◆", label: "Gate failing" },
   "needs-info": { tone: "warn", glyph: "?", label: "Needs info" },
 };
@@ -46,13 +48,24 @@ export const RUN_BADGE: Record<RunState, { tone: Tone; glyph: string; label: str
   error: { tone: "attn", glyph: "✕", label: "Unreadable" },
 };
 
-export function RunBadge(props: { state: RunState }) {
+/** `label` replaces "Running" with what the factory is waiting on (from progress.json). */
+export function RunBadge(props: { state: RunState; label?: string }) {
   const b = () => RUN_BADGE[props.state];
   return (
     <Badge tone={b().tone}>
       <Show when={props.state === "running"} fallback={<span aria-hidden="true">{b().glyph}</span>}><span class="ping run" aria-hidden="true" /></Show>
-      {b().label}
+      {props.state === "running" && props.label ? props.label : b().label}
     </Badge>
+  );
+}
+
+/** A progress detail link, rendered only when the URL is http(s). */
+export function ProgressLink(props: { url?: string; text?: string }) {
+  const href = () => safeHttpUrl(props.url);
+  return (
+    <Show when={href()}>
+      <a class="plink" href={href()!} target="_blank" rel="noreferrer" title={href()!}>{props.text || "Open run"} ↗</a>
+    </Show>
   );
 }
 
