@@ -147,6 +147,47 @@ class InstallEndToEndTest(unittest.TestCase):
             self.assertNotIn("{{", text, name)
 
 
+class GeneratedPathsInstallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="factory-install-gen-"))
+
+    def tearDown(self):
+        shutil.rmtree(str(self.tmp), ignore_errors=True)
+
+    def install(self, name, **extra):
+        project = self.tmp / name
+        project.mkdir()
+        answers = dict({"name": "demo", "backlog": "local", "merge": "local",
+                        "reviewers": [{"name": "code-reviewer", "purpose": "Correctness",
+                                       "model": "sonnet", "when": "always"}],
+                        "checks": ["true"]}, **extra)
+        path = self.tmp / (name + ".json")
+        path.write_text(json.dumps(answers))
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.tmp / "claude"), PYTHONDONTWRITEBYTECODE="1")
+        p = subprocess.run([sys.executable, str(INSTALL), "--project", str(project), "--answers", str(path),
+                            "--templates", str(TEMPLATES)], env=env, capture_output=True, text=True)
+        return p, project / "factory" / "config.json"
+
+    def test_default_is_empty(self):
+        p, cfg = self.install("default")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(json.loads(cfg.read_text())["generated_paths"], [])
+
+    def test_answer_is_written(self):
+        p, cfg = self.install("set", generated_paths=["backend/bindings/**", "backend/.sqlx/**"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(json.loads(cfg.read_text())["generated_paths"],
+                         ["backend/bindings/**", "backend/.sqlx/**"])
+
+    def test_bad_entries_are_refused(self):
+        for i, gen in enumerate([["factory/**"], ["factory/bin/*"], ["../x"], ["/abs"], [".git/x"], [""], "x"]):
+            with self.subTest(gen=gen):
+                p, cfg = self.install("bad%d" % i, generated_paths=gen)
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn("ERROR generated_paths: ", p.stdout)
+                self.assertFalse(cfg.exists())
+
+
 class AgentErrorRuleTest(unittest.TestCase):
     def test_templates_use_new_error_line(self):
         files = sorted(AGENTS.glob("*.md"))

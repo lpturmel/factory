@@ -3,7 +3,11 @@
 
     factory/bin/gate <worktree> <base-ref> <out.md>
 
+0. Refuses an invalid config.generated_paths (see factorylib.generated_paths_error).
 1. Fails if the worktree has uncommitted changes (the builder must commit).
+   With generated_paths set, drift that is ONLY in generated paths is restored
+   to HEAD first (and listed under "Restored before checks:"); anything else
+   still fails, and then nothing is restored.
 2. Fails if the branch has no commits ahead of <base-ref>.
 3. Fails if the branch modified or deleted any file matching
    config.protected_paths (fnmatch globs, relative to the repo root).
@@ -11,9 +15,20 @@
    can't edit the checks it is judged by. checks.sh inherits FACTORY_JOB_ID
    from `job next`, so it can call `factory/bin/job progress "$FACTORY_JOB_ID"
    --text ... --url ...` to say what it is waiting on (e.g. a CI run).
+5. With generated_paths set, after checks.sh:
+   - it passed and changed only generated paths: those paths are committed as
+     one "chore(factory): regenerate generated files" commit (trailer
+     Factory-Job: $FACTORY_JOB_ID) and the gate passes;
+   - it passed but changed anything else: FAIL naming those paths;
+   - it failed or timed out: nothing is committed.
+   Whenever the gate does not commit, the generated drift is restored and
+   every other change is left in place. A path matching protected_paths is
+   never restored or committed.
 
 Writes <out.md> (## Summary + Result line) and <out>.log (full output).
-Prints one line "PASS" or "FAIL <reason>"; exit 0 on PASS, 1 on FAIL.
+Prints one line: "PASS", "PASS regenerated <sha12> (<n> files)", "FAIL <reason>"
+or "ERROR config: <message>". Exit 0 on PASS, 1 on FAIL, 3 on a config error
+(nothing restored or committed).
 """
 import fnmatch
 import os
@@ -32,6 +47,40 @@ def protected_hits(worktree, base, patterns):
     return [n for n in names if any(fnmatch.fnmatch(n, p) for p in patterns)]
 
 
+class ConfigError(Exception):
+    pass
+
+
+def split_drift(entries, config):
+    """(generated entries, other entries). Raises ConfigError if any path matches
+    both generated_paths and protected_paths."""
+    gen, other, both = [], [], []
+    for code, path in entries:
+        if F.matches_generated(path, config):
+            (both if F.matches_protected(path, config) else gen).append((code, path))
+        else:
+            other.append((code, path))
+    if both:
+        raise ConfigError("files match both generated_paths and protected_paths: %s"
+                          % ", ".join(p for _, p in both[:10]))
+    return gen, other
+
+
+def bullet_paths(paths):
+    return "".join("- `%s`\n" % p for p in paths)
+
+
+def write_error(out, log_path, worktree, base, message, log=""):
+    F.atomic_write(log_path, log)
+    F.atomic_write(out, F.summary_md([
+        "Gate ERROR for `%s` against `%s`" % (worktree.name, base),
+        "config: %s" % message,
+        "nothing was restored or committed; fix factory/config.json",
+    ], "## Verdict\n\nResult: ERROR\n\nconfig: %s\n" % message))
+    print("ERROR config: %s" % message)
+    return 3
+
+
 def main(argv):
     if len(argv) != 4:
         print(__doc__.strip())
@@ -39,11 +88,28 @@ def main(argv):
     worktree, base, out = Path(argv[1]).resolve(), argv[2], Path(argv[3])
     log_path = out.with_suffix(".log")
     config = F.load_config()
+    err = F.generated_paths_error(config)
+    if err:
+        return write_error(out, log_path, worktree, base, err)
+    gen_globs = F.generated_list(config)
     checks = F.FACTORY / "checks.sh"
     reason, log, detail = None, "", []
+    restored, regen, ran = [], None, False
 
     if not worktree.is_dir():
         reason = "worktree %s does not exist" % worktree
+    if not reason and gen_globs:
+        entries = F.status_paths(worktree)
+        if entries and all(F.matches_generated(p, config) for _, p in entries):
+            try:
+                gen, _ = split_drift(entries, config)
+            except ConfigError as e:
+                return write_error(out, log_path, worktree, base, str(e))
+            try:
+                F.restore_paths(worktree, gen)
+                restored = sorted({p for _, p in gen})
+            except RuntimeError as e:
+                reason = "could not restore generated drift: %s" % str(e)[-300:]
     if not reason:
         dirty = F.git("status", "--porcelain", "--untracked-files=normal", cwd=worktree).stdout.strip()
         if dirty:
@@ -64,6 +130,7 @@ def main(argv):
         else:
             env = dict(os.environ, FACTORY_WORKTREE=str(worktree), FACTORY_ROOT=str(F.ROOT),
                        PYTHONDONTWRITEBYTECODE="1")
+            ran = True
             try:
                 p = subprocess.run(["bash", str(checks)], cwd=str(worktree), env=env, text=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -75,22 +142,92 @@ def main(argv):
                 log = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
                 reason = "checks.sh timed out"
 
+    if ran and gen_globs:
+        try:
+            reason, regen, more = after_checks(worktree, config, reason)
+        except ConfigError as e:
+            return write_error(out, log_path, worktree, base, str(e), log)
+        except RuntimeError as e:
+            reason, more = reason or "could not handle generated drift: %s" % str(e)[-300:], []
+        detail.extend(more)
+
     F.atomic_write(log_path, log)
     result = "FAIL" if reason else "PASS"
     tail = "\n".join(log.rstrip().splitlines()[-60:])
     body = "## Verdict\n\nResult: %s\n" % result
     if detail:
         body += "\n" + "\n\n".join(detail) + "\n"
+    if restored or regen:
+        body += "\n## Generated files\n"
+        if restored:
+            body += "\nRestored before checks:\n\n" + bullet_paths(restored)
+        if regen:
+            body += "\nRegenerate commit: `%s`\n\n" % regen[0] + bullet_paths(regen[1])
     if tail:
         body += "\n## Log tail\n\nFull log: `%s`\n\n```\n%s\n```\n" % (log_path.name, tail)
+    gen_note = []
+    if restored:
+        gen_note.append("restored %d generated file(s) before checks" % len(restored))
+    if regen:
+        gen_note.append("committed %d regenerated file(s) as %s" % (len(regen[1]), regen[0][:12]))
     F.atomic_write(out, F.summary_md([
         "Gate %s for `%s` against `%s`" % (result, worktree.name, base),
         reason or "checks.sh passed, no protected paths touched",
         "checks: main checkout's `factory/checks.sh`",
         "full log: `%s` (%d lines)" % (log_path.name, len(log.splitlines())),
+        "; ".join(gen_note),
     ], body))
-    print(result if not reason else "FAIL " + reason)
+    if reason:
+        print("FAIL " + reason)
+    elif regen:
+        print("PASS regenerated %s (%d files)" % (regen[0][:12], len(regen[1])))
+    else:
+        print("PASS")
     return 1 if reason else 0
+
+
+def after_checks(worktree, config, reason):
+    """Handle the drift checks.sh left behind. Returns (reason, regen, detail) where
+    regen is (sha, [files]) for a regenerate commit, else None."""
+    entries = F.status_paths(worktree)
+    if not entries:
+        return reason, None, []
+    gen, other = split_drift(entries, config)
+    gen_paths = sorted({p for _, p in gen})
+    if reason or other:
+        if gen:
+            F.restore_paths(worktree, gen)
+        detail = []
+        if not reason:
+            others = sorted({p for _, p in other})
+            reason = "checks.sh changed files outside generated_paths: %s" % ", ".join(others[:10])
+            detail.append("checks.sh must not write outside `generated_paths`. These changes were "
+                          "left in place:\n\n" + bullet_paths(others[:50]))
+        if gen:
+            detail.append("Restored generated drift after checks:\n\n" + bullet_paths(gen_paths))
+        return reason, None, detail
+    old = F.git("rev-parse", "HEAD", cwd=worktree).stdout.strip()
+    try:
+        sha = F.commit_generated(worktree, gen_paths, os.environ.get("FACTORY_JOB_ID"))
+    except RuntimeError as e:
+        undo(worktree, config, old)
+        return "could not commit regenerated files: %s" % str(e)[-300:], None, []
+    files = sorted(F.commit_files(worktree, sha))
+    bad = [p for p in files if F.matches_protected(p, config)]
+    if files != gen_paths or bad:
+        undo(worktree, config, old)
+        return ("regenerate commit did not match the generated drift (%s); undone"
+                % ", ".join((bad or sorted(set(files) ^ set(gen_paths)))[:10])), None, []
+    return None, (sha, files), []
+
+
+def undo(worktree, config, old):
+    """Back out a failed regenerate attempt: HEAD back to old, generated drift restored."""
+    if F.git("rev-parse", "HEAD", cwd=worktree).stdout.strip() != old:
+        F.git("reset", "-q", "--soft", old, cwd=worktree)
+    gen = [(c, p) for c, p in F.status_paths(worktree) if F.is_generated(p, config)]
+    if gen:
+        F.restore_paths(worktree, gen)
 
 
 if __name__ == "__main__":

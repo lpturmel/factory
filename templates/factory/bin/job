@@ -37,7 +37,14 @@ reads it to show what the factory is waiting on; nothing in the pipeline depends
     ERROR <id>: <agent> did not write <file>[; <agent> did not write <file> ...]
         (an out file was asked for MAX_SPAWNS times and still does not exist;
          `next` goes on once the file exists, or after `job retry <id>`)
+    ERROR <id>: config: <message>
+        (invalid config.generated_paths, seen by `job` or by the gate in the gate or
+         merging stage; the stage and round stay as they are until the config is fixed)
     ERROR <message>
+
+When the gate commits regenerated files (config.generated_paths), `next` appends
+{"gate", "round", "sha", "files"} to job["regenerated"] and, in pr mode, pushes the
+commit before review (the merge gate's commit goes out with the merge push).
 """
 import fcntl
 import glob
@@ -444,6 +451,8 @@ def run_gate(config, job, out_name):
     except OSError:
         pass
     env = dict(os.environ, FACTORY_JOB_ID=job["id"])
+    wt = job["worktree"]
+    before = F.git("rev-parse", "HEAD", cwd=wt, check=False).stdout.strip() if wt and Path(wt).is_dir() else ""
     try:
         p = F.run([str(HERE / "gate"), job["worktree"], job["base"], str(jpath(job, out_name))], cwd=F.ROOT, env=env)
     finally:
@@ -452,7 +461,26 @@ def run_gate(config, job, out_name):
         except OSError:
             pass
     line = (p.stdout.strip().splitlines() or ["FAIL gate crashed: " + p.stderr.strip()[-300:]])[-1]
-    return p.returncode == 0, line
+    if p.returncode == 3 and line.startswith("ERROR "):
+        return "ERROR", line, None
+    if p.returncode != 0:
+        return "FAIL", line, None
+    return "PASS", line, regenerate_record(wt, before, out_name, job["round"])
+
+
+def regenerate_record(wt, before, out_name, rnd):
+    """The gate's regenerate commit, if HEAD moved by exactly one such commit on
+    top of `before`; else None."""
+    if not before:
+        return None
+    after = F.git("rev-parse", "HEAD", cwd=wt, check=False).stdout.strip()
+    if not after or after == before:
+        return None
+    parents = F.git("rev-list", "--parents", "-n", "1", after, cwd=wt, check=False).stdout.split()
+    subject = F.git("log", "-1", "--format=%s", after, cwd=wt, check=False).stdout.strip()
+    if parents[1:] != [before] or subject != F.REGEN_SUBJECT:
+        return None
+    return {"gate": out_name, "round": rnd, "sha": after, "files": sorted(F.commit_files(wt, after))}
 
 
 def next_feedback_path(job):
@@ -545,14 +573,27 @@ def step(config, job):
         st = "gate"
 
     if st == "gate":
+        err = F.generated_paths_error(config)
+        if err:
+            return "ERROR %s: config: %s" % (job["id"], err)
         try:
             push_and_pr(config, job)
         except RuntimeError as e:
             return "ERROR %s: push/PR failed: %s" % (job["id"], str(e)[:300])
-        ok, line = run_gate(config, job, "gate-%d.md" % job["round"])
-        job["verdicts"]["gate"][str(job["round"])] = "PASS" if ok else "FAIL"
-        if not ok:
+        status, line, regen = run_gate(config, job, "gate-%d.md" % job["round"])
+        if status == "ERROR":
+            return "ERROR %s: %s" % (job["id"], line[len("ERROR "):])
+        job["verdicts"]["gate"][str(job["round"])] = status
+        if status != "PASS":
             return next_round(config, job, "gate %s" % line)
+        if regen:
+            # The gate committed regenerated files: record it, then push it before review.
+            job.setdefault("regenerated", []).append(regen)
+            save(job)
+            try:
+                push_and_pr(config, job)
+            except RuntimeError as e:
+                return "ERROR %s: push/PR failed: %s" % (job["id"], str(e)[:300])
         job["verdicts"]["review"][str(job["round"])] = {}
         move(job, "review", "gate PASS")
         st = "review"
@@ -662,6 +703,9 @@ def do_merge(config, job):
     if not wt or not Path(wt).exists():
         move(job, "needs-human", "worktree missing; cannot merge")
         return wait(job, "human", job["note"])
+    err = F.generated_paths_error(config)
+    if err:
+        return "ERROR %s: config: %s" % (job["id"], err)
     with merge_lock():
         if mode == "pr":
             F.git("fetch", config.get("remote", "origin"), base_branch, cwd=wt, check=False)
@@ -671,9 +715,14 @@ def do_merge(config, job):
             F.git("merge", "--abort", cwd=wt, check=False)
             conflict_feedback(job, job["base"], files)
             return next_round(config, job, "merge conflict with %s" % job["base"])
-        ok, line = run_gate(config, job, "merge-gate-%d.md" % job["round"])
-        job["verdicts"]["merge_gate"][str(job["round"])] = "PASS" if ok else "FAIL"
-        if not ok:
+        status, line, regen = run_gate(config, job, "merge-gate-%d.md" % job["round"])
+        if status == "ERROR":
+            return "ERROR %s: %s" % (job["id"], line[len("ERROR "):])
+        job["verdicts"]["merge_gate"][str(job["round"])] = status
+        if regen:
+            job.setdefault("regenerated", []).append(regen)
+            save(job)
+        if status != "PASS":
             F.atomic_write(next_feedback_path(job), F.summary_md([
                 "Checks fail after syncing with `%s`" % job["base"],
                 line,
@@ -787,22 +836,47 @@ def cmd_retry(job):
                                    "cleared " + ",".join(cleared) if cleared else "nothing to clear")
 
 
-def cmd_check(job):
+def cmd_check(config, job):
     """Run the main checkout's checks.sh in the job worktree. Changes no job state;
-    it only refreshes the job's progress.json agent record (the builder is alive)."""
+    it only refreshes the job's progress.json agent record (the builder is alive).
+    With generated_paths set, it restores generated files the run itself dirtied
+    (never files that were already dirty before it)."""
     import subprocess
     touch_progress(job["id"])
     wt = job.get("worktree")
     if not wt or not Path(wt).is_dir():
         print("ERROR %s has no worktree" % job["id"])
         return 1
+    watch = bool(F.generated_list(config)) and not F.generated_paths_error(config)
+    before = set()
+    if watch:
+        try:
+            before = {p for _, p in F.status_paths(wt)}
+        except RuntimeError:
+            watch = False
     env = dict(os.environ, FACTORY_WORKTREE=wt, FACTORY_ROOT=str(F.ROOT), PYTHONDONTWRITEBYTECODE="1")
     p = subprocess.run(["bash", str(F.FACTORY / "checks.sh")], cwd=wt, env=env, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     touch_progress(job["id"])
     print("\n".join(p.stdout.rstrip().splitlines()[-80:]))
+    if watch:
+        restored = restore_new_generated(config, wt, before)
+        if restored:
+            print("RESTORED generated: %s (the gate commits regenerated files)" % ", ".join(restored))
     print("CHECKS %s (exit %d)" % ("PASS" if p.returncode == 0 else "FAIL", p.returncode))
     return 0 if p.returncode == 0 else 1
+
+
+def restore_new_generated(config, wt, before):
+    """Restore generated paths that are dirty now but were not in `before`.
+    Returns the restored paths (sorted); [] if none or on a git error."""
+    try:
+        new = [(c, p) for c, p in F.status_paths(wt) if p not in before and F.is_generated(p, config)]
+        if new:
+            F.restore_paths(wt, new)
+    except RuntimeError:
+        return []
+    return sorted({p for _, p in new})
 
 
 def touch_progress(jid):
@@ -961,7 +1035,7 @@ def main(argv):
         elif cmd == "pick" and len(args) == 1:
             print(cmd_pick(config, args[0]))
         elif cmd == "check" and len(args) == 1:
-            return cmd_check(load(args[0]))
+            return cmd_check(config, load(args[0]))
         elif cmd in ("next", "feedback", "reject", "approve", "merge", "move", "cost", "retry") and args:
             jid = args[0]
             if cmd in ("next", "feedback", "approve", "merge"):

@@ -16,6 +16,13 @@ branch `factory/<id>`, created after intake and removed once the job is merged
 or rejected. Every agent after intake works there, never in the main checkout,
 so jobs can run side by side without touching your working tree.
 
+If your tests rewrite committed generated files (ts-rs bindings, sqlx offline
+data, snapshots), list them in `generated_paths` in `factory/config.json`. The
+gate then restores stale copies before the checks and commits what a passing
+run regenerates as one `chore(factory): regenerate generated files` commit, so
+generated drift never costs a build round. Paths under `protected_paths` are
+never touched, and any other uncommitted change still fails the gate.
+
 This repo holds:
 
 | Path | What |

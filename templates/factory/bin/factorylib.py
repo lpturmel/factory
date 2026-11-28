@@ -362,6 +362,99 @@ def main_checkout_error():
     return msg
 
 
+# ---------- generated paths ----------
+#
+# config.generated_paths: fnmatch globs (repo-relative, like protected_paths) for
+# committed files that checks.sh regenerates. The gate restores drift in them
+# before checks and commits drift a passing run leaves behind. A path that also
+# matches protected_paths is never generated.
+
+REGEN_SUBJECT = "chore(factory): regenerate generated files"
+_JOB_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _globs(config, key):
+    v = config.get(key)
+    return [p for p in v if isinstance(p, str)] if isinstance(v, list) else []
+
+
+def generated_paths_error(config):
+    """None if generated_paths is absent, null or valid; otherwise a one-line message."""
+    import fnmatch
+    gen = config.get("generated_paths")
+    if gen is None:
+        return None
+    if not isinstance(gen, list) or not all(isinstance(g, str) and g for g in gen):
+        return "generated_paths must be a list of non-empty strings"
+    protected = _globs(config, "protected_paths")
+    for g in gen:
+        if g.startswith("/"):
+            return "generated_paths entry %s must be relative to the repo root" % _shown(g)
+        if ".." in g.split("/"):
+            return "generated_paths entry %s must not contain a '..' segment" % _shown(g)
+        if g == ".git" or g.startswith(".git/"):
+            return "generated_paths entry %s must not be inside .git" % _shown(g)
+        for q in protected:
+            if g == q or fnmatch.fnmatch(g, q) or fnmatch.fnmatch(q, g):
+                return "generated_paths entry %s overlaps protected_paths entry %s" % (_shown(g), _shown(q))
+    return None
+
+
+def generated_list(config):
+    """The generated_paths globs. Assumes generated_paths_error(config) is None."""
+    return _globs(config, "generated_paths")
+
+
+def matches_generated(path, config):
+    import fnmatch
+    return any(fnmatch.fnmatch(path, p) for p in generated_list(config))
+
+
+def matches_protected(path, config):
+    import fnmatch
+    return any(fnmatch.fnmatch(path, p) for p in _globs(config, "protected_paths"))
+
+
+def is_generated(path, config):
+    """True if path matches generated_paths and no protected_paths entry."""
+    return matches_generated(path, config) and not matches_protected(path, config)
+
+
+def status_paths(cwd):
+    """[(XY code, repo-relative path)] from `git status --porcelain=v1 -z -uall --no-renames`."""
+    out = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", cwd=cwd).stdout
+    return [(e[:2], e[3:]) for e in out.split("\0") if len(e) > 3]
+
+
+def restore_paths(cwd, entries):
+    """Put exactly these (code, path) status entries back to HEAD: tracked paths
+    (staged or not) with `git restore`, untracked files with `git clean -f`.
+    Every path is a literal pathspec, so glob characters in names can't widen it."""
+    tracked = sorted({p for c, p in entries if c != "??"})
+    untracked = sorted({p for c, p in entries if c == "??"})
+    if tracked:
+        git("--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", *tracked, cwd=cwd)
+    if untracked:
+        git("--literal-pathspecs", "clean", "-f", "-q", "--", *untracked, cwd=cwd)
+
+
+def commit_generated(cwd, paths, job_id=None):
+    """Stage exactly these paths and commit them as the regenerate commit.
+    Returns the new HEAD sha."""
+    git("--literal-pathspecs", "add", "-A", "--", *sorted(paths), cwd=cwd)
+    args = ["commit", "--no-verify", "-q", "-m", REGEN_SUBJECT]
+    if job_id and _JOB_ID_RE.fullmatch(job_id):
+        args += ["-m", "Factory-Job: %s" % job_id]
+    git(*args, cwd=cwd)
+    return git("rev-parse", "HEAD", cwd=cwd).stdout.strip()
+
+
+def commit_files(cwd, rev="HEAD"):
+    """Paths a commit changed relative to its first parent."""
+    out = git("diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", "-z", rev, cwd=cwd).stdout
+    return [p for p in out.split("\0") if p]
+
+
 def section(text, heading):
     """Body of '## <heading>' up to the next '## ' heading, or None."""
     m = re.search(r"^##\s+%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(heading), text, re.M | re.S)

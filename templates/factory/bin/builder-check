@@ -7,6 +7,10 @@ the job's worktree. On failure it exits 2 with the log tail on stderr, which
 keeps the builder working. It lets the builder stop on a second attempt
 (stop_hook_active) and whenever it can't work out the job, so it never traps
 an agent. factory/bin/gate is still what decides.
+
+With config.generated_paths set, generated files the checks run itself dirtied
+are restored afterwards (files already dirty before the run are left alone);
+the gate commits regenerated files.
 """
 import json
 import os
@@ -55,18 +59,50 @@ def main():
     checks = F.FACTORY / "checks.sh"
     if not wt or not Path(wt).is_dir() or not checks.exists():
         return 0
+    config = generated_config()
+    before = None
+    if config is not None:
+        try:
+            before = {p for _, p in F.status_paths(wt)}
+        except RuntimeError:
+            config = None
     env = dict(os.environ, FACTORY_WORKTREE=wt, FACTORY_ROOT=str(F.ROOT), PYTHONDONTWRITEBYTECODE="1")
     try:
         p = subprocess.run(["bash", str(checks)], cwd=wt, env=env, text=True,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1200)
     except subprocess.TimeoutExpired:
-        return 0
-    if p.returncode == 0:
+        p = None
+    restored = restore_new_generated(config, wt, before) if config is not None else []
+    if p is None or p.returncode == 0:
         return 0
     tail = "\n".join(p.stdout.rstrip().splitlines()[-40:])
+    note = ("\n\nRestored generated files this run rewrote: %s (the gate commits regenerated "
+            "files; don't revert or hand-edit them)\n" % ", ".join(restored)) if restored else ""
     sys.stderr.write("factory/checks.sh fails in %s (exit %d). Fix it and commit before you "
-                     "finish, or say in your build file why you can't.\n\n%s\n" % (wt, p.returncode, tail))
+                     "finish, or say in your build file why you can't.\n\n%s\n%s" % (wt, p.returncode, tail, note))
     return 2
+
+
+def generated_config():
+    """The config if it sets a valid, non-empty generated_paths; else None. Never exits."""
+    try:
+        config = json.loads(F.CONFIG_PATH.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(config, dict) or F.generated_paths_error(config) or not F.generated_list(config):
+        return None
+    return config
+
+
+def restore_new_generated(config, wt, before):
+    """Restore generated paths the checks run dirtied (dirty now, not in `before`)."""
+    try:
+        new = [(c, p) for c, p in F.status_paths(wt) if p not in before and F.is_generated(p, config)]
+        if new:
+            F.restore_paths(wt, new)
+    except RuntimeError:
+        return []
+    return sorted({p for _, p in new})
 
 
 if __name__ == "__main__":

@@ -73,6 +73,17 @@ object, an unknown agent, a value outside the list), `job next`, `feedback`,
 }
 ```
 
+`generated_paths` (optional, default `[]`) lists fnmatch globs, relative to
+the repo root like `protected_paths`, for committed files that `checks.sh`
+regenerates (`*` and `**` both cross `/`). A path that also matches
+`protected_paths` is never generated. An entry must be relative, have no `..`
+segment, not be `.git` or under `.git/`, and not overlap a `protected_paths`
+entry (`g == q`, `fnmatch(g, q)` or `fnmatch(q, g)`). An invalid list is a
+config error: the gate exits 3 with `Result: ERROR` and touches nothing, and
+`job next` / `merge` / `approve` print `ERROR <id>: config: <message>` without
+changing the stage, round or verdicts. Absent, `null` or `[]` means the gate
+behaves as it did before the field existed.
+
 ## 3. Job folder: `<path>/factory/jobs/<job-id>/`
 
 Gitignored, local to the machine running the factory. One folder per job.
@@ -116,6 +127,9 @@ Written **only** by `factory/bin/job`.
     {"name": "ui-reviewer", "model": "haiku", "model_id": "claude-haiku-5-5"}
   ],
   "efforts": {"builder": "high", "code-reviewer": "low"},
+  "regenerated": [
+    {"gate": "gate-2.md", "round": 2, "sha": "4be1c0…", "files": ["backend/bindings/User.ts"]}
+  ],
   "round": 2,
   "max_rounds": 4,
   "branch": "factory/gh-42",
@@ -176,6 +190,7 @@ Written **only** by `factory/bin/job`.
 | `models` | object | Alias per fixed role, copied from config at creation. |
 | `reviewers` | object[] | Routed reviewers (`factory/bin/route`), set on ACCEPT; `[]` before. `model` is an alias, `model_id` the resolved id. |
 | `efforts` | object (optional) | Agent → reasoning effort of that agent's most recent spawn (`low` … `max`), from `config.models.efforts` at spawn time. An agent with no key, or a job with no `efforts` field, was spawned at its default effort. Absent when no effort is in use; jobs created before this field existed lack it. |
+| `regenerated` | object[] (optional) | Regenerate commits the gate made (config `generated_paths`), in order: `{gate, round, sha, files}`, where `gate` is `gate-<n>.md` or `merge-gate-<n>.md`, `sha` the full commit sha and `files` the paths it changed. Absent when the gate never committed; older jobs lack it. |
 | `round` | int | Build round. `0` before the first build, then 1, 2, … Increments every time the job re-enters `build`. |
 | `max_rounds` | int | From config at creation. Exceeding it moves the job to `needs-human`. |
 | `branch` | string \| null | `factory/<job-id>`, set on ACCEPT. |
@@ -300,16 +315,22 @@ the card for the stage and link to the rest. Verdict lines are plain
 | `intake-<k>.md` | `job` | an earlier intake run, archived when the author replied (k = 1, 2, …) | as above |
 | `spec.md` | spec-writer | `spec` | — |
 | `build-<round>.md` | builder | `build` | — |
-| `gate-<round>.md` | `gate` | `gate` | `Result: PASS\|FAIL` |
+| `gate-<round>.md` | `gate` | `gate` | `Result: PASS\|FAIL\|ERROR` |
 | `gate-<round>.log` | `gate` | `gate` | full `checks.sh` output (plain text) |
 | `review-<round>-<reviewer>.md` | each routed reviewer | `review` | `Verdict: PASS\|CHANGES` |
 | `feedback-<k>.md` | `job feedback` (human words) or `job` (merge conflict) | any time; consumed by the next build round | — |
 | `approve-<round>.md` | approver | `approve` | `Decision: APPROVE\|ESCALATE` |
-| `merge-gate-<round>.md` / `.log` | `gate` | `merging` | `Result: PASS\|FAIL` |
+| `merge-gate-<round>.md` / `.log` | `gate` | `merging` | `Result: PASS\|FAIL\|ERROR` |
 | `merge.md` | `job merge` | `merging` → `merged` or failure | — |
 | `reject.md` | `job reject` | human rejection | — |
 | `progress.json` | `job` (and `job progress`, `job check`, `builder-check`) | while agents or the gate run; see below | — (JSON) |
 | `.lock`, `.progress.lock` | `job` | transient lock files; ignore | — |
+
+The gate exits 0 on `PASS`, 1 on `FAIL` and 3 on `ERROR` (a config error:
+nothing was restored or committed, and `job` records no verdict). With
+`generated_paths` set, a gate file may add a `## Generated files` section
+listing `Restored before checks:` paths and a `Regenerate commit:` sha with
+its files.
 
 `<round>` is the job's `round` at the time; `<reviewer>` is the reviewer's
 `name` from config (e.g. `review-2-code-reviewer.md`). `feedback-<k>.md` is
