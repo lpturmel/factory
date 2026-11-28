@@ -8,9 +8,12 @@ import datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(os.environ.get("FACTORY_ROOT") or Path(__file__).resolve().parents[2])
@@ -166,6 +169,172 @@ def progress_detail(jid, text=None, url=None):
         rec["heartbeat_at"] = now()
         atomic_write_json(progress_path(jid), rec)
     return True
+
+
+# ---------- check lock ----------
+#
+# factory/jobs/<id>/checks.lock serializes checks.sh runs for one job: the gate,
+# `job check` and builder-check each hold it (flock, exclusive) around their run,
+# so two runs never share the job's worktree, build cache or test databases at
+# once. Runs for different jobs use different files and still go in parallel.
+# It is separate from .lock (job state) and .progress.lock: nothing waits on
+# the job state lock while it holds or waits for this one.
+#
+# factory/jobs/<id>/checks-pass.json is written by `job check` only, after a
+# clean pass on an unchanged, clean worktree: {"head": <sha>, "at": <iso>}.
+# builder-check skips its own run when the record's head is the current HEAD
+# and the worktree is clean. The gate never reads it.
+
+CHECK_LOCK = "checks.lock"
+CHECK_PASS = "checks-pass.json"
+CHECK_LOCK_POLL_SEC = 0.2
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+class CheckLockBusy(Exception):
+    """The check lock was still held when the wait ran out. `waited` is in seconds."""
+
+    def __init__(self, waited):
+        super().__init__("check lock busy: waited %ds" % round(waited))
+        self.waited = waited
+
+
+class CheckLock:
+    """The per-job check lock. open() may raise OSError; acquire() polls
+    LOCK_EX|LOCK_NB and raises CheckLockBusy after wait_sec; release() unlocks
+    and closes. The flock lives on the open file, so it also goes away when the
+    holder dies. Python opens the file non-inheritable, so checks.sh never gets it."""
+
+    def __init__(self, folder):
+        self.path = Path(folder) / CHECK_LOCK
+        self.fh = None
+
+    def open(self):
+        if self.fh is None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.fh = open(self.path, "a")
+        return self
+
+    def acquire(self, wait_sec):
+        """Seconds waited. Opens the file first if needed."""
+        import fcntl
+        self.open()
+        start = time.monotonic()
+        while True:
+            try:
+                fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return time.monotonic() - start
+            except BlockingIOError:
+                waited = time.monotonic() - start
+                if waited >= wait_sec:
+                    raise CheckLockBusy(waited)
+                time.sleep(max(0.01, min(CHECK_LOCK_POLL_SEC, wait_sec - waited)))
+
+    def release(self):
+        import fcntl
+        if self.fh is None:
+            return
+        try:
+            fcntl.flock(self.fh, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            self.fh.close()
+            self.fh = None
+
+
+@contextmanager
+def check_lock(folder, wait_sec):
+    """Hold <folder>/checks.lock; yields the seconds waited. Raises CheckLockBusy
+    if it is not free within wait_sec. Unlocks and closes on the way out."""
+    lock = CheckLock(folder)
+    try:
+        waited = lock.acquire(wait_sec)
+        yield waited
+    finally:
+        lock.release()
+
+
+def _kill_group(p):
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:  # ProcessLookupError: already gone; EPERM: only a zombie left (macOS)
+        pass
+
+
+def _drain(p):
+    """Whatever output is left after the group was killed, then reap the process."""
+    try:
+        out, _ = p.communicate(timeout=10)
+        return out or ""
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        # Something outside the group still holds the pipe: give up on the output.
+        try:
+            p.kill()
+            p.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return ""
+
+
+def run_checks(worktree, timeout=None):
+    """Run the MAIN checkout's factory/checks.sh with cwd=worktree, in its own
+    session. Returns (returncode, output); returncode is None on timeout. On a
+    timeout or any exception (KeyboardInterrupt included) the whole process group
+    is killed before this returns or re-raises, so no checks.sh outlives the
+    caller's lock."""
+    env = dict(os.environ, FACTORY_WORKTREE=str(worktree), FACTORY_ROOT=str(ROOT),
+               PYTHONDONTWRITEBYTECODE="1")
+    p = subprocess.Popen(["bash", str(FACTORY / "checks.sh")], cwd=str(worktree), env=env, text=True,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(p)
+        return None, _drain(p)
+    except BaseException:
+        _kill_group(p)
+        _drain(p)
+        raise
+    return p.returncode, out or ""
+
+
+def head_and_clean(worktree):
+    """(HEAD sha or None, clean?) for worktree. Clean means `git status --porcelain
+    --untracked-files=normal` is empty (the gate's test). Never raises."""
+    try:
+        h = run(["git", "rev-parse", "HEAD"], cwd=worktree, timeout=30)
+        s = run(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=worktree, timeout=120)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None, False
+    sha = h.stdout.strip() if h.returncode == 0 else ""
+    if not _SHA_RE.match(sha):
+        return None, False
+    return sha, s.returncode == 0 and not s.stdout.strip()
+
+
+def read_check_pass(folder):
+    """The head sha recorded in <folder>/checks-pass.json, or None if the record
+    is missing, unreadable or malformed."""
+    try:
+        rec = json.loads((Path(folder) / CHECK_PASS).read_text())
+    except (OSError, ValueError):
+        return None
+    head = rec.get("head") if isinstance(rec, dict) else None
+    return head if isinstance(head, str) and _SHA_RE.match(head) else None
+
+
+def write_check_pass(folder, sha):
+    if not isinstance(sha, str) or not _SHA_RE.match(sha):
+        raise ValueError("not a 40-hex sha: %r" % (sha,))
+    atomic_write_json(Path(folder) / CHECK_PASS, {"head": sha, "at": now()})
+
+
+def clear_check_pass(folder):
+    try:
+        (Path(folder) / CHECK_PASS).unlink()
+    except FileNotFoundError:
+        pass
 
 
 def summary_md(bullets, body=""):
