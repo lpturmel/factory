@@ -52,6 +52,17 @@ from them.
   - CI config (`.github/workflows/*.yml`) is the best hint of what the team
     already treats as "passing".
   Only propose commands that exist; never invent a test command.
+- Generated files the checks rewrite (proposed as `generated_paths`; see
+  Call 3). Look for, and propose only what you find:
+  - ts-rs: a `ts-rs` dependency in a `Cargo.toml` → that crate's committed
+    `bindings/` folder, e.g. `backend/bindings/**`.
+  - sqlx: committed `.sqlx/` folders → `<dir>/.sqlx/**`.
+  - insta: an `insta` dependency and committed `snapshots/*.snap` files →
+    `**/snapshots/*.snap`.
+  - protobuf: committed output next to `*.proto` files (e.g. `*_pb2.py`,
+    `*.pb.go`) when a check regenerates it → that output's glob.
+  Entries are fnmatch globs relative to the repo root (`*` and `**` both
+  cross `/`). Never propose anything under `factory/`, `.claude/` or `.git/`.
 
 ## 2. Interview
 
@@ -119,6 +130,16 @@ detected commands in the description), `Edit the list` (then ask for the
 list as free text), and `None for now` (the gate then only checks commits and
 protected paths; warn that reviewers are then the only judge).
 
+Then, in the same call or its own, one question on generated files: "Which
+generated files may the gate restore and commit when the checks rewrite
+them?" When you detected generators, offer the detected globs (multiSelect,
+each with what generates it) and `None`; when you detected nothing, offer
+`None (Recommended)` only. The gate restores drift in these paths before the
+checks and commits what a passing run regenerates as one
+`chore(factory): regenerate generated files` commit, so a stale copy never
+costs a build round. Write only the globs the user confirms into
+`generated_paths`; the default is `[]`.
+
 **Call 4: finishing touches** (two questions):
 
 1. "Pre-approve what the factory's background agents need?" — `Yes
@@ -158,6 +179,7 @@ protected paths; warn that reviewers are then the only judge).
      "surfaces": {"ui": "...", "security": "..."},
      "reviewers": [{"name": "code-reviewer", "purpose": "...", "model": {"low": "haiku", "medium": "sonnet", "high": "sonnet"}, "when": "always", "focus": "- ...\n- ..."}],
      "checks": ["npm run lint", "npm test"],
+     "generated_paths": [],
      "models": {"intake": "fable", "spec-writer": "opus", "builder": "opus", "approver": "opus"},
      "efforts": {},
      "permissions": true
@@ -166,6 +188,10 @@ protected paths; warn that reviewers are then the only judge).
 
    `efforts` is optional: leave it out (or `{}`) unless the user set an
    effort, e.g. `{"code-reviewer": "low", "builder": "high"}`.
+   `generated_paths` is optional too: the globs the user confirmed, e.g.
+   `["backend/bindings/**", "backend/.sqlx/**"]`. The installer refuses an
+   entry that is absolute, has a `..` segment, is under `.git/`, or overlaps
+   `protected_paths`.
 
 2. `python3 <base>/install.py --project <project> --answers <file> --dry-run`
    and show the user the file list. Add `--force` only if they chose to update

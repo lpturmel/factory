@@ -50,6 +50,10 @@ a command that isn't pre-approved is simply denied. So:
   the main checkout. `factory/bin/job` pushes and opens the PR.
 - Never modify `protected_paths` in `factory/config.json` (the factory's
   checks, config, scripts, agents). The gate fails any branch that does.
+- Never revert or hand-edit files under `generated_paths` in
+  `factory/config.json`. The gate restores and commits regenerated files
+  itself, and `job check` restores the ones its own run rewrote. Any other
+  uncommitted change still fails the gate.
 - Update tests as the feature needs; never weaken, skip or special-case a test
   to pass. The code reviewer fails that.
 - Before you finish, run the checks with exactly `factory/bin/job check <job-id>`

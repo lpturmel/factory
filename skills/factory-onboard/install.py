@@ -22,6 +22,10 @@ answers.json:
   "models": {"intake": "fable", ...},            (optional)
   "efforts": {"code-reviewer": "low", ...},      (optional: agent -> low|medium|high|xhigh|max;
                                                   keys are fixed agents or reviewer names)
+  "generated_paths": ["backend/bindings/**"],   (optional: fnmatch globs of committed files the
+                                                  checks regenerate; the gate restores and commits
+                                                  them. Relative, no '..', not .git, and no overlap
+                                                  with the template's protected_paths)
   "permissions": true                            (optional: pre-approve what background agents need)
 }
 
@@ -33,6 +37,7 @@ alone unless --force. Prints one line per file.
 """
 import argparse
 import datetime
+import fnmatch
 import json
 import os
 import re
@@ -137,6 +142,25 @@ def validate_efforts(efforts, known):
             die("efforts[%s] = %s is not a valid effort (%s)" % (shown(k), shown(v), allowed))
 
 
+def generated_error(gen, protected):
+    """Same rules as factorylib.generated_paths_error; None when valid."""
+    if gen is None:
+        return None
+    if not isinstance(gen, list) or not all(isinstance(g, str) and g for g in gen):
+        return "must be a list of non-empty strings"
+    for g in gen:
+        if g.startswith("/"):
+            return "entry %s must be relative to the repo root" % shown(g)
+        if ".." in g.split("/"):
+            return "entry %s must not contain a '..' segment" % shown(g)
+        if g == ".git" or g.startswith(".git/"):
+            return "entry %s must not be inside .git" % shown(g)
+        for q in protected:
+            if g == q or fnmatch.fnmatch(g, q) or fnmatch.fnmatch(q, g):
+                return "entry %s overlaps protected_paths entry %s" % (shown(g), shown(q))
+    return None
+
+
 def describe_when(when):
     whens = when if isinstance(when, list) else [when]
     parts = []
@@ -206,6 +230,11 @@ def build_config(tmpl, a):
         c["models"]["agents"].update(a["models"])
     if a.get("efforts"):
         c["models"]["efforts"] = dict(a["efforts"])
+    err = generated_error(a.get("generated_paths"), c.get("protected_paths") or [])
+    if err:
+        die("generated_paths: " + err)
+    if a.get("generated_paths"):
+        c["generated_paths"] = list(a["generated_paths"])
     c["reviewers"] = [{k: r[k] for k in ("name", "purpose", "model", "when") if k in r} for r in a["reviewers"]]
     return json.dumps(c, indent=2) + "\n"
 

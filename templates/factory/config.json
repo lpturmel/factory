@@ -28,6 +28,7 @@
     ".claude/skills/factory/*",
     ".claude/settings.json"
   ],
+  "generated_paths": [],
 
   "surfaces": {
     "ui": "Changes anything a user sees or touches: layout, styles, components, copy, interaction.",
