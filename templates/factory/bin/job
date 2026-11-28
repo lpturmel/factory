@@ -18,8 +18,10 @@
     factory/bin/job merge <id>           sync with base, gate again, merge (stage merging)
     factory/bin/job move <id> <stage>    low-level move, still checked against TRANSITIONS
     factory/bin/job cost <id>            recompute cost from subagent transcripts
-    factory/bin/job check <id>           run checks.sh in the job's worktree (read-only; for the builder);
-                                         also refreshes the job's progress.json agent record
+    factory/bin/job check <id>           run checks.sh in the job's worktree (read-only; for the builder)
+                                         under the job's check lock (checks.lock, wait bounded by
+                                         gate_timeout_sec); also refreshes the job's progress.json
+                                         agent record and, after a clean pass, writes checks-pass.json
     factory/bin/job progress <id> [--text T] [--url U]
                                          for checks.sh (FACTORY_JOB_ID): say what the gate is
                                          waiting on, e.g. a CI run and its http(s) link. Only
@@ -787,22 +789,39 @@ def cmd_retry(job):
                                    "cleared " + ",".join(cleared) if cleared else "nothing to clear")
 
 
-def cmd_check(job):
-    """Run the main checkout's checks.sh in the job worktree. Changes no job state;
-    it only refreshes the job's progress.json agent record (the builder is alive)."""
-    import subprocess
-    touch_progress(job["id"])
+def cmd_check(config, job):
+    """Run the main checkout's checks.sh in the job worktree, under the job's check
+    lock (jobs/<id>/checks.lock; the wait is bounded by gate_timeout_sec). Never
+    takes the job state lock and changes no job state. It refreshes the job's
+    progress.json agent record (the builder is alive) and, after a pass on a clean
+    worktree whose HEAD did not move, writes jobs/<id>/checks-pass.json, which
+    lets builder-check skip a repeat run on the same commit."""
+    jid = job["id"]
+    touch_progress(jid)
     wt = job.get("worktree")
     if not wt or not Path(wt).is_dir():
-        print("ERROR %s has no worktree" % job["id"])
+        print("ERROR %s has no worktree" % jid)
         return 1
-    env = dict(os.environ, FACTORY_WORKTREE=wt, FACTORY_ROOT=str(F.ROOT), PYTHONDONTWRITEBYTECODE="1")
-    p = subprocess.run(["bash", str(F.FACTORY / "checks.sh")], cwd=wt, env=env, text=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    touch_progress(job["id"])
-    print("\n".join(p.stdout.rstrip().splitlines()[-80:]))
-    print("CHECKS %s (exit %d)" % ("PASS" if p.returncode == 0 else "FAIL", p.returncode))
-    return 0 if p.returncode == 0 else 1
+    folder = job_dir(jid)
+    try:
+        with F.check_lock(folder, int(config.get("gate_timeout_sec", 1800))) as waited:
+            if int(round(waited)) > 0:
+                print("waited %ds for check lock" % int(round(waited)))
+            F.clear_check_pass(folder)
+            head, clean = F.head_and_clean(wt)
+            rc, out = F.run_checks(wt)
+            if rc == 0 and head and clean and F.head_and_clean(wt) == (head, True):
+                try:
+                    F.write_check_pass(folder, head)
+                except (OSError, ValueError):
+                    pass  # no record only means builder-check runs the checks again
+    except F.CheckLockBusy as e:
+        print("ERROR %s check lock busy: waited %ds" % (jid, int(round(e.waited))))
+        return 1
+    touch_progress(jid)
+    print("\n".join(out.rstrip().splitlines()[-80:]))
+    print("CHECKS %s (exit %d)" % ("PASS" if rc == 0 else "FAIL", rc))
+    return 0 if rc == 0 else 1
 
 
 def touch_progress(jid):
@@ -961,7 +980,7 @@ def main(argv):
         elif cmd == "pick" and len(args) == 1:
             print(cmd_pick(config, args[0]))
         elif cmd == "check" and len(args) == 1:
-            return cmd_check(load(args[0]))
+            return cmd_check(config, load(args[0]))
         elif cmd in ("next", "feedback", "reject", "approve", "merge", "move", "cost", "retry") and args:
             jid = args[0]
             if cmd in ("next", "feedback", "approve", "merge"):

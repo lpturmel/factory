@@ -11,14 +11,20 @@
    can't edit the checks it is judged by. checks.sh inherits FACTORY_JOB_ID
    from `job next`, so it can call `factory/bin/job progress "$FACTORY_JOB_ID"
    --text ... --url ...` to say what it is waiting on (e.g. a CI run).
+   It runs under the job's check lock, <dir of out.md>/checks.lock, so it never
+   overlaps a `job check` or builder-check run for the same job. The gate waits
+   for the lock; the wait and the run together are bounded by gate_timeout_sec.
+   If the lock is still busy at the deadline, checks.sh does not run and the
+   gate fails with "check lock busy". The result is always the gate's own run.
 
-Writes <out.md> (## Summary + Result line) and <out>.log (full output).
-Prints one line "PASS" or "FAIL <reason>"; exit 0 on PASS, 1 on FAIL.
+Writes <out.md> (## Summary + Result line) and <out>.log (full output; when
+checks.sh was reached, its first line says how long the gate waited for the
+lock). Prints one line "PASS" or "FAIL <reason>" (plus the lock wait when it
+was more than 0s); exit 0 on PASS, 1 on FAIL.
 """
 import fnmatch
-import os
-import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -36,11 +42,14 @@ def main(argv):
     if len(argv) != 4:
         print(__doc__.strip())
         return 2
+    start = time.monotonic()
     worktree, base, out = Path(argv[1]).resolve(), argv[2], Path(argv[3])
     log_path = out.with_suffix(".log")
     config = F.load_config()
+    deadline = start + int(config.get("gate_timeout_sec", 1800))
     checks = F.FACTORY / "checks.sh"
     reason, log, detail = None, "", []
+    waited = None  # whole seconds waited for the check lock, once the gate got that far
 
     if not worktree.is_dir():
         reason = "worktree %s does not exist" % worktree
@@ -62,21 +71,30 @@ def main(argv):
         if not checks.exists():
             reason = "no factory/checks.sh in the main checkout"
         else:
-            env = dict(os.environ, FACTORY_WORKTREE=str(worktree), FACTORY_ROOT=str(F.ROOT),
-                       PYTHONDONTWRITEBYTECODE="1")
+            rc, busy = 0, False
             try:
-                p = subprocess.run(["bash", str(checks)], cwd=str(worktree), env=env, text=True,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   timeout=int(config.get("gate_timeout_sec", 1800)))
-                log = p.stdout
-                if p.returncode != 0:
-                    reason = "checks.sh exited %d" % p.returncode
-            except subprocess.TimeoutExpired as e:
-                log = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-                reason = "checks.sh timed out"
+                with F.check_lock(out.resolve().parent, max(0.0, deadline - time.monotonic())) as w:
+                    waited = int(round(w))
+                    rc, log = F.run_checks(worktree, max(1.0, deadline - time.monotonic()))
+            except F.CheckLockBusy as e:
+                waited, busy = int(round(e.waited)), True
+                reason = "check lock busy: waited %ds (gate_timeout_sec)" % waited
+            if not reason:
+                if rc is None:
+                    reason = "checks.sh timed out"
+                elif rc != 0:
+                    reason = "checks.sh exited %d" % rc
+            if waited or busy:
+                log = "waited %ds for check lock%s\n" % (waited, " (still busy)" if busy else "") + log
+            else:
+                log = "check lock: no wait\n" + log
 
     F.atomic_write(log_path, log)
     result = "FAIL" if reason else "PASS"
+    lock_note = None
+    if waited is not None:
+        lock_note = "check lock: waited %ds" % waited if waited else "check lock: no wait"
+    lock_busy = bool(reason) and reason.startswith("check lock busy")
     tail = "\n".join(log.rstrip().splitlines()[-60:])
     body = "## Verdict\n\nResult: %s\n" % result
     if detail:
@@ -88,8 +106,12 @@ def main(argv):
         reason or "checks.sh passed, no protected paths touched",
         "checks: main checkout's `factory/checks.sh`",
         "full log: `%s` (%d lines)" % (log_path.name, len(log.splitlines())),
+        lock_note,
     ], body))
-    print(result if not reason else "FAIL " + reason)
+    line = result if not reason else "FAIL " + reason
+    if waited and not lock_busy:  # the busy reason already says how long
+        line += " (waited %ds for check lock)" % waited
+    print(line)
     return 1 if reason else 0
 
 

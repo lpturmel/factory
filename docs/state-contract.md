@@ -310,11 +310,21 @@ the card for the stage and link to the rest. Verdict lines are plain
 | `reject.md` | `job reject` | human rejection | — |
 | `progress.json` | `job` (and `job progress`, `job check`, `builder-check`) | while agents or the gate run; see below | — (JSON) |
 | `.lock`, `.progress.lock` | `job` | transient lock files; ignore | — |
+| `checks.lock` | `gate`, `job check`, `builder-check` | held around every `checks.sh` run for the job; transient lock file; ignore | — |
+| `checks-pass.json` | `job check` (read by `builder-check`) | after a passing `job check` on a clean worktree whose HEAD did not move: `{"head": "<sha>", "at": "<iso>"}`; removed when the next `job check` starts | — (JSON) |
 
 `<round>` is the job's `round` at the time; `<reviewer>` is the reviewer's
 `name` from config (e.g. `review-2-code-reviewer.md`). `feedback-<k>.md` is
 numbered independently of rounds; the builder reads every feedback file newer
 than its previous build file.
+
+`checks.lock` serializes `checks.sh` runs within one job; different jobs still
+run their checks in parallel. The gate runs under the job state lock (`.lock`,
+held by `job next`/`merge`) and the check lock, in that order, and waits for the
+check lock within `gate_timeout_sec`. `job check` and `builder-check` take only
+the check lock, never `.lock`. When `builder-check` finds a `checks-pass.json`
+naming the worktree's current HEAD on a clean worktree, it skips its run; the
+gate never reads the record and always runs `checks.sh` itself.
 
 ### `progress.json` (optional liveness)
 
