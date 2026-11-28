@@ -124,6 +124,17 @@ test that was weakened, skipped or special-cased to pass. The
 builder also has a `SubagentStop` hook that runs the checks before it finishes,
 as a nudge; the gate is still what decides.
 
+Committed generated files that the checks rewrite (ts-rs bindings, sqlx
+offline data, snapshots) go in `generated_paths`. The gate restores drift in
+them before the checks, and after a passing run commits drift in them, and only
+in them, as one `chore(factory): regenerate generated files` commit, which
+`job` records in `job.json` `regenerated` and pushes before review. Drift
+anywhere else still fails the gate with the paths named. A path that matches
+`protected_paths` is never generated, and a list that overlaps
+`protected_paths` is a config error (gate exit 3) that touches nothing.
+`job check` and the builder's hook restore only the generated files their own
+run rewrote.
+
 **Agents judge what scripts can't.** Reviewers don't re-run the test suite;
 they read the diff for correctness, scope, security, UX and visual fit.
 

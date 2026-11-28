@@ -82,11 +82,8 @@ class ProgressTest(unittest.TestCase):
     # ---- agent records ----
 
     def spec_job(self, jid):
-        # a job at stage spec is still at round 0 (jobs are created at round 0
-        # and intake -> spec keeps it); spec -> build starts round 1
         j = job_fixture(jid, "spec")
-        j["round"] = 0
-        j["history"][0]["round"] = 0
+        j["round"] = 0  # a job in spec has not built yet; spec -> build starts round 1
         return j
 
     def test_spawn_writes_agent_record(self):

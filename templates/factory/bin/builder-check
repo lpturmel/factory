@@ -14,6 +14,10 @@ waits at most 300s for the lock (FACTORY_BUILDER_CHECK_LOCK_WAIT_SEC may lower
 it) and exits 0 if the lock stays busy; the wait and the run share one 1200s
 budget. It skips the run (exit 0) when checks-pass.json, written by a passing
 `job check`, names the worktree's current HEAD and the worktree is clean.
+
+With config.generated_paths set, generated files the checks run itself dirtied
+are restored afterwards, still under the lock (files already dirty before the
+run are left alone); the gate commits regenerated files.
 """
 import json
 import os
@@ -120,17 +124,49 @@ def main():
             except OSError:
                 lock.release()
                 lock = None
+        config = generated_config()
+        before = None
+        if config is not None:
+            try:
+                before = {p for _, p in F.status_paths(wt)}
+            except RuntimeError:
+                config = None
         remaining = BUDGET_SEC - (time.monotonic() - start)
         rc, out = F.run_checks(wt, max(1.0, remaining))
+        restored = restore_new_generated(config, wt, before) if config is not None else []
     finally:
         if lock is not None:
             lock.release()
     if rc is None or rc == 0:  # timed out, or passed
         return 0
     tail = "\n".join(out.rstrip().splitlines()[-40:])
+    note = ("\n\nRestored generated files this run rewrote: %s (the gate commits regenerated "
+            "files; don't revert or hand-edit them)\n" % ", ".join(restored)) if restored else ""
     sys.stderr.write("factory/checks.sh fails in %s (exit %d). Fix it and commit before you "
-                     "finish, or say in your build file why you can't.\n\n%s\n" % (wt, rc, tail))
+                     "finish, or say in your build file why you can't.\n\n%s\n%s" % (wt, rc, tail, note))
     return 2
+
+
+def generated_config():
+    """The config if it sets a valid, non-empty generated_paths; else None. Never exits."""
+    try:
+        config = json.loads(F.CONFIG_PATH.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(config, dict) or F.generated_paths_error(config) or not F.generated_list(config):
+        return None
+    return config
+
+
+def restore_new_generated(config, wt, before):
+    """Restore generated paths the checks run dirtied (dirty now, not in `before`)."""
+    try:
+        new = [(c, p) for c, p in F.status_paths(wt) if p not in before and F.is_generated(p, config)]
+        if new:
+            F.restore_paths(wt, new)
+    except RuntimeError:
+        return []
+    return sorted({p for _, p in new})
 
 
 if __name__ == "__main__":
