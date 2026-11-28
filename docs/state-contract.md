@@ -308,12 +308,66 @@ the card for the stage and link to the rest. Verdict lines are plain
 | `merge-gate-<round>.md` / `.log` | `gate` | `merging` | `Result: PASS\|FAIL` |
 | `merge.md` | `job merge` | `merging` → `merged` or failure | — |
 | `reject.md` | `job reject` | human rejection | — |
-| `.lock` | `job` | transient lock file; ignore | — |
+| `progress.json` | `job` (and `job progress`, `job check`, `builder-check`) | while agents or the gate run; see below | — (JSON) |
+| `.lock`, `.progress.lock` | `job` | transient lock files; ignore | — |
 
 `<round>` is the job's `round` at the time; `<reviewer>` is the reviewer's
 `name` from config (e.g. `review-2-code-reviewer.md`). `feedback-<k>.md` is
 numbered independently of rounds; the builder reads every feedback file newer
 than its previous build file.
+
+### `progress.json` (optional liveness)
+
+`job.json` only changes when a stage changes, so a 30-minute builder round or a
+gate waiting on CI looks idle from `job.json` alone. `progress.json` says what
+the job is waiting on right now. It is optional: nothing in the pipeline reads
+it, a factory without it behaves as before, and a dashboard must treat a
+missing or unparsable file as "no progress".
+
+```json
+{
+  "version": 1,
+  "job": "gh-142",
+  "stage": "build",
+  "round": 2,
+  "waiting_on": "agent",
+  "agents": ["builder"],
+  "started_at": "2026-11-28T19:34:03Z",
+  "heartbeat_at": "2026-11-28T19:52:40Z",
+  "until": "2026-11-28T20:52:40Z",
+  "detail": { "text": "E2E run", "url": "https://github.com/acme/x/actions/runs/1" }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `stage`, `round` | the job's stage and round when the record was written |
+| `waiting_on` | `agent` (a SPAWN line is out) or `gate` (the gate is running `checks.sh`) |
+| `agents` | agent names of the SPAWN tokens (the part before the first `:`); `[]` for the gate |
+| `heartbeat_at` | last time anything refreshed the record |
+| `until` | deadline: the record no longer counts after it |
+| `detail` | optional, gate records only: `text` (≤ 200 characters) and an `http(s)` `url` (≤ 2000 characters) |
+
+Who writes it:
+
+- `job next`, `feedback`, `approve`, `merge` and `reject` remove it when they
+  start (feedback only when it starts a new round). Printing `WAIT`, `DONE` or
+  `ERROR` leaves no file.
+- When `job` prints `SPAWN`, it writes an agent record with `until` = now + 60 min.
+- While the gate runs, it writes a gate record with `until` = now +
+  `gate_timeout_sec` + 5 min, and removes it when the gate returns. The gate's
+  `checks.sh` gets `FACTORY_JOB_ID=<id>` in its environment.
+- `job check <id>` and the `builder-check` stop hook push `heartbeat_at` and
+  `until` (now + 60 min) forward on an agent record. Nothing runs on a timer.
+- `job progress <id> [--text T] [--url U]` sets `detail` on a gate record, for a
+  `checks.sh` that waits on CI. It changes nothing else, never takes the job's
+  `.lock` (the gate holds it), drops a URL that is not `http://` or `https://`,
+  and exits 0 whenever its arguments parse, so it can never fail `checks.sh`.
+
+Writes use an atomic rename under `.progress.lock`. A dashboard counts a record
+only when `stage` equals the job's stage, now is before `until`, and
+`heartbeat_at` is less than 3 hours old; it renders `detail.url` as a link only
+if its protocol is `http:` or `https:`.
 
 ## 4. Backlog file (local mode): `<path>/factory/backlog/<stem>.md`
 

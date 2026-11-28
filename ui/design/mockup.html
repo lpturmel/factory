@@ -220,7 +220,9 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
 .card-foot { display: flex; align-items: center; white-space: nowrap; gap: var(--sp-3); margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .card-foot .spacer { flex: 1; }
 .card-flag { margin-top: 6px; font-size: var(--fs-xs); font-weight: 600; }
-.card-flag.attn { color: var(--st-attn); } .card-flag.warn { color: var(--st-warn); }
+.card-flag.attn { color: var(--st-attn); } .card-flag.warn { color: var(--st-warn); } .card-flag.ok { color: var(--st-ok); }
+.card.flag-ok { border-left: 3px solid var(--st-ok-line); }
+.card-working { margin-top: 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--st-run); }
 .rounds { display: inline-flex; gap: 2px; align-items: center; }
 .rounds i { width: 7px; height: 7px; border-radius: 2px; border: 1px solid var(--border-strong); }
 .rounds i.used { background: var(--text-muted); border-color: var(--text-muted); }
@@ -382,10 +384,10 @@ const FLOW = ["intake","spec","build","gate","review","approve","merging","merge
 
 const factories = [
   { id:"ledgerline", name:"ledgerline", path:"~/dev/ledgerline", backlog:{kind:"github", label:"acme/ledgerline", url:"#"}, merge:"pr",
-    run:{state:"running", heartbeat:t(9e3), concurrency:4, startedAt:t(3*hr+12*min)},
+    run:{state:"running", label:"Running · 3 working", heartbeat:t(9e3), concurrency:4, startedAt:t(3*hr+12*min)},
     week:{merged:18, rejected:2, spend:41.20, spark:[2,3,1,4,3,2,3]}, lastActivity:t(40e3) },
   { id:"tidepool", name:"tidepool", kind:"game", path:"~/games/tidepool", backlog:{kind:"local", label:"factory/backlog/ (14 ready)"}, merge:"local",
-    run:{state:"running", heartbeat:t(4e3), concurrency:3, startedAt:t(5*hr)},
+    run:{state:"running", label:"Running · 2 working", heartbeat:t(4e3), concurrency:3, startedAt:t(5*hr)},
     week:{merged:9, rejected:1, spend:63.75, spark:[1,0,2,2,1,3,0]}, lastActivity:t(15e3) },
   { id:"factory", name:"factory", path:"~/dev2/factory", backlog:{kind:"local", label:"factory/backlog/ (0 ready)"}, merge:"local",
     run:{state:"idle", heartbeat:t(2*hr+5*min)},
@@ -403,12 +405,13 @@ const jobs = [
   // ---------------- ledgerline ----------------
   { id:"gh-142", f:"ledgerline", title:"Archive closed invoices older than 7 years", src:"#142", stage:"needs-human", risk:"high", surfaces:["security"],
     reviewers:[R("code-reviewer","sonnet"),R("security-reviewer","opus")], round:2, maxRounds:3, created:t(26*hr), entered:t(3*hr+20*min), cost:9.84, pr:{n:388},
-    attention:{kind:"escalated", why:"Approver escalated", ask:"Migration drops invoices.legacy_ref. Nothing in the repo reads it, but a nightly export in another repo might. Safe to drop, or keep it nullable?"} },
+    attention:{kind:"ready-for-approval", why:"Ready for your approval", ask:"Gate and both reviewers passed in round 2. Migration drops invoices.legacy_ref. Nothing in the repo reads it, but a nightly export in another repo might. Safe to drop, or keep it nullable?"} },
   { id:"gh-151", f:"ledgerline", title:"Show VAT breakdown on invoice PDF", src:"#151", stage:"review", risk:"medium", surfaces:["ui"],
     reviewers:[R("code-reviewer","sonnet"),R("ux-reviewer","sonnet"),R("ui-reviewer","haiku")], round:2, maxRounds:3, created:t(5*hr), entered:t(6*min), cost:4.12, pr:{n:391},
     live:{"code-reviewer":"running", "ux-reviewer":"pass", "ui-reviewer":"running"} },
   { id:"gh-153", f:"ledgerline", title:"Rate-limit password reset endpoint", src:"#153", stage:"build", risk:"medium", surfaces:["security"],
-    reviewers:[R("code-reviewer","sonnet"),R("security-reviewer","opus")], round:1, maxRounds:3, created:t(70*min), entered:t(22*min), cost:1.96, pr:null },
+    reviewers:[R("code-reviewer","sonnet"),R("security-reviewer","opus")], round:1, maxRounds:3, created:t(70*min), entered:t(22*min), cost:1.96, pr:null,
+    working:"Building · round 1 · builder" },
   { id:"gh-149", f:"ledgerline", title:"Fix rounding in multi-currency totals", src:"#149", stage:"build", risk:"low", surfaces:[],
     reviewers:[R("code-reviewer","haiku")], round:3, maxRounds:3, created:t(4*hr), entered:t(3*min), cost:3.37, pr:{n:389},
     gateFails:2, attention:{kind:"gate", why:"Gate failed 2× in a row", ask:"Round 3 of 3 is building. If the gate fails again the job goes to needs-human."} },
@@ -519,7 +522,7 @@ function dur(ms) {
 const usd = (n) => "$" + n.toFixed(2);
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
-const ATTN_RANK = { "error":0, "max-rounds":1, "escalated":2, "gate":3, "needs-info":4 };
+const ATTN_RANK = { "error":0, "max-rounds":1, "escalated":2, "ready-for-approval":3, "gate":4, "needs-info":5 };
 function attentionItems(fid) {
   const items = jobs.filter(j => j.attention && (!fid || j.f === fid))
     .map(j => ({ job:j, f:fById[j.f], kind:j.attention.kind, since:j.entered }));
@@ -529,13 +532,15 @@ function attentionItems(fid) {
 const KIND_BADGE = {
   "max-rounds": ["tone-attn","▲","Max rounds"],
   "escalated":  ["tone-attn","▲","Needs human"],
-  "gate":       ["tone-warn","◆","Gate failing"],
+  "ready-for-approval": ["tone-ok","✓","Ready for your approval"],
+  "gate":      ["tone-warn","◆","Gate failing"],
   "needs-info": ["tone-warn","?","Needs info"],
   "error":      ["tone-attn","✕","Unreadable"],
 };
 const NEXT = {
   "max-rounds": (j) => "Decide · /factory feedback " + j.id,
   "escalated":  (j) => j.pr ? "Review PR #" + j.pr.n : "Decide",
+  "ready-for-approval": (j) => j.pr ? "Review PR #" + j.pr.n + " · /factory approve " + j.id : "Approve · /factory approve " + j.id,
   "gate":       (j) => "Watch round " + j.round + "/" + j.maxRounds,
   "needs-info": (j) => j.src.startsWith("#") ? "Author replies on issue " + j.src : "Answer in " + j.src.split("/").pop(),
 };
@@ -547,7 +552,7 @@ const stageBadge = (s) => `<span class="badge ${stageTone(s)}"><span class="glyp
 const RUN_BADGE = {
   running: ["tone-run","●","Running"], idle: ["tone-mute","○","Idle"], stopped: ["tone-stale","■","Stopped"], error: ["tone-attn","✕","Error"],
 };
-const runBadge = (f) => { const [c,g,l] = RUN_BADGE[f.run.state]; return `<span class="badge ${c}"><span class="glyph" aria-hidden="true">${g}</span>${l}</span>`; };
+const runBadge = (f) => { const [c,g,l0] = RUN_BADGE[f.run.state], l = (f.run.state === "running" && f.run.label) || l0; return `<span class="badge ${c}"><span class="glyph" aria-hidden="true">${g}</span>${l}</span>`; };
 const riskEl = (r) => r ? `<span class="risk ${r}" title="Risk ${r}"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>${r}</span>` : `<span class="faint" style="font-size:var(--fs-xs)">unrated</span>`;
 const short = (n) => n.replace(/-reviewer$/, "");
 const revEl = (r, state) => `<span class="rev ${state||""}" title="${esc(r.name)} reviewer on ${r.model}${state ? ": " + state : ""}">${state === "pass" ? '<span class="v">✓</span>' : state === "changes" ? '<span class="v">!</span>' : state === "running" ? '<span class="v">●</span>' : ""}${esc(short(r.name))} <span class="model">${r.model}</span></span>`;
@@ -560,7 +565,8 @@ const srcLink = (j) => { const f = fById[j.f]; return f.backlog.kind === "github
 let demoState = "live";
 let boardMode = "board";
 
-const YOUR_MOVE = new Set(["error","max-rounds","escalated"]);
+const YOUR_MOVE = new Set(["error","max-rounds","escalated","ready-for-approval"]);
+const BLOCKED = new Set(["error","max-rounds","escalated"]);
 function attnRow(it, fid, compact) {
   if (it.kind === "error") {
     const [c,g,l] = KIND_BADGE.error;
@@ -582,7 +588,7 @@ function viewAttention(fid) {
   let html = "";
   html += mine.length
     ? `<section class="attention" aria-labelledby="attnH${fid||""}">
-        <div class="attention-head"><span aria-hidden="true">▲</span><h2 id="attnH${fid||""}" style="font-size:inherit">Your move</h2><span class="num">${mine.length}</span><span class="spacer"></span><span class="hint">Blocked until you decide · oldest first</span></div>
+        <div class="attention-head"><span aria-hidden="true">▲</span><h2 id="attnH${fid||""}" style="font-size:inherit">Your move</h2><span class="num">${mine.length}</span><span class="spacer"></span><span class="hint">${mine.filter(i => BLOCKED.has(i.kind)).length} blocked · ${mine.filter(i => !BLOCKED.has(i.kind)).length} ready to approve · oldest first</span></div>
         ${mine.map(it => attnRow(it, fid, false)).join("")}</section>`
     : `<div class="attention-clear" role="status"><span aria-hidden="true">✓</span> Nothing is blocked on you${fid ? " in this factory" : ""}.</div>`;
   if (watch.length) html += `<section class="attention watch" aria-labelledby="watchH${fid||""}">
@@ -602,7 +608,7 @@ function waitingCell(fid) {
   return `<div class="waiting">${Object.entries(by).map(([k,n]) => { const [c,g,l] = KIND_BADGE[k]; return `<span><span class="badge ${c}"><span class="glyph" aria-hidden="true">${g}</span>${n} ${l.toLowerCase()}</span></span>`; }).join("")}</div>`;
 }
 const sparkEl = (arr) => { const m = Math.max(1,...arr); return `<span class="spark" aria-hidden="true">${arr.map(v => `<i class="${v?"":"zero"}" style="height:${Math.max(2, v/m*18)}px"></i>`).join("")}</span>`; };
-function rowClass(f) { if (f.run.state === "error") return "is-error"; if (attentionItems(f.id).length) return "is-attn"; if (f.run.state === "stopped") return "is-stale"; return ""; }
+function rowClass(f) { if (f.run.state === "error") return "is-error"; if (attentionItems(f.id).some(i => BLOCKED.has(i.kind))) return "is-attn"; if (f.run.state === "stopped") return "is-stale"; return ""; }
 function runCell(f) {
   if (f.run.state === "running") return `${runBadge(f)}<div class="faint" style="font-size:var(--fs-xs);margin-top:3px">${jobsOf(f.id).filter(j=>ACTIVE.includes(j.stage)).length}/${f.run.concurrency} slots · last write ${ago(f.run.heartbeat)}</div>`;
   if (f.run.state === "stopped") return `${runBadge(f)}<div class="faint" style="font-size:var(--fs-xs);margin-top:3px">since ${ago(f.run.heartbeat)}</div>`;
@@ -651,14 +657,15 @@ function viewOverview() {
 }
 
 function jobCard(j) {
-  const flag = j.attention ? (j.attention.kind === "gate" || j.attention.kind === "needs-info" ? "warn" : "attn") : "";
+  const flag = j.attention ? (j.attention.kind === "gate" || j.attention.kind === "needs-info" ? "warn" : j.attention.kind === "ready-for-approval" ? "ok" : "attn") : "";
   const live = j.live || {};
   return `<a class="card ${flag ? "flag-" + flag : ""}" href="#/f/${j.f}/j/${j.id}">
     <div class="card-top"><span class="mono">${j.id}</span><span>·</span><span>${j.src.startsWith("#") ? j.src : "backlog"}</span><span class="spacer"></span>${riskEl(j.risk)}</div>
     <div class="card-title">${esc(j.title)}</div>
     ${j.surfaces.length ? `<div class="card-row">${j.surfaces.map(s => `<span class="chip">${s}</span>`).join("")}</div>` : ""}
     ${j.reviewers.length ? `<div class="card-row">${j.reviewers.map(r => revEl(r, live[r.name])).join("")}</div>` : ""}
-    ${flag ? `<div class="card-flag ${flag}">${flag === "attn" ? "▲" : "◆"} ${esc(j.attention.why)}</div>` : ""}
+    ${flag ? `<div class="card-flag ${flag}">${flag === "attn" ? "▲" : flag === "ok" ? "✓" : "◆"} ${esc(j.attention.why)}</div>` : ""}
+    ${j.working ? `<div class="card-working"><span aria-hidden="true">●</span> ${esc(j.working)}</div>` : ""}
     <div class="card-foot">${roundsEl(j)}<span class="spacer"></span><span title="${dur(NOW - j.entered)} in ${j.stage}">⏱ ${dur(NOW - j.created)}</span><span>${usd(j.cost)}</span></div>
   </a>`;
 }
