@@ -204,6 +204,13 @@ Body: the comment or review text.
    login shell (sh, bash, zsh, fish).
 4. **Verdicts.** A failing verdict with `on_fail` jumps back and increments
    `iteration`. Out of iterations → `needs-you`.
+   **PR description.** In the PR merge modes the PR body is a brief for the
+   human (`engine/prbody.ts`): a status line, `## Needs your attention`
+   (unchecked checklist items and failing checks first, then review and build
+   notes, the spec's risk, assumptions and out of scope), `## What changed`
+   (goal, changes, diff stat, commits), each step's summary, and the run
+   facts. It is redacted, written at merge (`gh pr edit` on a reused PR), and
+   refreshed best effort after every step verdict while the run has an open PR.
    **Review lanes.** A review step whose `verify.md` has lanes starts one
    harness session per lane at once (env `FACTORY_REVIEW_LANE=<key>`), each
    writing `<writes>-<lane>.md` (e.g. `review-2-security.md`). A lane passes

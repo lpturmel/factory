@@ -8,17 +8,37 @@ afterEach(async () => {
   if (rig) { await rig.engine.idle(); rig.cleanup(); rig = null; }
 });
 
-/** Puts a fake `gh` first on PATH: it logs its args and answers `pr create` with a PR URL. */
-async function withFakeGh(r: Rig, fn: (log: string) => Promise<void>, prView = "") {
+/**
+ * Puts a fake `gh` first on PATH: it logs its args, answers `pr create` with a PR URL, and saves the body it
+ * gets on stdin (`pr create` to gh-create.md, each `pr edit` appended to gh-edit.md). `editFails` makes
+ * `pr edit` exit 1.
+ */
+async function withFakeGh(r: Rig, fn: (log: string) => Promise<void>, prView = "", o: { editFails?: boolean } = {}) {
   const bin = join(r.root, "bin");
   const log = join(r.root, "gh.log");
   mkdirSync(bin, { recursive: true });
   const view = prView ? `if [ "$1 $2" = "pr view" ]; then echo '${prView}'; fi\n` : "";
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> '${log}'\n${view}if [ "$1 $2" = "pr create" ]; then cat > /dev/null; echo https://github.com/acme/demo/pull/7; fi\nexit 0\n`);
+  const create = `if [ "$1 $2" = "pr create" ]; then cat > '${join(r.root, "gh-create.md")}'; echo https://github.com/acme/demo/pull/7; fi\n`;
+  const edit = `if [ "$1 $2" = "pr edit" ]; then echo "===== edit $3" >> '${join(r.root, "gh-edit.md")}'; cat >> '${join(r.root, "gh-edit.md")}'; ${o.editFails ? "echo 'edit refused' >&2; exit 1; " : ""}fi\n`;
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> '${log}'\n${view}${create}${edit}exit 0\n`);
   chmodSync(join(bin, "gh"), 0o755);
   const old = process.env.PATH;
   process.env.PATH = `${bin}:${old}`;
   try { await fn(log); } finally { process.env.PATH = old; }
+}
+
+const ghBody = (r: Rig, which: "create" | "edit") => {
+  const p = join(r.root, `gh-${which}.md`);
+  return existsSync(p) ? readFileSync(p, "utf8") : "";
+};
+
+/** A bare origin the repo pushes to, so the PR modes can push. */
+function addOrigin(r: Rig): string {
+  const origin = join(r.root, "origin.git");
+  sh(r.root, "git", "init", "-q", "--bare", origin);
+  sh(r.repo, "git", "remote", "add", "origin", origin);
+  sh(r.repo, "git", "push", "-q", "origin", "main");
+  return origin;
 }
 
 describe("engine: merge modes", () => {
@@ -45,6 +65,16 @@ describe("engine: merge modes", () => {
         if (mode === "pr-auto") expect(gh).toContain("pr merge 7 --auto --squash");
         else expect(gh).not.toContain("pr merge");
         expect(d.run.note).toContain("PR #7");
+        // The body is a brief: what needs you first, then what changed, then the step summaries.
+        const body = ghBody(r, "create");
+        expect(body).toContain("ready for your review");
+        expect(body.indexOf("## Needs your attention")).toBeGreaterThanOrEqual(0);
+        expect(body.indexOf("## Needs your attention")).toBeLessThan(body.indexOf("## What changed"));
+        expect(body.indexOf("## What changed")).toBeLessThan(body.indexOf("## Steps"));
+        expect(body).toContain("pr.txt");
+        expect(body).toContain("- made pr.txt");
+        expect(body).toContain(`Factory run \`${run.id}\``);
+        expect(gh).not.toContain("pr edit");
       });
     }, 30_000);
   }
@@ -117,7 +147,86 @@ describe("engine: merge modes", () => {
       expect(gh).not.toContain("pr create");
       expect(gh).toContain("pr ready 12");
       expect(gh).toContain("pr merge 12 --auto --squash");
+      // The reused PR's description is rewritten with this run's brief.
+      expect(gh).toContain("pr edit 12 --body-file -");
+      const edit = ghBody(r, "edit");
+      expect(edit).toContain("===== edit 12");
+      expect(edit).toContain("## Needs your attention");
+      expect(edit).toContain("- made d.txt");
     }, '{"number":12,"url":"https://github.com/acme/demo/pull/12","state":"OPEN","isDraft":true}');
+  }, 30_000);
+
+  it("a failed description edit of a reused PR does not stop the merge", async () => {
+    rig = makeRig({ settings: { merge: "pr" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    const r = rig;
+    addOrigin(r);
+    r.addTask("editfail");
+    r.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- made e.txt\n", commit: "e.txt" }] } });
+    await withFakeGh(r, async (log) => {
+      const run = await r.engine.dispatch("demo", { task: "editfail" });
+      await r.waitFor(run.id, (s) => s === "done");
+      const d = (await r.engine.get(run.id))!;
+      expect(d.run.pr).toEqual({ number: 12, url: "https://github.com/acme/demo/pull/12" });
+      expect(readFileSync(log, "utf8")).toContain("pr edit 12");
+      expect(d.run.note).toContain("PR #12 open");
+      expect(d.run.note).toContain("description not updated");
+      expect(r.moves.at(-1)!.status).toBe("review");
+    }, '{"number":12,"url":"https://github.com/acme/demo/pull/12","state":"OPEN","isDraft":false}', { editFails: true });
+  }, 30_000);
+
+  it("refreshes an open PR's description after each step verdict; a run without a PR makes no edits", async () => {
+    rig = makeRig({ settings: { merge: "pr" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }) } });
+    const r = rig;
+    addOrigin(r);
+    r.addTask("refresh");
+    r.plan({ steps: { "01-build.md": [
+      { write: "## Summary\n\n- first build\n", commit: "one.txt" },
+      { write: "## Summary\n\n- second build\n\n## Notes for the review\n\nCheck the retry path.\n", commit: "two.txt" },
+    ] } });
+    await withFakeGh(r, async (log) => {
+      const run = await r.engine.dispatch("demo", { task: "refresh" });
+      await r.waitFor(run.id, (s) => s === "done");
+      // First pass: no PR yet while the steps ran, so no edits; the PR is created at merge.
+      expect(readFileSync(log, "utf8")).not.toContain("pr edit");
+      expect((await r.engine.get(run.id))!.run.pr?.number).toBe(7);
+
+      await r.engine.message(run.id, "Also handle retries.");
+      await r.waitFor(run.id, (s) => s === "done");
+      const gh = readFileSync(log, "utf8");
+      expect(gh.split("\n").filter((l) => l.startsWith("pr create")).length).toBe(1);
+      const edits = ghBody(r, "edit").split("===== edit ").filter(Boolean);
+      expect(edits.length).toBe(2);
+      // After the build verdict: an "updating" body, with the new build's notes.
+      expect(edits[0].startsWith("7\n")).toBe(true);
+      expect(edits[0]).toContain("Status: updating");
+      expect(edits[0]).toContain("Check the retry path.");
+      expect(edits[0]).toContain("- second build");
+      // At merge: the reused PR gets the ready body.
+      expect(edits[1]).toContain("ready for your review");
+      expect(edits[1]).toContain("two.txt");
+      const d = (await r.engine.get(run.id))!;
+      expect(d.run.state).toBe("done");
+      expect(d.run.pr?.number).toBe(7);
+    });
+  }, 30_000);
+
+  it("redacts the run's secrets from the PR body", async () => {
+    rig = makeRig({ settings: { merge: "pr" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    const r = rig;
+    addOrigin(r);
+    r.secretValues.set("LEAKY", "sk-leaky-value");
+    r.addTask("leak");
+    // The secret reaches the body through git: the file name is in the diff stat and the commit subject.
+    r.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- made a file\n", commit: "sk-leaky-value.txt" }] } });
+    await withFakeGh(r, async () => {
+      const run = await r.engine.dispatch("demo", { task: "leak" });
+      await r.waitFor(run.id, (s) => s === "done");
+      const body = ghBody(r, "create");
+      expect(body).toContain("## What changed");
+      expect(body).toContain("**Commits**");
+      expect(body).not.toContain("sk-leaky-value");
+      expect(body).toContain("[redacted]");
+    });
   }, 30_000);
 
   it("a git failure while counting commits needs you and keeps the worktree (never 'no commits')", async () => {
