@@ -246,6 +246,7 @@ machine) or in a sandboxed harness.
 | `secrets/` | `SecretService`: keychain values, grants, requests, audit, redaction. |
 | `inbox/` | `InboxService`: GitHub notifications via `gh`. |
 | `usage/` | `UsageService`: per-harness limits. |
+| `update/` | Self-update under the LaunchAgent: fast-forward the factory checkout after a merge, rebuild, restart. |
 
 `ui/src/shared/model.ts` holds every type that crosses HTTP. `bin/factory`
 is the CLI agents call (Python, stdlib only, so it runs on any ssh host).

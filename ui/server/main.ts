@@ -2,7 +2,8 @@
 // Two listeners: the main port (UI + /api/*, never /api/agent/*) and the agent port (only /api/agent/*,
 // run token required), so agents and ssh tunnels never reach the UI API.
 // Run: bun server/main.ts     Env: FACTORY_HOME (default ~/.factory), FACTORY_PORT (default 4317),
-//                             FACTORY_AGENT_PORT (default FACTORY_PORT + 1)
+//                             FACTORY_AGENT_PORT (default FACTORY_PORT + 1),
+//                             FACTORY_AUTO_UPDATE=1 (set by the LaunchAgent: update and restart after merges)
 import { existsSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { makeBus } from "./core/bus.ts";
@@ -18,6 +19,7 @@ import * as secrets from "./secrets/index.ts";
 import * as engine from "./engine/index.ts";
 import * as inbox from "./inbox/index.ts";
 import * as usage from "./usage/index.ts";
+import { createUpdater } from "./update/index.ts";
 
 /** Builds every service against one late-bound Services object (modules only touch each other at call time). */
 export function createServices(opts: { home?: string; port?: number; agentPort?: number } = {}): Services {
@@ -117,6 +119,13 @@ export async function startServer(opts: { home?: string; port?: number; agentPor
   await s.engine.start();
   s.inbox.start();
   s.usage.start();
+  // Under the LaunchAgent: pull merges into this checkout, rebuild, and restart (update/index.ts).
+  if (process.env.FACTORY_AUTO_UPDATE === "1") {
+    createUpdater({
+      repo: resolve(import.meta.dir, "..", ".."),
+      running: async () => (await s.engine.list({ active: true })).filter((r) => r.state === "running").length,
+    }).start();
+  }
   console.log(`factory: http://127.0.0.1:${server.port}  agents: http://127.0.0.1:${agentServer.port}  (home ${s.paths.home})`);
   return { server, agentServer, services: s };
 }
