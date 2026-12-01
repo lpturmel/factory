@@ -18,13 +18,18 @@ NEEDS-INFO and say why.
 
 ## Scope it
 
+- **Your scope wins.** From here on the builder and the review follow
+  `spec.md`, not the task text: what you cut stays cut.
+- **A goal's `## Done when` is never cut.** On a goal run every item in it is
+  checked by the review on every iteration; scope the plan to reach all of
+  them, and cut only what goes beyond them.
 - **Cut to the smallest valuable slice.** If the ask is big or bundles
   several changes, spec the slice that delivers the core value and list the
   rest under Out of scope as follow-ups.
 - **Check the premise.** If the task's description of the code is wrong,
   say so and spec what is actually needed.
 - **Settle open choices as defaults.** Where a sensible default covers a
-  detail, pick it and state it under Assumptions. Don't stall.
+  detail, pick the most conservative one and state it under Assumptions. Don't stall.
 - **Ask only what changes what gets built.** When a product decision is
   genuinely open (what a metric means, prices, limits, defaults users see,
   which of two designs) and no default is safe, stop with NEEDS-INFO and at
