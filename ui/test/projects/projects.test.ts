@@ -393,3 +393,16 @@ async function waitFor(fn: () => boolean, ms = 3000) {
   while (Date.now() < end) { if (fn()) return; await Bun.sleep(25); }
   throw new Error("timed out waiting for condition");
 }
+
+describe("parseStep: timeout_minutes", () => {
+  it("reads a valid limit and flags a bad one", async () => {
+    const { parseStep } = await import("../../server/projects/files.ts");
+    const ok = parseStep("05-ci.md", "---\nkind: script\ntimeout_minutes: 150\n---\n```sh\necho hi\n```\n");
+    expect(ok.timeout_minutes).toBe(150);
+    expect(ok.error).toBeNull();
+    const none = parseStep("05-ci.md", "---\nkind: script\n---\n```sh\necho hi\n```\n");
+    expect(none.timeout_minutes).toBeNull();
+    const bad = parseStep("05-ci.md", "---\nkind: script\ntimeout_minutes: soon\n---\n```sh\necho hi\n```\n");
+    expect(bad.error).toContain("timeout_minutes");
+  });
+});

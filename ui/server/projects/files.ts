@@ -17,7 +17,7 @@ export function parseStep(file: string, text: string): Step {
   const name = file.replace(/^\d+-/, "").replace(/\.md$/, "");
   const step: Step = {
     file, name, kind: "agent", role: name, runner: "inherit", writes: null, verdict: [], on_fail: null,
-    skills: [], secrets: [], when: "always", body: text, error: null,
+    skills: [], secrets: [], when: "always", body: text, error: null, timeout_minutes: null,
   };
   let data: Record<string, unknown>;
   try {
@@ -50,6 +50,11 @@ export function parseStep(file: string, text: string): Step {
   if (data.when != null && data.when !== "") {
     if (WHENS.includes(data.when as Step["when"])) step.when = data.when as Step["when"];
     else problems.push(`when: expected ${WHENS.join(", ")}, got ${JSON.stringify(data.when)}`);
+  }
+  if (data.timeout_minutes != null && data.timeout_minutes !== "") {
+    const t = Number(data.timeout_minutes);
+    if (Number.isInteger(t) && t >= 1 && t <= 24 * 60) step.timeout_minutes = t;
+    else problems.push(`timeout_minutes: expected a whole number of minutes from 1 to 1440, got ${JSON.stringify(data.timeout_minutes)}`);
   }
   if (step.kind === "script" && !shBlock(step.body)) problems.push("script step has no ```sh block");
   if (problems.length) step.error = problems.join("; ");

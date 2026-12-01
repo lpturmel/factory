@@ -52,6 +52,19 @@ export async function mergePr(conn: HostConn, wt: string, o: { base: string; bra
   const push = await git(conn, wt, ["push", "--force-with-lease", "-u", "origin", o.branch], { timeoutMs: 300_000 });
   if (push.code !== 0) return { ok: false, note: `push failed: ${(push.stderr || push.stdout).trim().slice(-300)}` };
   let pr = o.existing;
+  // A step may already have opened a (draft) PR for this branch, e.g. so CI runs on it.
+  let draft = false;
+  const found = await conn.exec(["gh", "pr", "view", o.branch, "--json", "number,url,state,isDraft"], { cwd: wt, timeoutMs: 60_000 });
+  if (found.code === 0) {
+    try {
+      const j = JSON.parse(found.stdout) as { number: number; url: string; state: string; isDraft: boolean };
+      if (j.state === "OPEN") { pr = { number: j.number, url: j.url }; draft = j.isDraft; }
+    } catch { /* not JSON: treat as no PR */ }
+  }
+  if (draft && pr) {
+    const r = await conn.exec(["gh", "pr", "ready", String(pr.number)], { cwd: wt, timeoutMs: 60_000 });
+    if (r.code !== 0) return { ok: false, note: `gh pr ready #${pr.number} failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
+  }
   if (!pr) {
     const r = await conn.exec(["gh", "pr", "create", "--base", o.base, "--head", o.branch, "--title", o.title, "--body-file", "-"], { cwd: wt, stdin: o.body, timeoutMs: 120_000 });
     const url = r.stdout.trim().split("\n").pop() ?? "";

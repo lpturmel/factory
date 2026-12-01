@@ -9,11 +9,12 @@ afterEach(async () => {
 });
 
 /** Puts a fake `gh` first on PATH: it logs its args and answers `pr create` with a PR URL. */
-async function withFakeGh(r: Rig, fn: (log: string) => Promise<void>) {
+async function withFakeGh(r: Rig, fn: (log: string) => Promise<void>, prView = "") {
   const bin = join(r.root, "bin");
   const log = join(r.root, "gh.log");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> '${log}'\nif [ "$1 $2" = "pr create" ]; then cat > /dev/null; echo https://github.com/acme/demo/pull/7; fi\nexit 0\n`);
+  const view = prView ? `if [ "$1 $2" = "pr view" ]; then echo '${prView}'; fi\n` : "";
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> '${log}'\n${view}if [ "$1 $2" = "pr create" ]; then cat > /dev/null; echo https://github.com/acme/demo/pull/7; fi\nexit 0\n`);
   chmodSync(join(bin, "gh"), 0o755);
   const old = process.env.PATH;
   process.env.PATH = `${bin}:${old}`;
@@ -47,6 +48,27 @@ describe("engine: merge modes", () => {
       });
     }, 30_000);
   }
+
+  it("reuses a draft PR a step already opened: marks it ready instead of creating one", async () => {
+    rig = makeRig({ settings: { merge: "pr-auto" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    const r = rig;
+    const origin = join(r.root, "origin.git");
+    sh(r.root, "git", "init", "-q", "--bare", origin);
+    sh(r.repo, "git", "remote", "add", "origin", origin);
+    sh(r.repo, "git", "push", "-q", "origin", "main");
+    r.addTask("draft");
+    r.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- made d.txt\n", commit: "d.txt" }] } });
+    await withFakeGh(r, async (log) => {
+      const run = await r.engine.dispatch("demo", { task: "draft" });
+      await r.waitFor(run.id, (s) => s === "done");
+      const d = (await r.engine.get(run.id))!;
+      expect(d.run.pr).toEqual({ number: 12, url: "https://github.com/acme/demo/pull/12" });
+      const gh = readFileSync(log, "utf8");
+      expect(gh).not.toContain("pr create");
+      expect(gh).toContain("pr ready 12");
+      expect(gh).toContain("pr merge 12 --auto --squash");
+    }, '{"number":12,"url":"https://github.com/acme/demo/pull/12","state":"OPEN","isDraft":true}');
+  }, 30_000);
 
   it("a git failure while counting commits needs you and keeps the worktree (never 'no commits')", async () => {
     rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
