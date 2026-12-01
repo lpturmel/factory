@@ -38,6 +38,8 @@ export interface RunDoc {
   branch: string | null;
   worktree: string | null;
   base_branch: string | null;
+  /** What the run branched from and diffs against: `origin/<base>` for PR merge modes (fetched), else the local base. */
+  base_ref?: string | null;
   sessions: Record<string, string>;
   waiting_on: { secrets?: string[]; human?: string } | null;
   pr: { number: number; url: string } | null;

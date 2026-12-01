@@ -16,7 +16,7 @@ import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { nowIso, parseMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
 import type { EngineService, HarnessEvent, HostConn, Proc, Services, TurnSpec } from "../core/services.ts";
-import { addWorktree, commitsAhead, mergeLocal, mergePr, removeWorktree } from "./git.ts";
+import { addWorktree, commitsAhead, resolveBaseRef, mergeLocal, mergePr, removeWorktree } from "./git.ts";
 import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets } from "./parse.ts";
 import { buildPrompt, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
 import { insideRun, RunStore, summarize, type RunDoc } from "./store.ts";
@@ -210,6 +210,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       FACTORY_PROJECT_ROOT: ctx.project.path,
       FACTORY_OUT_DIR: `${d.worktree}/.factory/run`,
       FACTORY_BASE_BRANCH: d.base_branch ?? ctx.settings.base_branch ?? "main",
+      FACTORY_BASE_REF: d.base_ref ?? d.base_branch ?? ctx.settings.base_branch ?? "main",
       FACTORY_TASK: d.task,
       FACTORY_TASK_TITLE: d.title,
       ...(d.branch ? { FACTORY_BRANCH: d.branch } : {}),
@@ -373,8 +374,9 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     if (!d.worktree) {
       const base = d.base_branch ?? ctx.settings.base_branch ?? "main";
       try {
-        const wt = await addWorktree(ctx.conn, ctx.project.path, d.id, base);
-        await update(d.id, (x) => { x.worktree = wt.worktree; x.branch = wt.branch; x.base_branch = base; }, `worktree ${wt.worktree} on ${wt.branch} from ${base}`);
+        const ref = await resolveBaseRef(ctx.conn, ctx.project.path, base, (ctx.settings.merge ?? "pr") !== "local");
+        const wt = await addWorktree(ctx.conn, ctx.project.path, d.id, ref);
+        await update(d.id, (x) => { x.worktree = wt.worktree; x.branch = wt.branch; x.base_branch = base; x.base_ref = ref; }, `worktree ${wt.worktree} on ${wt.branch} from ${ref}`);
         await event(d, "status", null, `worktree ready: ${wt.branch}`);
       } catch (e) {
         await needsYou(d, `could not create the worktree: ${(e as Error).message}`);
@@ -548,7 +550,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const earlier = (await store.files(d.id)).map((f) => f.name).filter((n) => !n.endsWith(".invalid.md"));
       return buildPrompt({
         step, runId: d.id, project: d.project, kind: d.kind, iteration: d.iteration, maxIterations: d.max_iterations,
-        worktree: wt, baseBranch: d.base_branch ?? "main", outDir, writes, taskText: await taskText(ctx, d.task), checklist, earlier, skills,
+        worktree: wt, baseBranch: d.base_ref ?? d.base_branch ?? "main", outDir, writes, taskText: await taskText(ctx, d.task), checklist, earlier, skills,
       });
     };
 
@@ -672,7 +674,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return;
     }
     let ahead: number;
-    try { ahead = await commitsAhead(ctx.conn, wt, base); } catch (e) {
+    try { ahead = await commitsAhead(ctx.conn, wt, d.base_ref ?? base); } catch (e) {
       // Never "no commits" on a git failure: that would remove the worktree and call the run done.
       await needsYou(d, `could not count the commits on ${d.branch ?? "the branch"} ahead of ${base}; the worktree is kept: ${(e as Error).message}`);
       return;

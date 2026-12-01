@@ -181,7 +181,8 @@ Body: the comment or review text.
    injected into a run stays redacted for that run even if it is revoked or
    expires mid-turn. The run env also carries `FACTORY_URL` (the agent port),
    `FACTORY_RUN_TOKEN`, `FACTORY_RUN_ID`, `FACTORY_PROJECT`,
-   `FACTORY_PROJECT_ROOT`, `FACTORY_OUT_DIR`, `FACTORY_BASE_BRANCH`, `FACTORY_TASK`,
+   `FACTORY_PROJECT_ROOT`, `FACTORY_OUT_DIR`, `FACTORY_BASE_BRANCH`, `FACTORY_BASE_REF`
+   (what the run branched from: `origin/<base>`, fetched, in the PR merge modes), `FACTORY_TASK`,
    `FACTORY_TASK_TITLE`, `FACTORY_BRANCH`,
    `FACTORY_STEP` and `FACTORY_ITERATION`. Spawned processes never inherit
    the server's own `FACTORY_VAULT_KEY`, `FACTORY_SECRETS_BACKEND`,

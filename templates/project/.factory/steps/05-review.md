@@ -12,7 +12,7 @@ and the latest `build-<n>.md` and `verify-<n>.md` from the output dir, then
 the diff:
 
 ```sh
-git diff "$FACTORY_BASE_BRANCH"...HEAD
+git diff "$FACTORY_BASE_REF"...HEAD
 ```
 
 The verify step already ran the checks: don't re-run the whole suite. Use the
