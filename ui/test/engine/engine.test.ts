@@ -244,6 +244,28 @@ describe("engine: goal loop", () => {
   }, 30_000);
 });
 
+describe("engine: review coverage", () => {
+  it("a review that leaves a checklist item out is a FAIL even when every line it wrote is ticked", async () => {
+    rig = makeRig({ steps: {
+      "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }),
+      "02-review.md": STEP({ kind: "agent", writes: "review-{iteration}.md", verdict: ["PASS", "FAIL"], on_fail: "01-build.md", skill: "factory-verification" }),
+    } });
+    rig.addTask("cov");
+    rig.plan({ steps: {
+      "01-build.md": [{ write: "## Summary\n\n- b\n", commit: "c.txt" }, { write: "## Summary\n\n- b2\n", commit: "c2.txt" }],
+      "02-review.md": [
+        { verdict: "PASS", extra: CHECKS([["Checks pass", true]]) },                              // skipped "Docs updated"
+        { verdict: "PASS", extra: CHECKS([["Checks pass", true], ["Docs updated", true]]) },
+      ],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "cov" });
+    await rig.waitFor(run.id, (s) => s === "done");
+    const ev = await rig.engine.events(run.id);
+    expect(ev.filter((e) => e.kind === "verdict").map((e) => e.text)).toEqual(["02-review.md: FAIL", "02-review.md: PASS"]);
+    expect(ev.some((e) => e.text.includes("1 of 2 checklist items reviewed"))).toBe(true);
+  }, 30_000);
+});
+
 describe("engine: secrets", () => {
   it("waits in waiting-secrets for a declared secret, files a request, starts no step, then runs on grant", async () => {
     rig = makeRig({ settings: { secrets: ["API_KEY"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
@@ -451,4 +473,21 @@ describe("engine: control", () => {
     const md = readFileSync(join(rig.home, "runs", "demo", run.id, "run.md"), "utf8");
     expect(md).toContain("pending:");
   }, 30_000);
+});
+
+describe("review prompt", () => {
+  it("carries the whole verify.md, guidance included, and the task's Done when", async () => {
+    const { buildPrompt } = await import("../../server/engine/prompt.ts");
+    const step = { file: "04-review.md", name: "review", kind: "agent", role: "reviewer", runner: "inherit", writes: "review-{iteration}.md", verdict: ["PASS", "FAIL"], on_fail: "03-build.md", skills: ["factory-verification"], secrets: [], when: "always", body: "Review it." } as const;
+    const text = buildPrompt({
+      step: { ...step, verdict: [...step.verdict], skills: [...step.skills], secrets: [] }, runId: "r", project: "p", kind: "task", iteration: 1, maxIterations: 4,
+      worktree: "/w", baseBranch: "origin/main", outDir: "/w/.factory/run", writes: "review-1.md", taskText: "t",
+      checklist: ["Security (when …): no blocking findings", "Ship it"],
+      verifyText: "# Done when\n\n- [ ] Security (when …): no blocking findings\n  - access checks on every new route\n",
+      doneWhen: ["Ship it"], earlier: [], skills: [],
+    });
+    expect(text).toContain("  - access checks on every new route");
+    expect(text).toContain("<verify-md>");
+    expect(text).toContain("- [ ] Ship it");
+  });
 });
