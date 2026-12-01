@@ -26,7 +26,8 @@ Inbox, Secrets, Usage, Add project, Pipeline.
 | **Runner** | `harness / model / effort`, e.g. `claude-code/opus/high`. Project default, overridable per dispatch and per step. |
 | **Step** | One markdown file in `<repo>/.factory/steps/`, run in file-name order. Kind `agent`, `script` or `human`. |
 | **Run** | One dispatch of a task through the steps. State in `$FACTORY_HOME/runs/<project>/<run-id>/`. |
-| **Goal loop** | A run of a `goal` task: build ↔ verify repeats until every check in `verify.md` and the task's `## Done when` passes (the `factory-verification` skill), or max iterations. |
+| **Review** | One agent step in a fresh session (`skill: factory-verification`) that walks the project's `verify.md`, whole, as its instructions: gates plus the review areas the project requires. There are no separate reviewer agents. |
+| **Goal loop** | A run of a `goal` task: build ↔ review repeats until every check in `verify.md` and the task's `## Done when` passes (the `factory-verification` skill), or max iterations. |
 
 ## Files
 
@@ -50,7 +51,7 @@ inbox/<id>.md                  one GitHub notification
 
 ```
 project.md                     defaults: runner, merge, base branch, iterations, preflight
-verify.md                      "done when" checklist: `- [ ] item` lines (factory-verification)
+verify.md                      what a change must pass: gates and review areas as `- [ ] item` lines, with guidance (factory-verification)
 checks.md                      the project's check commands, in one ```sh block
 steps/NN-name.md               the pipeline
 backlog/<slug>.md              tasks (the board)

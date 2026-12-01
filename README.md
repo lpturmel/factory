@@ -23,12 +23,17 @@ project, Pipeline).
 - **Board** per project: ideas, backlog, doing, review, done. Drag cards; live
   runs animate on their card.
 - **Steps as markdown.** `.factory/steps/NN-name.md` defines the pipeline
-  (intake, spec, build, verify, review, approve by default). Each step's front
+  (intake, spec, build, review, approve by default). Each step's front
   matter sets its kind, runner, output file, verdicts and where to loop on
   failure; its body is the instruction.
-- **Goal loops** verify against `.factory/verify.md` plus the card's
-  `## Done when` list with the `factory-verification` skill, iterating until
-  every item passes.
+- **One fresh review, defined per project.** There are no reviewer agents to
+  configure. The review step is a new session that didn't write the code, and
+  it walks `.factory/verify.md`: the project's gates (checks, CI…) and the
+  review areas it requires (code, security, API, UI…, each with when it
+  applies and what to look for). Edit that file to change what a change must
+  pass.
+- **Goal loops** repeat build ↔ review until every item in `verify.md` and the
+  card's `## Done when` list passes.
 - **Secrets**: a small vault (macOS Keychain) with grants per project, several
   projects or all. Dispatch checks the secrets a run needs before it starts;
   an agent that discovers a new need asks through the `factory-secrets` skill,

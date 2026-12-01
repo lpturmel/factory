@@ -12,9 +12,8 @@ You build one iteration of this run in the worktree, and commit.
 - `spec.md`: what to build. For a goal run without a spec, the task's
   `## Done when` and the project checklist are the target.
 - From iteration 2 on, whatever sent you back:
-  - the latest `verify-<n>.md` (unchecked items under `## Checks` and its notes
-    for the builder),
-  - the latest `review-<n>.md` whose verdict is CHANGES (its blocking findings),
+  - the latest `review-<n>.md`: its unchecked items under `## Checks` and its
+    notes for the builder,
   - every `feedback-*.md` (the human's words; they override the spec where
     they conflict).
 - Your own earlier `build-<n>.md`, for context.
@@ -28,7 +27,7 @@ You build one iteration of this run in the worktree, and commit.
 - Don't change the factory's own files under `.factory/` (steps, checks,
   verify list, settings).
 - Update tests as the feature needs; never weaken, skip or special-case a test
-  to pass. The reviewer fails that.
+  to pass. The review fails that.
 - Run `factory check` before you finish. If it fails, fix the cause.
 - If you can't finish (a contradiction in the spec, missing access), commit
   what is sound and say exactly what blocks you.
@@ -46,13 +45,13 @@ You build one iteration of this run in the worktree, and commit.
 
 ## Addressed
 
-- <each unchecked item / review finding / feedback item → how you handled it>
+- <each unchecked review item / feedback item → how you handled it>
 
 ## Checks
 
 <result of `factory check`, and anything not verified>
 
-## Notes for reviewers
+## Notes for the review
 
 <optional: tradeoffs, things you'd like a second look at>
 ```

@@ -27,6 +27,9 @@ export interface PromptInput {
   writes: string | null;
   taskText: string;
   checklist: string[] | null;   // verify.md + Done when, for verification steps
+  /** The whole .factory/verify.md, so its guidance (when an item applies, what to look for) reaches the reviewer. */
+  verifyText?: string | null;
+  doneWhen?: string[];
   earlier: string[];            // file names already in the out dir
   skills: { name: string; body: string }[];
 }
@@ -57,10 +60,19 @@ export function buildPrompt(p: PromptInput): string {
     "",
   );
   if (p.checklist) {
-    lines.push("## Checklist to verify", "", "Walk every item (the project's verify.md, then the task's `## Done when`):", "");
-    if (p.checklist.length) for (const c of p.checklist) lines.push(`- [ ] ${c}`);
-    else lines.push("- [ ] The task's description is implemented and the project's checks pass");
-    lines.push("");
+    lines.push("## Checklist to verify", "");
+    if (p.verifyText && p.verifyText.trim()) {
+      // The whole file, not just its items: the text around them is the project's instructions for judging them.
+      lines.push("Walk every `- [ ]` item below: the project's `.factory/verify.md` (as written, with its guidance), then the task's `## Done when`.", "");
+      lines.push("<verify-md>", p.verifyText.trim(), "</verify-md>", "");
+      const done = p.doneWhen ?? [];
+      if (done.length) { lines.push("The task's `## Done when`:", ""); for (const c of done) lines.push(`- [ ] ${c}`); lines.push(""); }
+    } else {
+      lines.push("Walk every item (the project's verify.md, then the task's `## Done when`):", "");
+      if (p.checklist.length) for (const c of p.checklist) lines.push(`- [ ] ${c}`);
+      else lines.push("- [ ] The task's description is implemented and the project's checks pass");
+      lines.push("");
+    }
   }
   const earlier = p.earlier.filter((n) => n !== p.writes);
   if (earlier.length) {

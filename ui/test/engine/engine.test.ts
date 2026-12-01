@@ -452,3 +452,20 @@ describe("engine: control", () => {
     expect(md).toContain("pending:");
   }, 30_000);
 });
+
+describe("review prompt", () => {
+  it("carries the whole verify.md, guidance included, and the task's Done when", async () => {
+    const { buildPrompt } = await import("../../server/engine/prompt.ts");
+    const step = { file: "04-review.md", name: "review", kind: "agent", role: "reviewer", runner: "inherit", writes: "review-{iteration}.md", verdict: ["PASS", "FAIL"], on_fail: "03-build.md", skills: ["factory-verification"], secrets: [], when: "always", body: "Review it." } as const;
+    const text = buildPrompt({
+      step: { ...step, verdict: [...step.verdict], skills: [...step.skills], secrets: [] }, runId: "r", project: "p", kind: "task", iteration: 1, maxIterations: 4,
+      worktree: "/w", baseBranch: "origin/main", outDir: "/w/.factory/run", writes: "review-1.md", taskText: "t",
+      checklist: ["Security (when …): no blocking findings", "Ship it"],
+      verifyText: "# Done when\n\n- [ ] Security (when …): no blocking findings\n  - access checks on every new route\n",
+      doneWhen: ["Ship it"], earlier: [], skills: [],
+    });
+    expect(text).toContain("  - access checks on every new route");
+    expect(text).toContain("<verify-md>");
+    expect(text).toContain("- [ ] Ship it");
+  });
+});

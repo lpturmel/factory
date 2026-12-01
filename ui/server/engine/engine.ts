@@ -543,14 +543,16 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       for (const n of skillNames) { const b = await loadSkill(s.paths.skills, n); if (b) skills.push({ name: n, body: b }); }
       if (!skills.some((x) => x.name === "factory-secrets")) { const b = await loadSkill(s.paths.skills, "factory-secrets"); if (b) skills.push({ name: "factory-secrets", body: b }); }
       let checklist: string[] | null = null;
+      let verifyText: string | null = null;
       if (isVerifyStep(step)) {
         const verify = await s.projects.verifyChecklist(d.project).catch(() => [] as string[]);
         checklist = [...verify, ...(ctx.task?.doneWhen ?? [])];
+        verifyText = await s.projects.readFactoryFile(d.project, "verify.md").catch(() => null);
       }
       const earlier = (await store.files(d.id)).map((f) => f.name).filter((n) => !n.endsWith(".invalid.md"));
       return buildPrompt({
         step, runId: d.id, project: d.project, kind: d.kind, iteration: d.iteration, maxIterations: d.max_iterations,
-        worktree: wt, baseBranch: d.base_ref ?? d.base_branch ?? "main", outDir, writes, taskText: await taskText(ctx, d.task), checklist, earlier, skills,
+        worktree: wt, baseBranch: d.base_ref ?? d.base_branch ?? "main", outDir, writes, taskText: await taskText(ctx, d.task), checklist, verifyText, doneWhen: ctx.task?.doneWhen ?? [], earlier, skills,
       });
     };
 

@@ -5,7 +5,7 @@ runner: inherit
 writes: spec.md
 ---
 
-You write the spec the builder builds and the verifier and reviewer judge
+You write the spec the builder builds and the review judges
 against. Read `intake.md` from the output dir if there is one (its `## Scope`
 is what was accepted, and it wins over the task), the task, and the code in
 the worktree, so the spec is grounded in files that exist. Don't change any

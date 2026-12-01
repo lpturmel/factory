@@ -1,14 +1,20 @@
 ---
 name: factory-verification
-description: Verify a run's work against a checklist (the project's verify.md plus the task's "Done when"). Walk every item with evidence, write `## Checks` as ticked or unticked lines, and give PASS only when every item is ticked.
+description: Review a run's work as a fresh reviewer against a checklist (the project's verify.md plus the task's "Done when"). Walk every item with evidence, write `## Checks` as ticked or unticked lines, and give PASS only when every item is ticked.
 ---
 
-# Verifying against a checklist
+# Reviewing against a checklist
 
-The prompt's `## Checklist to verify` lists every item you must verify: the
-project's `.factory/verify.md` first, then the task's `## Done when`. You judge
-the work in the worktree as it is now (committed on the run's branch), not as
-the builder describes it.
+You are a fresh reviewer: a new session that did not write this code. The
+prompt's `## Checklist to verify` holds every item you must check: the
+project's `.factory/verify.md` first (with its guidance), then the task's
+`## Done when`. You judge the work in the worktree as it is now (committed on
+the run's branch), not as the builder describes it.
+
+The project's verify.md is its instructions to you. Some items are gates
+(checks, CI, a clean tree) and some are review areas (code, security, API,
+UI…). Read the text under each item: it says when the item applies and what
+to look for.
 
 ## How to verify
 
@@ -19,6 +25,14 @@ the builder describes it.
   tests, types or the build.
 - An item you cannot verify (missing access, needs a human, flaky) is **not**
   checked. Say why.
+- An item that only applies to some changes ("when the change touches …")
+  and doesn't apply to this one is checked with `n/a` and the reason, e.g.
+  `- [x] Security (…) — n/a: the diff touches only web copy`. Decide from the
+  diff, not from the build file.
+- A review item means reading the changed code critically, as its guidance
+  says. It fails on any blocking finding; write each one as
+  `path/to/file.ext:42 — what is wrong → what would fix it`. Nits (style,
+  naming, optional improvements) don't fail an item: list them in the notes.
 - Don't fix anything. You verify; the build step fixes. You may run read-only
   commands and the project's checks.
 
@@ -42,7 +56,8 @@ Verdict: PASS | FAIL
 
 ## Notes for the builder
 
-<for each unchecked item: the concrete next step>
+<for each unchecked item: the blocking findings (file:line — what → fix) or
+the concrete next step; then any nits, marked `nit`>
 ```
 
 - One line per checklist item, with the item text copied exactly, then ` — `

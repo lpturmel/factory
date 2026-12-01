@@ -111,7 +111,7 @@ describe("keyboardMove", () => {
 });
 
 describe("card state", () => {
-  const steps = [step("01-intake.md", "task"), step("02-spec.md"), step("03-build.md"), step("04-verify.md"), step("06-approve.md", "always", "human")];
+  const steps = [step("01-intake.md", "task"), step("02-spec.md"), step("03-build.md"), step("04-review.md"), step("05-approve.md", "always", "human")];
   test("tone follows the run", () => {
     expect(cardTone(task("a", "doing", 0, { run: run() }))).toBe("running");
     expect(cardTone(task("a", "doing", 0, { run: run({ state: "waiting-secrets", waiting_on: { secrets: ["X"] } }) }))).toBe("blocked");

@@ -14,7 +14,7 @@ import { PageHeader } from "../components/ui.tsx";
 const DEFAULT_WRITES = [".factory/project.md", ".factory/verify.md", ".factory/checks.md", ".factory/steps/", ".factory/backlog/"];
 const NOTES: Record<string, string> = {
   "project.md": "runner, merge, iterations", "verify.md": "done-when checklist", "checks.md": "commands to run", "backlog/": "your tasks as .md",
-  ".gitignore": "ignores worktrees/ and run/", "04-verify.md": "factory-verification",
+  ".gitignore": "ignores worktrees/ and run/", "04-review.md": "fresh review against verify.md",
 };
 
 /** ".factory/steps/01-intake.md" list → indented tree rows, in first-seen order. */
