@@ -210,6 +210,9 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       FACTORY_PROJECT_ROOT: ctx.project.path,
       FACTORY_OUT_DIR: `${d.worktree}/.factory/run`,
       FACTORY_BASE_BRANCH: d.base_branch ?? ctx.settings.base_branch ?? "main",
+      FACTORY_TASK: d.task,
+      FACTORY_TASK_TITLE: d.title,
+      ...(d.branch ? { FACTORY_BRANCH: d.branch } : {}),
       ...extra,
     };
     if (ctx.conn.host.kind === "local") env.PATH = `${dirname(s.paths.cli)}:${process.env.PATH ?? "/usr/bin:/bin"}`;
@@ -474,7 +477,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     await event(d, "step", step.file, `${step.file}: running script`);
     const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
     interrupts.delete(d.id);
-    const proc = ctx.conn.spawn(["sh", "-c", script], { cwd: d.worktree!, env, timeoutMs: SCRIPT_TIMEOUT });
+    const proc = ctx.conn.spawn(["sh", "-c", script], { cwd: d.worktree!, env, timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : SCRIPT_TIMEOUT });
     track(d.id, proc);
     const lines: string[] = [];
     const keep = (l: string) => { lines.push(l); if (lines.length > 400) lines.shift(); };
@@ -574,7 +577,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness],
     }, {
       env,
-      timeoutMs: TURN_TIMEOUT,
+      timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : TURN_TIMEOUT,
       onSpawn: (p) => track(d.id, p),
       onEvent: (ev) => onHarnessEvent(d.id, d.project, step.file, runner.harness, ev),
     });

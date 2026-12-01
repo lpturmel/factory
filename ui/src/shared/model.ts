@@ -105,6 +105,8 @@ export interface Step {
   body: string;
   /** Set when the file is broken (bad YAML or an invalid field); the other fields are best effort. */
   error?: string | null;
+  /** Per-step time limit for a script step or an agent turn (minutes); null = the engine default. */
+  timeout_minutes?: number | null;
 }
 
 // ---------- tasks (board cards) ----------

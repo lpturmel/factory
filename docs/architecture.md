@@ -98,6 +98,7 @@ on_fail: 03-build.md    # step to loop back to on a failing verdict
 skill: factory-verification   # optional: skill(s) from this repo's skills/ inlined in the prompt
 secrets: [GITHUB_TOKEN]
 when: goal              # optional: goal | task | always (default)
+timeout_minutes: 150    # optional: limit for this script step or agent turn (default 30 for scripts, 120 for agents)
 ```
 The body is the step's instructions. A `script` step's body holds one ```sh
 block, run in the worktree; exit 0 is PASS. A `human` step waits for the
@@ -180,7 +181,8 @@ Body: the comment or review text.
    injected into a run stays redacted for that run even if it is revoked or
    expires mid-turn. The run env also carries `FACTORY_URL` (the agent port),
    `FACTORY_RUN_TOKEN`, `FACTORY_RUN_ID`, `FACTORY_PROJECT`,
-   `FACTORY_PROJECT_ROOT`, `FACTORY_OUT_DIR`, `FACTORY_BASE_BRANCH`,
+   `FACTORY_PROJECT_ROOT`, `FACTORY_OUT_DIR`, `FACTORY_BASE_BRANCH`, `FACTORY_TASK`,
+   `FACTORY_TASK_TITLE`, `FACTORY_BRANCH`,
    `FACTORY_STEP` and `FACTORY_ITERATION`. Spawned processes never inherit
    the server's own `FACTORY_VAULT_KEY`, `FACTORY_SECRETS_BACKEND`,
    `FACTORY_HOME`, `FACTORY_PORT` or `FACTORY_AGENT_PORT`. On ssh hosts the
