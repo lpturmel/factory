@@ -10,7 +10,7 @@
 // FACTORY_HOME, FACTORY_PORT and FACTORY_AGENT_PORT, if set when you install, are baked into the agent.
 // (Agents reach the server on FACTORY_AGENT_PORT, default FACTORY_PORT + 1.)
 // The working directory is "/" on purpose: under launchd, a process whose cwd is inside
-// the project folder blocked forever in getcwd() at startup. The reader uses absolute paths.
+// the project folder blocked forever in getcwd() at startup. The server uses absolute paths.
 
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
@@ -41,7 +41,7 @@ function plist(): string {
   <key>ProgramArguments</key>
   <array>
     <string>${esc(process.execPath)}</string>
-    <string>${esc(join(root, "server", "reader.ts"))}</string>
+    <string>${esc(join(root, "server", "main.ts"))}</string>
   </array>
   <key>WorkingDirectory</key><string>/</string>
   <key>EnvironmentVariables</key>
