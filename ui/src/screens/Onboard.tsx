@@ -6,6 +6,7 @@ import type { Effort, HarnessId, InspectResult, ProjectSettings } from "../share
 import { EFFORTS, HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
+import { canSubmit, isCurrent, type Inspected } from "../data/onboard.ts";
 import { href } from "../data/mode.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
@@ -41,7 +42,8 @@ export default function Onboard() {
   const [host, setHost] = createSignal("local");
   const [path, setPath] = createSignal("");
   const [name, setName] = createSignal("");
-  const [ins, setIns] = createSignal<InspectResult | null>(null);
+  const [inspected, setInspected] = createSignal<Inspected | null>(null);
+  const ins = (): InspectResult | null => inspected()?.result ?? null;
   const [inspecting, setInspecting] = createSignal(false);
   const [inspectErr, setInspectErr] = createSignal<string | null>(null);
   const [merge, setMerge] = createSignal<ProjectSettings["merge"]>("pr");
@@ -58,19 +60,20 @@ export default function Onboard() {
   const efforts = () => harnesses().find((x) => x.id === h())?.efforts ?? EFFORTS;
   const chosenModel = () => (models().includes(model()) ? model() : models()[0] ?? "default");
   const tree = createMemo(() => fileTree(ins()?.willWrite.length ? ins()!.willWrite : DEFAULT_WRITES));
-  const ready = (p = path()) => !!ins() && !ins()!.problems.length && ins()!.path === p.trim() && ins()!.host === host();
+  const ready = () => canSubmit(inspected(), host(), path());
 
   let seq = 0;
   async function inspect(raw?: string) {
     const p = (raw ?? path()).trim();
     if (!p) return;
+    const hostName = host();
     const mine = ++seq;
     setInspecting(true);
     setInspectErr(null);
     try {
-      const r = await api.inspect(host(), p);
+      const r = await api.inspect(hostName, p);
       if (mine !== seq) return;
-      setIns(r);
+      setInspected({ host: hostName, path: p, result: r });
       if (!name().trim()) setName(r.suggestedName);
       if (!base().trim() && r.defaultBranch) setBase(r.defaultBranch);
       if (checks() == null) setChecks(r.suggestedChecks.join("\n"));
@@ -129,7 +132,7 @@ export default function Onboard() {
             <div class="host-pick" role="radiogroup" aria-label="Host">
               <For each={hosts()}>
                 {(x) => (
-                  <button type="button" role="radio" aria-checked={host() === x.name ? "true" : "false"} class={["kind-opt", { on: host() === x.name }]} onClick={() => { setHost(x.name); setIns(null); }}>
+                  <button type="button" role="radio" aria-checked={host() === x.name ? "true" : "false"} class={["kind-opt", { on: host() === x.name }]} onClick={() => { setHost(x.name); setInspected(null); }}>
                     <span class="kind-opt-t"><span class={["dot", x.status === "ok" ? "ok" : x.status === "unreachable" ? "attn" : "mute"]} aria-hidden="true" />{x.kind === "local" ? (x.label ?? "This Mac") : `${x.label ?? x.name} · ssh`}</span>
                     <span class="kind-opt-d">{x.kind === "local" ? "a local folder" : "harnesses run there"}</span>
                   </button>
@@ -140,7 +143,7 @@ export default function Onboard() {
                 <span class="kind-opt-d">ssh target + runner check</span>
               </button>
             </div>
-            <Show when={addingHost()}><AddHost onAdded={(n) => { setHost(n); setAddingHost(false); setIns(null); }} /></Show>
+            <Show when={addingHost()}><AddHost onAdded={(n) => { setHost(n); setAddingHost(false); setInspected(null); }} /></Show>
             <label class="field">
               <span class="field-label">Folder</span>
               <span class="row">
@@ -214,7 +217,7 @@ export default function Onboard() {
           <Show when={err()}><p class="attn-text" role="alert">{err()}</p></Show>
           <div class="row end">
             <a class="btn ghost" href={href("/")}>Cancel</a>
-            <button type="submit" class="btn primary" disabled={busy() || !path().trim() || (!!ins() && ins()!.problems.length > 0 && ins()!.path === path().trim())}>
+            <button type="submit" class="btn primary" disabled={busy() || !path().trim() || (isCurrent(inspected(), host(), path()) && inspected()!.result.problems.length > 0)}>
               {busy() ? "Adding…" : "Add project and review steps"}
             </button>
           </div>
