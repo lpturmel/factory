@@ -2,11 +2,15 @@
 
 export const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n) + `… (${s.length - n} more chars)` : s);
 
+/** Input keys a human looks for first: claude/codex (snake_case) then agy (CapitalCase). */
+const DESCRIBE_KEYS = ["command", "file_path", "path", "pattern", "url", "query", "description",
+  "CommandLine", "AbsolutePath", "Path", "TargetFile", "SearchPath", "Pattern", "Query", "Url", "URL"];
+
 /** One-line description of a tool call's input: the field a human would look for first. */
 export function describeInput(input: unknown): string {
   if (!input || typeof input !== "object") return "";
   const o = input as Record<string, unknown>;
-  for (const k of ["command", "file_path", "path", "pattern", "url", "query", "description"]) {
+  for (const k of DESCRIBE_KEYS) {
     if (typeof o[k] === "string" && o[k]) return " " + clip(String(o[k]).replace(/\s+/g, " "), 300);
   }
   return "";

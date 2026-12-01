@@ -4,7 +4,7 @@ One local app that runs coding agents across all your projects. You keep a
 kanban board per project, dispatch a card as a **task** (one pass through the
 project's steps) or a **goal loop** (build ↔ verify until a checklist passes),
 and pick the harness per project or per dispatch: Claude Code, Codex or
-Antigravity, with any model and reasoning level.
+Antigravity (through the `agy` CLI), with any model and reasoning level.
 
 This repo is the single source of truth: the engine, the skills agents use,
 the step templates and the UI all live here. A project only gets a
