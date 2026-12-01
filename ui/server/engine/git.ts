@@ -1,0 +1,95 @@
+// Git on the project's host: one worktree per run, and the three merge modes.
+import type { HostConn } from "../core/services.ts";
+
+export class GitError extends Error {}
+
+async function git(conn: HostConn, cwd: string, args: string[], opts: { stdin?: string; timeoutMs?: number } = {}) {
+  return conn.exec(["git", "-C", cwd, ...args], { timeoutMs: opts.timeoutMs ?? 120_000, stdin: opts.stdin });
+}
+
+async function gitOk(conn: HostConn, cwd: string, args: string[]): Promise<string> {
+  const r = await git(conn, cwd, args);
+  if (r.code !== 0) throw new GitError(`git ${args.join(" ")}: ${(r.stderr || r.stdout).trim().slice(-400)}`);
+  return r.stdout.trim();
+}
+
+export const worktreePath = (repo: string, runId: string) => `${repo}/.factory/worktrees/${runId}`;
+export const branchName = (runId: string) => `factory/${runId}`;
+
+/** `git worktree add -b factory/<id> .factory/worktrees/<id> <base>`; reuses an existing one. */
+export async function addWorktree(conn: HostConn, repo: string, runId: string, base: string): Promise<{ worktree: string; branch: string }> {
+  const wt = worktreePath(repo, runId);
+  const branch = branchName(runId);
+  if (await conn.exists(`${wt}/.git`)) return { worktree: wt, branch };
+  const has = await git(conn, repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  if (has.code === 0) await gitOk(conn, repo, ["worktree", "add", wt, branch]);
+  else await gitOk(conn, repo, ["worktree", "add", "-b", branch, wt, base]);
+  // Step outputs live in .factory/run/ inside the worktree; never let them be committed.
+  await conn.writeFile(`${wt}/.factory/run/.gitignore`, "*\n");
+  return { worktree: wt, branch };
+}
+
+export async function removeWorktree(conn: HostConn, repo: string, wt: string): Promise<void> {
+  await git(conn, repo, ["worktree", "remove", "--force", wt]);
+  if (await conn.exists(wt)) await conn.remove(wt);
+  await git(conn, repo, ["worktree", "prune"]);
+}
+
+/** Commits on HEAD that `base` lacks. Throws GitError when git fails (never reads a failure as 0). */
+export async function commitsAhead(conn: HostConn, wt: string, base: string): Promise<number> {
+  const out = await gitOk(conn, wt, ["rev-list", "--count", `${base}..HEAD`]);
+  const n = Number(out);
+  if (!/^\d+$/.test(out) || !Number.isFinite(n)) throw new GitError(`git rev-list --count ${base}..HEAD: unexpected output ${JSON.stringify(out.slice(0, 80))}`);
+  return n;
+}
+
+export type MergeResult =
+  | { ok: true; note: string; pr?: { number: number; url: string }; merged: boolean }
+  | { ok: false; note: string };
+
+/** Push the branch and open (or reuse) a PR; `auto` also turns on auto-merge (squash). */
+export async function mergePr(conn: HostConn, wt: string, o: { base: string; branch: string; title: string; body: string; existing: { number: number; url: string } | null; auto: boolean }): Promise<MergeResult> {
+  const push = await git(conn, wt, ["push", "--force-with-lease", "-u", "origin", o.branch], { timeoutMs: 300_000 });
+  if (push.code !== 0) return { ok: false, note: `push failed: ${(push.stderr || push.stdout).trim().slice(-300)}` };
+  let pr = o.existing;
+  if (!pr) {
+    const r = await conn.exec(["gh", "pr", "create", "--base", o.base, "--head", o.branch, "--title", o.title, "--body-file", "-"], { cwd: wt, stdin: o.body, timeoutMs: 120_000 });
+    const url = r.stdout.trim().split("\n").pop() ?? "";
+    const m = /\/pull\/(\d+)/.exec(url);
+    if (r.code !== 0 || !m) return { ok: false, note: `gh pr create failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
+    pr = { number: Number(m[1]), url };
+  }
+  if (o.auto) {
+    const r = await conn.exec(["gh", "pr", "merge", String(pr.number), "--auto", "--squash"], { cwd: wt, timeoutMs: 120_000 });
+    if (r.code !== 0) return { ok: true, pr, merged: false, note: `PR #${pr.number} open; auto-merge failed: ${(r.stderr || r.stdout).trim().slice(-200)}` };
+    return { ok: true, pr, merged: false, note: `PR #${pr.number} open with auto-merge (squash)` };
+  }
+  return { ok: true, pr, merged: false, note: `PR #${pr.number} open, awaiting merge` };
+}
+
+/** Merge the base into the branch, then fast-forward the base to the branch. */
+export async function mergeLocal(conn: HostConn, repo: string, wt: string, o: { base: string; branch: string }): Promise<MergeResult> {
+  const m = await git(conn, wt, ["merge", "--no-edit", o.base]);
+  if (m.code !== 0) {
+    const files = (await git(conn, wt, ["diff", "--name-only", "--diff-filter=U"])).stdout.trim().split("\n").filter(Boolean);
+    await git(conn, wt, ["merge", "--abort"]);
+    return { ok: false, note: `merge conflict with ${o.base}${files.length ? ": " + files.join(", ") : ""}` };
+  }
+  const sha = await gitOk(conn, wt, ["rev-parse", "HEAD"]);
+  // Which checkout has the base branch checked out? Fast-forward there so its files follow.
+  const list = (await git(conn, repo, ["worktree", "list", "--porcelain"])).stdout.split("\n");
+  let cur: string | null = null;
+  let holder: string | null = null;
+  for (const l of list) {
+    if (l.startsWith("worktree ")) cur = l.slice(9);
+    else if (l === `branch refs/heads/${o.base}`) holder = cur;
+  }
+  if (holder) {
+    const ff = await git(conn, holder, ["merge", "--ff-only", sha]);
+    if (ff.code !== 0) return { ok: false, note: `could not fast-forward ${o.base} in ${holder}: ${(ff.stderr || ff.stdout).trim().slice(-300)}` };
+  } else {
+    const old = await gitOk(conn, repo, ["rev-parse", `refs/heads/${o.base}`]);
+    await gitOk(conn, repo, ["update-ref", `refs/heads/${o.base}`, sha, old]);
+  }
+  return { ok: true, merged: true, note: `fast-forwarded ${o.base} to ${sha.slice(0, 10)}` };
+}

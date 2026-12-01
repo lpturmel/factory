@@ -1,0 +1,275 @@
+# Factory v3: one app, every project
+
+The factory is a local app (Bun server + SolidJS UI in `ui/`) that runs coding
+agents against any number of projects. This repo is the only source of truth
+for the factory's logic: skills, step templates, the engine and the UI. A
+project gets nothing copied into it except a `.factory/` folder of **markdown
+it owns** (its steps, its checklist, its backlog). Updating the factory means
+pulling this repo and restarting the app; no project needs re-installing.
+
+Everything the system stores is markdown with YAML-ish front matter (plus raw
+harness logs as `.jsonl`). A human can read, grep and hand-edit every piece of
+state, and the app reloads it.
+
+UI design: the Design canvas "Factory multi-project app"
+(https://claude.ai/artifact/H11YuAdZ8SLa6JZdv5AWdF): Board, Run, Dispatch,
+Inbox, Secrets, Usage, Add project, Pipeline.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| **Host** | A machine that holds checkouts and runs harnesses: `local` (this Mac) or `ssh` (`user@devbox`). |
+| **Project** | A git repo on a host, registered in the app. |
+| **Task** | One backlog card: a markdown file in `<repo>/.factory/backlog/`. Kind `task` or `goal`. |
+| **Harness** | An agent CLI: `claude-code`, `codex`, `antigravity`. |
+| **Runner** | `harness / model / effort`, e.g. `claude-code/opus/high`. Project default, overridable per dispatch and per step. |
+| **Step** | One markdown file in `<repo>/.factory/steps/`, run in file-name order. Kind `agent`, `script` or `human`. |
+| **Run** | One dispatch of a task through the steps. State in `$FACTORY_HOME/runs/<project>/<run-id>/`. |
+| **Goal loop** | A run of a `goal` task: build ↔ verify repeats until every check in `verify.md` and the task's `## Done when` passes (the `factory-verification` skill), or max iterations. |
+
+## Files
+
+### Factory home: `$FACTORY_HOME` (default `~/.factory`)
+
+```
+settings.md                    global settings (front matter)
+hosts/<name>.md                one per host
+projects/<slug>.md             one per registered project
+runs/<project>/<run-id>/
+  run.md                       run state (front matter) + human log (body)
+  events.jsonl                 raw normalized harness events (redacted)
+  <step outputs>.md            what each step wrote (copied back from the worktree)
+secrets/<NAME>.md              secret METADATA only: grants, note, expiry. Values live in the OS keychain.
+secrets/requests/<id>.md       an agent's request for a secret
+secrets/audit.md               one line per read
+inbox/<id>.md                  one GitHub notification
+```
+
+### In a project: `<repo>/.factory/`
+
+```
+project.md                     defaults: runner, merge, base branch, iterations, preflight
+verify.md                      "done when" checklist: `- [ ] item` lines (factory-verification)
+checks.md                      the project's check commands, in one ```sh block
+steps/NN-name.md               the pipeline
+backlog/<slug>.md              tasks (the board)
+.gitignore                     ignores worktrees/ and run/
+worktrees/<run-id>/            one git worktree per run (ignored)
+```
+
+Inside a run's worktree, agents write their step output to
+`<worktree>/.factory/run/<file>`; the engine copies it to the run folder. This
+works the same for local and ssh hosts.
+
+## Front matter schemas
+
+All timestamps ISO 8601 UTC with `Z`. Unknown keys are kept on rewrite.
+
+`projects/<slug>.md`
+```yaml
+name: api-server
+slug: api-server
+host: local            # hosts/<name>.md
+path: /Users/me/dev/api-server
+repo: acme/api-server  # null without a GitHub remote
+added_at: 2026-12-01T15:00:00Z
+```
+
+`.factory/project.md`
+```yaml
+runner: claude-code/opus/high
+merge: pr               # pr | pr-auto | local
+base_branch: main
+max_iterations: 4       # task runs
+goal_max_iterations: 8  # goal loops
+preflight: agent        # agent | declared
+secrets: []             # names every run of this project needs
+```
+
+`.factory/steps/NN-name.md`
+```yaml
+kind: agent             # agent | script | human
+role: builder           # free text, shown in the UI and the prompt
+runner: inherit         # or harness/model/effort; dispatch override wins over inherit only
+writes: build-{iteration}.md
+verdict: [PASS, FAIL]   # first `Verdict:` line in the written file
+on_fail: 03-build.md    # step to loop back to on a failing verdict
+skill: factory-verification   # optional: skill(s) from this repo's skills/ inlined in the prompt
+secrets: [GITHUB_TOKEN]
+when: goal              # optional: goal | task | always (default)
+```
+The body is the step's instructions. A `script` step's body holds one ```sh
+block, run in the worktree; exit 0 is PASS. A `human` step waits for the
+Approve / Reject buttons.
+
+`.factory/backlog/<slug>.md`
+```yaml
+title: Remote runner over SSH
+status: backlog         # ideas | backlog | doing | review | done
+kind: task              # task | goal
+order: 3                # position in its column
+runner: codex/default/high   # optional per-task default
+secrets: [DEVBOX_SSH_KEY]
+source: gh#31           # optional: where it came from
+run: factory-20261201-ab12   # latest run id, set by the engine
+```
+Body: description. A `goal` task adds a `## Done when` section of
+`- [ ] item` lines, verified together with `verify.md`.
+
+`runs/.../run.md`
+```yaml
+id: api-server-20261201-1530-ab12
+project: api-server
+task: remote-runner
+kind: goal
+state: running          # queued | waiting-secrets | running | needs-you | paused | done | failed | cancelled
+runner: codex/default/high
+host: local
+step: 03-build.md
+iteration: 3
+max_iterations: 8
+checks: {passed: 7, total: 10}
+branch: factory/api-server-20261201-1530-ab12
+worktree: /Users/me/dev/api-server/.factory/worktrees/...
+sessions: {03-build.md: "<harness session id>"}
+waiting_on: null        # null | {secrets: [NAME]} | {human: "approve"}
+pr: null
+started_at / updated_at / finished_at
+```
+Body: one `- HH:MM:SS text` line per notable event.
+
+`secrets/<NAME>.md` (no value, ever)
+```yaml
+name: STRIPE_TEST_KEY
+grants: ["factory"]     # project slugs, or ["*"] for all projects
+note: test mode only
+expires_at: null
+created_at / updated_at / last_read_at / last_read_by
+```
+
+`inbox/<id>.md`
+```yaml
+id: gh-1234567
+kind: review            # review | approved | comment | issue | mention | ci
+repo: acme/api-server
+ref: PR #44
+url: https://github.com/...
+author: mira-k
+title: Provider adapter
+unread: true
+done: false
+project: api-server     # when the repo maps to a registered project
+task: antigravity-adapter
+updated_at: ...
+```
+Body: the comment or review text.
+
+## Flow of a dispatch
+
+1. **Preflight.** Union of declared secrets (project, steps, task) plus, with
+   `preflight: agent`, one short read-only harness turn that lists the secrets
+   the task will need (`Secret: NAME — why`). Missing or ungranted names become
+   secret requests; the run sits in `waiting-secrets` and never starts a step.
+2. **Worktree.** `git worktree add -b factory/<run-id> .factory/worktrees/<run-id> <base>` on the project's host.
+3. **Steps** in file order (skipping `when` mismatches). Agent steps spawn the
+   step's runner with a prompt assembled from: the step body, the inlined
+   skills (`factory-step` always, plus the step's `skill`), the task file, and
+   the paths of earlier outputs. Secrets granted to the project are injected as
+   env vars of the harness process and redacted from every log; a value
+   injected into a run stays redacted for that run even if it is revoked or
+   expires mid-turn. The run env also carries `FACTORY_URL` (the agent port),
+   `FACTORY_RUN_TOKEN`, `FACTORY_RUN_ID`, `FACTORY_PROJECT`,
+   `FACTORY_PROJECT_ROOT`, `FACTORY_OUT_DIR`, `FACTORY_BASE_BRANCH`,
+   `FACTORY_STEP` and `FACTORY_ITERATION`. Spawned processes never inherit
+   the server's own `FACTORY_VAULT_KEY`, `FACTORY_SECRETS_BACKEND`,
+   `FACTORY_HOME`, `FACTORY_PORT` or `FACTORY_AGENT_PORT`. On ssh hosts the
+   env travels on ssh's stdin (`sh -s`), never in a command line; without
+   env the remote command is base64-encoded, so it means the same in any
+   login shell (sh, bash, zsh, fish).
+4. **Verdicts.** A failing verdict with `on_fail` jumps back and increments
+   `iteration`. Out of iterations → `needs-you`.
+5. **Mid-run secret.** An agent that needs a secret runs
+   `factory secret need NAME --why "..."` (the `factory-secrets` skill). If it
+   isn't granted, the CLI files a request and tells the agent to stop. When
+   the harness exits, the engine sees the open request, sets
+   `waiting-secrets`, and on grant **resumes the same harness session** with
+   the new env.
+6. **Board.** The engine moves the card: `doing` on dispatch, `review` on a
+   human step or a finished run awaiting merge, `done` on merge.
+
+## Trust model
+
+On the `local` host, agents run as the same OS user as the factory: they can
+read `$FACTORY_HOME`, the other repos and (with the keychain unlocked) ask
+for anything that user can. Secret grants, the agent-port split and run
+tokens are policy that keeps well-behaved agents in their lane, not
+isolation. For real isolation run agents on an ssh host (another user or
+machine) or in a sandboxed harness.
+
+## Server layout (`ui/server/`)
+
+| Path | Owns |
+|---|---|
+| `main.ts` | HTTP server, static files, wiring of services. |
+| `core/` | `paths`, `md` (front matter + atomic write), `http` (router, guards), `bus` (SSE), `services.ts` (interfaces every module codes against). |
+| `hosts/` | `HostService`: hosts registry + `exec`/`spawn`/file ops over local or ssh. |
+| `harness/` | One adapter per harness: command line, stream parser, resume. |
+| `engine/` | `EngineService`: preflight, worktrees, step loop, verdicts, goal loop, runs. |
+| `projects/` | `ProjectService` + `TaskService`: registry, onboarding, `.factory` files, backlog CRUD. |
+| `secrets/` | `SecretService`: keychain values, grants, requests, audit, redaction. |
+| `inbox/` | `InboxService`: GitHub notifications via `gh`. |
+| `usage/` | `UsageService`: per-harness limits. |
+
+`ui/src/shared/model.ts` holds every type that crosses HTTP. `bin/factory`
+is the CLI agents call (Python, stdlib only, so it runs on any ssh host).
+`skills/` holds the markdown skills inlined into prompts. `templates/project/`
+is what onboarding writes into a repo.
+
+## HTTP API
+
+Two listeners, both bound to 127.0.0.1 (`main.ts`, `handleApi(…, {scope})`):
+
+- **Main port** (`FACTORY_PORT`, default 4317): the UI and every `/api/*`
+  route below except `/api/agent/*`, which is a 404 there.
+- **Agent port** (`FACTORY_AGENT_PORT`, default main + 1): only
+  `/api/agent/*`, and every request needs the run's `x-factory-run-token`
+  (401 without one). Everything else is a 404. `FACTORY_URL`, the ssh
+  reverse tunnel (`-R p:127.0.0.1:p`) and `HostConn.serverUrl()` all use
+  this port, so neither agents nor other users of an ssh host can reach
+  the UI API through them.
+
+Host header must be `127.0.0.1` or `localhost`. Mutations on the main port
+need `content-type: application/json` (forces a CORS preflight a foreign
+page can't pass). A run token stops working once its run is done, failed
+or cancelled.
+
+```
+GET    /api/state                                   projects, hosts, harnesses, counts
+GET    /api/events                                  SSE: {type, ...} see model.ts BusEvent
+GET    /api/hosts            POST /api/hosts         PATCH/DELETE /api/hosts/:name
+POST   /api/hosts/:name/check
+GET    /api/projects         POST /api/projects      (onboard)
+GET    /api/projects/:p      PATCH /api/projects/:p  DELETE /api/projects/:p
+POST   /api/projects/inspect                        {host, path} → what onboarding found
+GET    /api/projects/:p/settings  PUT …              .factory/project.md front matter
+GET    /api/projects/:p/files?path=…  PUT …          read/write a .factory/*.md file
+GET    /api/projects/:p/steps
+GET    /api/projects/:p/tasks  POST …
+PATCH  /api/projects/:p/tasks/:t                    {status?, order?, title?, ...}; moves cards
+DELETE /api/projects/:p/tasks/:t
+POST   /api/projects/:p/dispatch                    DispatchRequest → RunSummary
+POST   /api/projects/:p/preflight                   DispatchRequest → PreflightResult (no run)
+GET    /api/runs?project=&state=
+GET    /api/runs/:id                                RunDetail
+GET    /api/runs/:id/events?after=N                 RunEvent[]
+GET    /api/runs/:id/files/:name                    a step output
+POST   /api/runs/:id/{pause,resume,cancel,approve,reject,message}
+GET    /api/secrets          POST /api/secrets       PATCH/DELETE /api/secrets/:name
+GET    /api/secrets/requests
+POST   /api/secrets/requests/:id/grant {value?, grants}   POST …/deny
+POST   /api/agent/secrets/need {name, why}          → {status: granted|pending|denied, request?}   (agent port only)
+GET    /api/inbox            POST /api/inbox/sync
+POST   /api/inbox/:id/{read,done,task,send}
+GET    /api/usage            POST /api/usage/refresh
+```

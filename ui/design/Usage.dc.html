@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Usage limits</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#090b10}
+a{color:#8fd8ff}a:hover{color:#c4ecff}
+@keyframes fxspin{to{transform:rotate(360deg)}}
+@keyframes fxfill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.fx-fill{transform-origin:left center;animation:fxfill 600ms cubic-bezier(.2,.9,.25,1) both}
+@media (prefers-reduced-motion: reduce){.fx-fill{animation:none}}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1000px; background: #090b10; color: #eef1f7; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+  <div style="flex: 1 1 248px; max-width: 248px; display: flex">
+    <dc-import name="Sidebar" active="usage" hint-size="248px,1000px"></dc-import>
+  </div>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 16px 24px; border-bottom: 1px solid #1f2533; background: #0b0e14">
+      <h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 22px; font-weight: 700">Usage limits</h1>
+      <span style="font-size: 13px; color: #a9b2c4">Read from each harness's own usage report · refreshed 1m ago</span>
+    </header>
+
+    <div style="display: flex; flex-direction: column; gap: 18px; padding: 20px 24px 32px">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; border-radius: 12px; background: rgba(255,107,107,.07); border: 1px solid rgba(255,107,107,.38); font-size: 13.5px">
+        <strong style="color: #ff9a9a">Antigravity is at 87% of today's quota.</strong>
+        <span style="color: #c9d1e0">New dispatches that default to it will ask before starting. Claude Code has room for about 2 more hours at the current pace.</span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px">
+        <sc-for list="{{ providers }}" as="p" hint-placeholder-count="3">
+          <section style="padding: 16px; border-radius: 14px; background: #121620; border: 1px solid #1f2533; display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <span aria-hidden="true" style="{{ p.dot }}"></span>
+              <h2 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 17px; font-weight: 600">{{ p.name }}</h2>
+              <span style="flex: 1"></span>
+              <span style="font-size: 12px; color: #a9b2c4">{{ p.plan }}</span>
+            </div>
+            <sc-for list="{{ p.windows }}" as="w" hint-placeholder-count="2">
+              <div style="display: flex; flex-direction: column; gap: 6px">
+                <div style="display: flex; align-items: baseline; gap: 8px">
+                  <span style="font-size: 13px; color: #c9d1e0; flex: 1">{{ w.label }}</span>
+                  <span style="{{ w.pctStyle }}">{{ w.pct }}%</span>
+                </div>
+                <div style="height: 8px; border-radius: 999px; background: #1f2533; overflow: hidden"><div class="fx-fill" style="{{ w.bar }}"></div></div>
+                <span style="font-size: 12px; color: #8891a5">{{ w.reset }}</span>
+              </div>
+            </sc-for>
+            <div style="display: flex; gap: 14px; padding-top: 10px; border-top: 1px solid #1f2533; font-size: 12.5px; color: #a9b2c4">
+              <span><strong style="color: #eef1f7">{{ p.running }}</strong> running</span>
+              <span><strong style="color: #eef1f7">{{ p.default }}</strong> projects default to it</span>
+            </div>
+          </section>
+        </sc-for>
+      </div>
+
+      <section aria-labelledby="proj-h" style="border-radius: 14px; background: #121620; border: 1px solid #1f2533; overflow: hidden">
+        <div style="padding: 14px 16px; border-bottom: 1px solid #1f2533; display: flex; align-items: baseline; gap: 10px">
+          <h2 id="proj-h" style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 16px; font-weight: 600">This week by project</h2>
+          <span style="font-size: 12.5px; color: #8891a5">tokens across all harnesses</span>
+        </div>
+        <div style="overflow-x: auto">
+          <table style="width: 100%; min-width: 720px; border-collapse: collapse; font-size: 13px">
+            <thead><tr style="text-align: left; color: #8891a5; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase">
+              <th scope="col" style="padding: 10px 16px; font-weight: 600">Project</th>
+              <th scope="col" style="padding: 10px 16px; font-weight: 600">Runs</th>
+              <th scope="col" style="padding: 10px 16px; font-weight: 600; width: 40%">Share of tokens</th>
+              <th scope="col" style="padding: 10px 16px; font-weight: 600; text-align: right">Tokens</th>
+            </tr></thead>
+            <tbody>
+              <sc-for list="{{ projects }}" as="r" hint-placeholder-count="5">
+                <tr style="border-top: 1px solid #1a2030">
+                  <td style="padding: 11px 16px; font-weight: 600">{{ r.name }}</td>
+                  <td style="padding: 11px 16px; color: #a9b2c4; font-variant-numeric: tabular-nums">{{ r.runs }}</td>
+                  <td style="padding: 11px 16px"><div style="display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: #1f2533"><span style="{{ r.c }}"></span><span style="{{ r.x }}"></span><span style="{{ r.a }}"></span></div></td>
+                  <td style="padding: 11px 16px; text-align: right; font-variant-numeric: tabular-nums">{{ r.tokens }}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </div>
+        <div style="display: flex; gap: 16px; padding: 10px 16px; border-top: 1px solid #1f2533; font-size: 12px; color: #a9b2c4">
+          <span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 3px; background: #e08a64"></span>Claude Code</span>
+          <span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 3px; background: #c9d1e0"></span>Codex</span>
+          <span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 3px; background: #8f6bff"></span>Antigravity</span>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const tone = (p) => p >= 85 ? '#ff6b6b' : p >= 60 ? '#ffb547' : '#3ddc97';
+    const W = (label, pct, reset) => ({ label, pct, reset,
+      pctStyle: 'font-family: \'Space Grotesk\', Inter, sans-serif; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: ' + tone(pct) + ';',
+      bar: 'height: 100%; border-radius: 999px; width: ' + pct + '%; background: ' + tone(pct) + ';' });
+    const providers = [
+      { name: 'Claude Code', color: '#e08a64', plan: 'Max plan', running: 3, default: 4,
+        windows: [W('5-hour session', 62, 'resets in 1h 48m · 15:30'), W('Weekly, all models', 41, 'resets Fri 09:00'), W('Weekly, opus', 55, 'resets Fri 09:00')] },
+      { name: 'Codex', color: '#c9d1e0', plan: 'Pro plan', running: 2, default: 1,
+        windows: [W('5-hour session', 18, 'resets in 3h 05m · 16:47'), W('Weekly', 33, 'resets Mon 00:00')] },
+      { name: 'Antigravity', color: '#8f6bff', plan: 'Individual', running: 0, default: 1,
+        windows: [W('Daily quota', 87, 'resets 00:00 · in 8h 20m'), W('Requests per minute', 12, 'rolling')] }
+    ].map((p) => ({ ...p, dot: 'width: 10px; height: 10px; border-radius: 3px; background: ' + p.color + ';' }));
+    const seg = (pct, color) => 'display: block; height: 100%; width: ' + pct + '%; background: ' + color + ';';
+    const projects = [
+      { name: 'factory', runs: 14, tokens: '9.8M', cl: 54, cx: 30, ag: 4 },
+      { name: 'mobile-app', runs: 6, tokens: '4.1M', cl: 10, cx: 8, ag: 18 },
+      { name: 'api-server', runs: 5, tokens: '3.0M', cl: 20, cx: 6, ag: 0 },
+      { name: 'marketing-site', runs: 3, tokens: '0.9M', cl: 8, cx: 0, ag: 0 },
+      { name: 'docs', runs: 2, tokens: '0.4M', cl: 4, cx: 0, ag: 0 }
+    ].map((r) => ({ ...r, c: seg(r.cl, '#e08a64'), x: seg(r.cx, '#c9d1e0'), a: seg(r.ag, '#8f6bff') }));
+    return { providers, projects };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#090b10}
+a{color:#8fd8ff}a:hover{color:#c4ecff}
+@keyframes fxspin{to{transform:rotate(360deg)}}
+@keyframes fxin{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+@keyframes fxslide{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.fx-item{transition:background 120ms ease}
+.fx-item:hover{background:#151a25}
+.fx-detail{animation:fxin 180ms cubic-bezier(.2,.9,.25,1) both}
+.fx-new{animation:fxslide 260ms ease-out both}
+@media (prefers-reduced-motion: reduce){.fx-detail,.fx-new{animation:none}}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1040px; background: #090b10; color: #eef1f7; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+  <div style="flex: 1 1 248px; max-width: 248px; display: flex">
+    <dc-import name="Sidebar" active="inbox" hint-size="248px,1040px"></dc-import>
+  </div>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 16px 24px; border-bottom: 1px solid #1f2533; background: #0b0e14">
+      <h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 22px; font-weight: 700">Inbox</h1>
+      <span style="font-size: 13px; color: #a9b2c4">GitHub reviews, comments and issues across 6 projects · synced 20s ago</span>
+      <span style="flex: 1"></span>
+      <div role="group" aria-label="Filter" style="display: inline-flex; padding: 3px; border-radius: 10px; background: #121620; border: 1px solid #1f2533">
+        <sc-for list="{{ filters }}" as="f" hint-placeholder-count="5">
+          <button type="button" onClick="{{ f.pick }}" aria-pressed="{{ f.pressed }}" style="{{ f.style }}">{{ f.label }}</button>
+        </sc-for>
+      </div>
+    </header>
+
+    <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+      <ul style="flex: 1 1 380px; max-width: 460px; list-style: none; margin: 0; padding: 8px; border-right: 1px solid #1f2533; display: flex; flex-direction: column; gap: 2px">
+        <sc-for list="{{ items }}" as="it" hint-placeholder-count="8">
+          <li class="{{ it.liCls }}">
+            <button type="button" onClick="{{ it.pick }}" class="fx-item" style="{{ it.style }}">
+              <span aria-hidden="true" style="{{ it.avatar }}">{{ it.initials }}</span>
+              <span style="display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; text-align: left">
+                <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #8891a5">
+                  <span style="{{ it.kindStyle }}">{{ it.kindLabel }}</span>
+                  <span style="font-family: 'JetBrains Mono', monospace">{{ it.repo }}</span>
+                  <span style="flex: 1"></span>
+                  <span>{{ it.time }}</span>
+                </span>
+                <span style="{{ it.titleStyle }}">{{ it.title }}</span>
+                <span style="font-size: 12.5px; color: #a9b2c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ it.who }}: {{ it.excerpt }}</span>
+              </span>
+              <sc-if value="{{ it.unread }}" hint-placeholder-val="{{ false }}"><span aria-label="unread" style="flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: #52c7ff; margin-top: 6px"></span></sc-if>
+            </button>
+          </li>
+        </sc-for>
+      </ul>
+
+      <section class="fx-detail" aria-label="Selected notification" style="flex: 999 1 420px; min-width: 0; padding: 22px 26px; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; color: #a9b2c4">
+          <span style="{{ sel.kindStyle }}">{{ sel.kindLabel }}</span>
+          <span style="font-family: 'JetBrains Mono', monospace">{{ sel.repo }} {{ sel.ref }}</span>
+          <span>· linked to card</span><a href="Main.dc.html">{{ sel.card }}</a>
+        </div>
+        <h2 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 22px; font-weight: 700">{{ sel.title }}</h2>
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <sc-for list="{{ sel.thread }}" as="m" hint-placeholder-count="2">
+            <article style="padding: 14px 16px; border-radius: 12px; background: #121620; border: 1px solid #1f2533; display: flex; flex-direction: column; gap: 8px">
+              <div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #a9b2c4"><strong style="color: #eef1f7">{{ m.who }}</strong><span>{{ m.what }}</span><span style="flex: 1"></span><span>{{ m.time }}</span></div>
+              <sc-if value="{{ m.hasFile }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8891a5">{{ m.file }}</span></sc-if>
+              <p style="margin: 0; color: #dfe4ee; line-height: 1.55">{{ m.text }}</p>
+            </article>
+          </sc-for>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 10px">
+          <button type="button" style="height: 38px; padding: 0 14px; border-radius: 9px; border: 0; background: #52c7ff; color: #04121c; font: inherit; font-weight: 700; cursor: pointer">Send to the card's agent</button>
+          <button type="button" style="height: 38px; padding: 0 14px; border-radius: 9px; border: 1px solid #2a3244; background: #121620; color: #eef1f7; font: inherit; font-weight: 600; cursor: pointer">Make a new task</button>
+          <a href="https://github.com" style="display: inline-flex; align-items: center; height: 38px; padding: 0 14px; border-radius: 9px; border: 1px solid #2a3244; color: #eef1f7; text-decoration: none; font-weight: 600">Open on GitHub</a>
+          <button type="button" style="height: 38px; padding: 0 14px; border-radius: 9px; border: 0; background: transparent; color: #a9b2c4; font: inherit; font-weight: 600; cursor: pointer">Mark done</button>
+        </div>
+        <p style="margin: 0; font-size: 12.5px; color: #8891a5">“Send to the card's agent” writes the comments into the run as <span style="font-family: 'JetBrains Mono', monospace">feedback-3.md</span> and resumes it with the same runner.</p>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { sel: 'n1', filter: 'all', read: {} }; }
+  renderVals() {
+    const S = this.state;
+    const kinds = {
+      review: { label: 'Changes requested', c: '#ffc46b', bg: 'rgba(255,181,71,.12)' },
+      approved: { label: 'Approved', c: '#7ee8b7', bg: 'rgba(61,220,151,.12)' },
+      comment: { label: 'Comment', c: '#8fd8ff', bg: 'rgba(82,199,255,.12)' },
+      issue: { label: 'New issue', c: '#cdbbff', bg: 'rgba(182,156,255,.14)' },
+      mention: { label: 'Mention', c: '#ff9a9a', bg: 'rgba(255,107,107,.12)' }
+    };
+    const raw = [
+      { id: 'n1', kind: 'review', repo: 'factory', ref: 'PR #44', card: 'Provider adapter: Antigravity', title: 'Provider adapter: Antigravity', who: 'mira-k', time: '4m', unread: true, color: '#e08a64',
+        excerpt: 'The usage parser assumes one quota window…',
+        thread: [
+          { who: 'mira-k', what: 'requested changes', time: '4m', file: 'server/providers/antigravity.ts:88', text: 'The usage parser assumes one quota window. Antigravity reports a daily and a per-minute limit; show both or the meter lies near the reset.' },
+          { who: 'mira-k', what: 'commented', time: '3m', file: 'skills/factory-run/SKILL.md:12', text: 'Name the harness flag for reasoning here, the codex one differs.' }
+        ] },
+      { id: 'n2', kind: 'comment', repo: 'api-server', ref: 'gh #88', card: 'Rate limit per API key', title: 'Rate limit per API key', who: 'devon', time: '22m', unread: true, color: '#52c7ff',
+        excerpt: 'Can we reuse the redis bucket from auth?', thread: [{ who: 'devon', what: 'commented', time: '22m', text: 'Can we reuse the redis bucket from auth? Saves a dependency.' }] },
+      { id: 'n3', kind: 'issue', repo: 'mobile-app', ref: 'gh #212', card: 'not on the board yet', title: 'Crash when opening a shared link offline', who: 'sam-r', time: '1h', unread: true, color: '#b69cff',
+        excerpt: 'Steps to reproduce: airplane mode, tap a link…', thread: [{ who: 'sam-r', what: 'opened', time: '1h', text: 'Steps to reproduce: airplane mode, tap a shared link, app closes. iOS 26.' }] },
+      { id: 'n4', kind: 'approved', repo: 'factory', ref: 'PR #41', card: 'Onboard projects from the app', title: 'Onboard projects from the app', who: 'mira-k', time: '2h', color: '#e08a64',
+        excerpt: 'LGTM, nice preview of the files it writes.', thread: [{ who: 'mira-k', what: 'approved', time: '2h', text: 'LGTM, nice preview of the files it writes.' }] },
+      { id: 'n5', kind: 'mention', repo: 'docs', ref: 'gh #14', card: 'Docs: secrets section', title: 'Docs: secrets section', who: 'devon', time: '3h', unread: true, color: '#52c7ff',
+        excerpt: 'can the factory write this once the vault lands?', thread: [{ who: 'devon', what: 'mentioned you', time: '3h', text: 'can the factory write this once the vault lands?' }] },
+      { id: 'n6', kind: 'comment', repo: 'marketing-site', ref: 'PR #9', card: 'Pricing page copy', title: 'Pricing page copy', who: 'ana-l', time: 'yesterday', color: '#3ddc97',
+        excerpt: 'Second paragraph reads long on mobile.', thread: [{ who: 'ana-l', what: 'commented', time: 'yesterday', text: 'Second paragraph reads long on mobile.' }] }
+    ];
+    const fmap = { all: null, reviews: ['review', 'approved'], comments: ['comment'], issues: ['issue'], mentions: ['mention'] };
+    const allowed = fmap[S.filter];
+    const items = raw.filter((r) => !allowed || allowed.includes(r.kind)).map((r, i) => {
+      const k = kinds[r.kind];
+      const on = r.id === S.sel;
+      const unread = r.unread && !S.read[r.id];
+      return {
+        ...r, unread,
+        liCls: i === 0 ? 'fx-new' : '',
+        kindLabel: k.label,
+        kindStyle: 'display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 11px; font-weight: 700; color: ' + k.c + '; background: ' + k.bg + ';',
+        initials: r.who.slice(0, 2).toUpperCase(),
+        avatar: 'flex: 0 0 32px; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11.5px; font-weight: 700; color: #090b10; background: ' + r.color + ';',
+        titleStyle: 'font-size: 14px; font-weight: ' + (unread ? 700 : 500) + '; color: ' + (unread ? '#ffffff' : '#c9d1e0') + '; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;',
+        style: 'width: 100%; display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 0; border-radius: 10px; cursor: pointer; color: inherit; font: inherit; ' + (on ? 'background: #1a2130; box-shadow: inset 2px 0 0 #52c7ff;' : 'background: transparent;'),
+        pick: () => this.setState({ sel: r.id, read: { ...this.state.read, [r.id]: true } })
+      };
+    });
+    const s = raw.find((r) => r.id === S.sel) || raw[0];
+    const sk = kinds[s.kind];
+    const sel = {
+      ...s,
+      kindLabel: sk.label,
+      kindStyle: 'display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 700; color: ' + sk.c + '; background: ' + sk.bg + ';',
+      thread: s.thread.map((m) => ({ ...m, hasFile: !!m.file }))
+    };
+    const filters = [['all', 'All'], ['reviews', 'Reviews'], ['comments', 'Comments'], ['issues', 'Issues'], ['mentions', 'Mentions']].map(([key, label]) => ({
+      label, pressed: S.filter === key ? 'true' : 'false', pick: () => this.setState({ filter: key }),
+      style: 'height: 30px; padding: 0 12px; border: 0; border-radius: 7px; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; ' + (S.filter === key ? 'background: #232a39; color: #fff;' : 'background: transparent; color: #a9b2c4;')
+    }));
+    return { items, sel, filters };
+  }
+}
+</script>
+</body>
+</html>

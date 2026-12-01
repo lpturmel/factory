@@ -1,11 +1,11 @@
-// `bun run dev`: starts the read-only reader and the Vite dev server (which proxies /api to it).
-//   FACTORY_REGISTRY=…  read another registry (`bun run demo` points it at ui/.demo)
+// `bun run dev`: starts the factory server and the Vite dev server (which proxies /api to it).
+//   FACTORY_HOME=…  read another registry (`bun run demo` points it at ui/.demo)
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
-const env = { ...process.env, READER_PORT: process.env.READER_PORT ?? "4317" };
+const env = { ...process.env, FACTORY_PORT: process.env.FACTORY_PORT ?? "4317" };
 
-const reader = Bun.spawn(["bun", "server/reader.ts"], { cwd: root, env, stdio: ["inherit", "inherit", "inherit"] });
+const reader = Bun.spawn(["bun", "server/main.ts"], { cwd: root, env, stdio: ["inherit", "inherit", "inherit"] });
 const vite = Bun.spawn(["bun", "--bun", "vite"], { cwd: root, env, stdio: ["inherit", "inherit", "inherit"] });
 
 const stop = () => { reader.kill(); vite.kill(); };

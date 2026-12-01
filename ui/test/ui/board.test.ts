@@ -1,0 +1,150 @@
+import { describe, expect, test } from "bun:test";
+import type { RunSummary, Step, Task, TaskStatus } from "../../src/shared/model.ts";
+import { applyMove, cardProgress, cardTone, groupColumns, keyboardMove, matchesFilter } from "../../src/data/board.ts";
+
+const task = (slug: string, status: TaskStatus, order: number, extra: Partial<Task> = {}): Task => ({
+  slug, project: "p", file: `.factory/backlog/${slug}.md`, title: slug.toUpperCase(), status, kind: "task", order, runner: null, secrets: [],
+  source: null, sourceUrl: null, author: null, body: "", doneWhen: [], run: null, updated_at: "2026-12-01T10:00:00Z", ...extra,
+});
+
+const run = (o: Partial<RunSummary> = {}): RunSummary => ({
+  id: "r1", project: "p", task: "a", title: "A", kind: "task", state: "running", runner: { harness: "codex", model: "default", effort: "high" },
+  host: "local", step: "03-build.md", iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
+  started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", finished_at: null, note: "Building", ...o,
+});
+
+const step = (file: string, when: Step["when"] = "always", kind: Step["kind"] = "agent"): Step => ({
+  file, name: file.replace(/^\d+-/, "").replace(/\.md$/, ""), kind, role: "r", runner: "inherit", writes: null, verdict: [], on_fail: null, skills: [], secrets: [], when, body: "",
+});
+
+const board = () => [
+  task("a", "backlog", 0), task("b", "backlog", 1), task("c", "backlog", 2, { kind: "goal" }),
+  task("d", "doing", 0), task("e", "doing", 1, { kind: "goal" }),
+  task("f", "ideas", 0),
+];
+
+const order = (ts: Task[], s: TaskStatus) => ts.filter((t) => t.status === s).sort((x, y) => x.order - y.order).map((t) => t.slug);
+
+describe("columns and filter", () => {
+  test("groups by status and sorts by order, then title", () => {
+    const cols = groupColumns([task("z", "done", 1), task("y", "done", 0), task("x", "done", 1)]);
+    expect(cols.done.map((t) => t.slug)).toEqual(["y", "x", "z"]);
+    expect(cols.ideas).toEqual([]);
+  });
+  test("filter keeps tasks or goal loops", () => {
+    const b = board();
+    expect(groupColumns(b, "goal").backlog.map((t) => t.slug)).toEqual(["c"]);
+    expect(groupColumns(b, "task").doing.map((t) => t.slug)).toEqual(["d"]);
+    expect(groupColumns(b, "all").backlog).toHaveLength(3);
+    expect(matchesFilter(b[2], "task")).toBe(false);
+  });
+});
+
+describe("applyMove", () => {
+  test("reorders within a column and renumbers it", () => {
+    const res = applyMove(board(), { slug: "c", status: "backlog", before: "a" })!;
+    expect(res.changed).toBe(true);
+    expect(res.patch).toEqual({ status: "backlog", order: 0 });
+    expect(order(res.tasks, "backlog")).toEqual(["c", "a", "b"]);
+    expect(res.tasks.filter((t) => t.status === "backlog").map((t) => t.order).sort()).toEqual([0, 1, 2]);
+  });
+  test("moves across columns, to a position, and closes the gap behind it", () => {
+    const res = applyMove(board(), { slug: "a", status: "doing", before: "e" })!;
+    expect(res.patch).toEqual({ status: "doing", order: 1 });
+    expect(order(res.tasks, "doing")).toEqual(["d", "a", "e"]);
+    expect(order(res.tasks, "backlog")).toEqual(["b", "c"]);
+    expect(res.tasks.find((t) => t.slug === "b")!.order).toBe(0);
+  });
+  test("null `before` appends to the column", () => {
+    const res = applyMove(board(), { slug: "f", status: "backlog", before: null })!;
+    expect(res.patch).toEqual({ status: "backlog", order: 3 });
+    expect(order(res.tasks, "ideas")).toEqual([]);
+  });
+  test("dropping a card where it already is changes nothing", () => {
+    const b = board();
+    const res = applyMove(b, { slug: "a", status: "backlog", before: "b" })!;
+    expect(res.changed).toBe(false);
+    expect(res.tasks).toBe(b);
+  });
+  test("untouched cards keep their identity, so the UI does not re-render them", () => {
+    const b = board();
+    const res = applyMove(b, { slug: "a", status: "doing", before: null })!;
+    expect(res.tasks.find((t) => t.slug === "f")).toBe(b.find((t) => t.slug === "f"));
+    expect(res.tasks.find((t) => t.slug === "d")).toBe(b.find((t) => t.slug === "d"));
+    expect(res.tasks.find((t) => t.slug === "a")).not.toBe(b[0]);
+  });
+  test("the input list is never mutated (rollback restores it as is)", () => {
+    const b = board();
+    const snap = JSON.stringify(b);
+    applyMove(b, { slug: "e", status: "ideas", before: "f" });
+    expect(JSON.stringify(b)).toBe(snap);
+  });
+  test("unknown card", () => {
+    expect(applyMove(board(), { slug: "nope", status: "done", before: null })).toBeNull();
+  });
+});
+
+describe("keyboardMove", () => {
+  test("up and down swap with the visible neighbour", () => {
+    expect(keyboardMove(board(), "b", "up")).toEqual({ slug: "b", status: "backlog", before: "a" });
+    expect(keyboardMove(board(), "a", "down")).toEqual({ slug: "a", status: "backlog", before: "c" });
+    expect(keyboardMove(board(), "b", "down")).toEqual({ slug: "b", status: "backlog", before: null });
+    expect(keyboardMove(board(), "a", "up")).toBeNull();
+    expect(keyboardMove(board(), "c", "down")).toBeNull();
+  });
+  test("left and right go to the neighbouring column, keeping the row", () => {
+    expect(keyboardMove(board(), "b", "right")).toEqual({ slug: "b", status: "doing", before: "e" });
+    expect(keyboardMove(board(), "c", "right")).toEqual({ slug: "c", status: "doing", before: null });
+    expect(keyboardMove(board(), "f", "left")).toBeNull();
+    expect(keyboardMove([task("x", "done", 0)], "x", "right")).toBeNull();
+  });
+  test("respects the filter: moves among visible cards only", () => {
+    // Goal-only view: backlog shows [c], doing shows [e].
+    expect(keyboardMove(board(), "c", "up", "goal")).toBeNull();
+    expect(keyboardMove(board(), "c", "right", "goal")).toEqual({ slug: "c", status: "doing", before: "e" });
+  });
+  test("a keyboard move applies like a drag", () => {
+    const b = board();
+    const res = applyMove(b, keyboardMove(b, "b", "up")!)!;
+    expect(order(res.tasks, "backlog")).toEqual(["b", "a", "c"]);
+  });
+});
+
+describe("card state", () => {
+  const steps = [step("01-intake.md", "task"), step("02-spec.md"), step("03-build.md"), step("04-verify.md"), step("06-approve.md", "always", "human")];
+  test("tone follows the run", () => {
+    expect(cardTone(task("a", "doing", 0, { run: run() }))).toBe("running");
+    expect(cardTone(task("a", "doing", 0, { run: run({ state: "waiting-secrets", waiting_on: { secrets: ["X"] } }) }))).toBe("blocked");
+    expect(cardTone(task("a", "review", 0, { run: run({ state: "needs-you", waiting_on: { human: "approve" } }) }))).toBe("ready");
+    expect(cardTone(task("a", "doing", 0, { run: run({ state: "needs-you", waiting_on: null }) }))).toBe("blocked");
+    expect(cardTone(task("a", "done", 0))).toBe("done");
+    expect(cardTone(task("a", "backlog", 0))).toBe("idle");
+  });
+  test("stage pips for a task run", () => {
+    const p = cardProgress(task("a", "doing", 0, { run: run({ step: "03-build.md" }) }), steps)!;
+    expect(p.mode).toBe("steps");
+    expect(p.segs).toEqual(["done", "done", "live", "todo", "todo"]);
+    expect(p.label).toBe("build");
+    expect(p.count).toBe("2/5");
+  });
+  test("a blocked run marks its current pip", () => {
+    const p = cardProgress(task("a", "doing", 0, { run: run({ step: "02-spec.md", state: "waiting-secrets", waiting_on: { secrets: ["X"] } }) }), steps)!;
+    expect(p.segs.slice(0, 2)).toEqual(["done", "blocked"]);
+  });
+  test("goal loops show checks, skipping task-only steps", () => {
+    const t = task("g", "doing", 0, { kind: "goal", doneWhen: ["a", "b", "c"], run: run({ kind: "goal", checks: { passed: 7, total: 10 }, iteration: 3 }) });
+    const p = cardProgress(t, steps)!;
+    expect(p.mode).toBe("checks");
+    expect(p.segs.filter((s) => s === "done")).toHaveLength(7);
+    expect(p.segs[7]).toBe("live");
+    expect(p.count).toBe("7/10");
+    expect(p.label).toContain("iteration 3");
+  });
+  test("an undispatched goal shows its Done-when count", () => {
+    const p = cardProgress(task("g", "backlog", 0, { kind: "goal", doneWhen: ["a", "b"] }), steps)!;
+    expect(p.count).toBe("0/2");
+  });
+  test("nothing to show for an idle task", () => {
+    expect(cardProgress(task("a", "backlog", 0), steps)).toBeNull();
+  });
+});

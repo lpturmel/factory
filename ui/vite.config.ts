@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import solid from "@solidjs/vite-plugin";
 
-const readerPort = Number(process.env.READER_PORT ?? 4317);
+const readerPort = Number(process.env.FACTORY_PORT ?? 4317);
 
 export default defineConfig({
   plugins: [solid()],

@@ -1,72 +1,68 @@
 # factory
 
-A per-project **software factory** for Claude Code: a fixed pipeline that
-turns a backlog into merged code. Scripts do the deterministic parts (state,
-routing, checks, merging); agents do the judgment (is it worth building,
-what exactly, the code, is it good). Every stage leaves a file behind that
-opens with a short summary, so you can see what happened and why.
+One local app that runs coding agents across all your projects. You keep a
+kanban board per project, dispatch a card as a **task** (one pass through the
+project's steps) or a **goal loop** (build ↔ verify until a checklist passes),
+and pick the harness per project or per dispatch: Claude Code, Codex or
+Antigravity, with any model and reasoning level.
 
+This repo is the single source of truth: the engine, the skills agents use,
+the step templates and the UI all live here. A project only gets a
+`.factory/` folder of markdown it owns (its steps, its "done when" checklist,
+its backlog). Update the factory with `git pull` and a restart; no project
+needs re-installing.
+
+Design: [docs/architecture.md](docs/architecture.md). UI design canvas:
+"Factory multi-project app" (Board, Run, Dispatch, Inbox, Secrets, Usage, Add
+project, Pipeline).
+
+## What it does
+
+- **Projects** on this Mac or on an ssh host, added from the app (pick a
+  folder; it inspects the repo and writes `.factory/`).
+- **Board** per project: ideas, backlog, doing, review, done. Drag cards; live
+  runs animate on their card.
+- **Steps as markdown.** `.factory/steps/NN-name.md` defines the pipeline
+  (intake, spec, build, verify, review, approve by default). Each step's front
+  matter sets its kind, runner, output file, verdicts and where to loop on
+  failure; its body is the instruction.
+- **Goal loops** verify against `.factory/verify.md` plus the card's
+  `## Done when` list with the `factory-verification` skill, iterating until
+  every item passes.
+- **Secrets**: a small vault (macOS Keychain) with grants per project, several
+  projects or all. Dispatch checks the secrets a run needs before it starts;
+  an agent that discovers a new need asks through the `factory-secrets` skill,
+  the run pauses, and it resumes the same session once you grant it.
+- **Inbox**: GitHub reviews, comments, mentions and new issues across your
+  projects, linked to their cards and runs.
+- **Usage**: current limits per harness (session and weekly windows, resets).
+
+## Run it
+
+Needs Bun ≥ 1.2, git, Python 3 (for the agent CLI), and the harness CLIs you
+use (`claude`, `codex`). `gh`, authenticated, for PRs and the inbox.
+
+```bash
+cd ui && bun install
 ```
-backlog → intake (fable) → route → worktree → spec-writer (opus) → builder (opus)
-        → gate (checks.sh) → reviewers (routed, parallel) → approver (opus) → merge
+
+```bash
+bun run start
 ```
 
-Each accepted job gets its own git worktree at `factory/worktrees/<id>` on
-branch `factory/<id>`, created after intake and removed once the job is merged
-or rejected. Every agent after intake works there, never in the main checkout,
-so jobs can run side by side without touching your working tree.
+Open http://127.0.0.1:4317. `bun run dev` runs the server and a Vite dev
+server with hot reload. Add `?mock` to the URL to explore the UI with fake
+data. To keep it running at login: `bun run login:install`.
 
-If your tests rewrite committed generated files (ts-rs bindings, sqlx offline
-data, snapshots), list them in `generated_paths` in `factory/config.json`. The
-gate then restores stale copies before the checks and commits what a passing
-run regenerates as one `chore(factory): regenerate generated files` commit, so
-generated drift never costs a build round. Paths under `protected_paths` are
-never touched, and any other uncommitted change still fails the gate.
+State lives in `~/.factory` (override with `FACTORY_HOME`), all markdown.
 
-This repo holds:
+## Layout
 
 | Path | What |
 |---|---|
-| `skills/factory-onboard/` | The onboarding skill: interviews you and installs a factory into a project (`install.py` does the stamping). |
-| `templates/` | Everything that gets installed into a project, at the same paths: the `/factory` orchestrator skill, the agents (one reviewer template stamped per configured reviewer), `factory/bin/{job,gate,route,backlog,builder-check}`, `factory/config.json`, `factory/checks.sh`. |
-| `docs/reference-design.md` | The design this implements, and the tweaks for this repo. |
-| `docs/state-contract.md` | Exact formats of `registry.json`, `job.json` and the per-stage files. The contract with the dashboard. |
-| `ui/` | The dashboard that shows every registered factory's progress. |
-
-## Install the onboarding skill
-
-Symlink it (don't copy: the skill finds `templates/` through the link):
-
-```bash
-mkdir -p ~/.claude/skills
-```
-
-```bash
-ln -s "$(pwd)/skills/factory-onboard" ~/.claude/skills/factory-onboard
-```
-
-Run both from the root of this repo.
-
-## Onboard a project
-
-In a Claude Code session inside the project, run `/factory-onboard`. It asks
-where the backlog lives (local `factory/backlog/*.md` or GitHub issues
-labeled `factory`), how to merge (PR via `gh pr merge`, or a local
-integration fast-forward), which reviewers to run and when, concurrency, max
-rounds, and which check commands go in `factory/checks.sh`. Then it installs
-the files, gitignores `factory/jobs/` and `factory/worktrees/`, and adds the
-project to `~/.claude/factory/registry.json`.
-
-Then, in that project: add a backlog item and run `/factory run`.
-Run `/factory` from a Claude Code session opened in the project's main
-checkout, not in a worktree session: project permissions only apply there,
-and `factory/bin/job sync` refuses to start anywhere else.
-`/factory run <id>` drives just one job (a job id or backlog ref);
-`/factory status` lists jobs; `/factory approve <id>` approves a job waiting on
-you; `/factory reject <id> <why>` rejects one; `/factory <anything else>` sends
-feedback to a job's builder.
-
-## Requirements
-
-Git, Python 3 (stdlib only), bash, Claude Code. GitHub backlog or PR merge
-mode also needs the `gh` CLI, authenticated.
+| `ui/server/` | The app server: engine, hosts, harness adapters, projects, secrets, inbox, usage. |
+| `ui/src/` | The SolidJS app. `src/shared/model.ts` is the HTTP contract. |
+| `skills/` | Skills inlined into agent prompts (`factory-step`, `factory-verification`, `factory-secrets`). |
+| `templates/project/.factory/` | What onboarding writes into a project. |
+| `bin/factory` | The CLI agents call (`factory secret need`, `factory check`). |
+| `scripts/check.sh` | Every check: CLI tests, server and UI tests, typecheck, build. |

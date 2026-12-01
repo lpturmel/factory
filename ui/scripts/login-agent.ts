@@ -4,12 +4,13 @@
 //   bun run login:status      is it loaded and answering?
 //   bun run login:uninstall   stop it and remove the LaunchAgent
 //
-// The agent runs `bun server/reader.ts` from this folder, which serves the built app
-// and the read-only API on http://127.0.0.1:$READER_PORT (default 4317). It restarts
+// The agent runs `bun server/main.ts` from this folder, which serves the built app
+// and the read-only API on http://127.0.0.1:$FACTORY_PORT (default 4317). It restarts
 // if it crashes. Re-run `login:install` after pulling changes, to rebuild and restart.
-// FACTORY_REGISTRY and READER_PORT, if set when you install, are baked into the agent.
+// FACTORY_HOME, FACTORY_PORT and FACTORY_AGENT_PORT, if set when you install, are baked into the agent.
+// (Agents reach the server on FACTORY_AGENT_PORT, default FACTORY_PORT + 1.)
 // The working directory is "/" on purpose: under launchd, a process whose cwd is inside
-// the project folder blocked forever in getcwd() at startup. The reader uses absolute paths.
+// the project folder blocked forever in getcwd() at startup. The server uses absolute paths.
 
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
@@ -19,7 +20,7 @@ const LABEL = "dev.factory.dashboard";
 const root = join(import.meta.dir, "..");
 const plistPath = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 const logPath = join(homedir(), "Library", "Logs", "factory-dashboard.log");
-const port = process.env.READER_PORT ?? "4317";
+const port = process.env.FACTORY_PORT ?? "4317";
 const domain = `gui/${userInfo().uid}`;
 const url = `http://127.0.0.1:${port}/`;
 
@@ -27,10 +28,11 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 function plist(): string {
   const env: Record<string, string> = {
-    READER_PORT: port,
+    FACTORY_PORT: port,
     PATH: `${join(homedir(), ".bun", "bin")}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`,
   };
-  if (process.env.FACTORY_REGISTRY) env.FACTORY_REGISTRY = process.env.FACTORY_REGISTRY;
+  if (process.env.FACTORY_HOME) env.FACTORY_HOME = process.env.FACTORY_HOME;
+  if (process.env.FACTORY_AGENT_PORT) env.FACTORY_AGENT_PORT = process.env.FACTORY_AGENT_PORT;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -39,7 +41,7 @@ function plist(): string {
   <key>ProgramArguments</key>
   <array>
     <string>${esc(process.execPath)}</string>
-    <string>${esc(join(root, "server", "reader.ts"))}</string>
+    <string>${esc(join(root, "server", "main.ts"))}</string>
   </array>
   <key>WorkingDirectory</key><string>/</string>
   <key>EnvironmentVariables</key>

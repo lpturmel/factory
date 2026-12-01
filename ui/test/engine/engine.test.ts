@@ -1,0 +1,454 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { makeRig, type Rig, sh, STEP } from "./helpers.ts";
+
+let rig: Rig | null = null;
+afterEach(async () => {
+  if (rig) {
+    for (const r of await rig.engine.list({ active: true })) await rig.engine.cancel(r.id).catch(() => {});
+    await rig.engine.idle();
+    rig.cleanup();
+    rig = null;
+  }
+});
+
+const CHECKS = (items: [string, boolean][]) => `## Checks\n\n${items.map(([t, ok]) => `- [${ok ? "x" : " "}] ${t} — ${ok ? "seen it" : "not yet"}`).join("\n")}`;
+
+describe("engine: task runs", () => {
+  it("runs every step in order, waits for approval, then merges locally", async () => {
+    rig = makeRig();
+    rig.addTask("hello");
+    rig.plan({ steps: {
+      "01-intake.md": [{ verdict: "ACCEPT" }],
+      "02-build.md": [{ write: "## Summary\n\n- built it\n", commit: "feature.txt" }],
+      "03-verify.md": [{ verdict: "PASS", extra: CHECKS([["Checks pass", true], ["Docs updated", true]]) }],
+      "04-review.md": [{ verdict: "PASS" }],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "hello" });
+    expect(run.state === "queued" || run.state === "running").toBe(true);
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+
+    let d = (await rig.engine.get(run.id))!;
+    expect(d.run.waiting_on).toEqual({ human: "approve" });
+    expect(d.run.step).toBe("05-approve.md");
+    expect(d.steps.map((x) => [x.file, x.state, x.verdict])).toEqual([
+      ["01-intake.md", "done", "ACCEPT"],
+      ["02-build.md", "done", null],
+      ["03-verify.md", "done", "PASS"],
+      ["04-review.md", "done", "PASS"],
+      ["05-approve.md", "waiting", null],
+    ]);
+    expect(d.steps[1].summary).toEqual(["built it"]);
+    expect(d.checklist.map((c) => c.state)).toEqual(["pass", "pass"]);
+    expect(d.run.checks).toEqual({ passed: 2, total: 2 });
+    expect(d.files.map((f) => f.name).sort()).toEqual(["build-1.md", "intake.md", "review-1.md", "verify-1.md"]);
+    expect(rig.moves.map((m) => m.status)).toEqual(["doing", "review"]);
+    expect(d.cost.usd).toBeCloseTo(0.04, 5);
+
+    // Every agent turn got the run env, and the prompt carries the skill and the task.
+    const calls = rig.calls();
+    expect(calls.map((c) => c.step)).toEqual(["01-intake.md", "02-build.md", "03-verify.md", "04-review.md"]);
+    const tok = calls[0].env.FACTORY_RUN_TOKEN;
+    expect(tok.length).toBeGreaterThan(20);
+    expect((await rig.engine.runForToken(tok))?.id).toBe(run.id);
+    expect(await rig.engine.runForToken("nope")).toBeNull();
+    expect(calls[0].env.FACTORY_OUT_DIR).toBe(`${d.worktree}/.factory/run`);
+    expect(calls[0].env.FACTORY_PROJECT_ROOT).toBe(rig.repo);
+    expect(calls[0].env.FACTORY_URL).toBe("http://127.0.0.1:5000");   // the agent port, never the UI port
+    expect(calls[0].cwd).toBe(d.worktree!);
+    expect(calls[0].prompt).toContain("## Skill: factory-step");
+    expect(calls[0].prompt).toContain("Make it so.");
+    expect(calls[2].prompt).toContain("## Skill: factory-verification");
+    expect(calls[2].prompt).toContain("- [ ] Checks pass");
+    expect(calls[2].prompt).toContain(`${d.worktree}/.factory/run/build-1.md`);
+
+    await rig.engine.approve(run.id);
+    await rig.waitFor(run.id, (s) => s === "done");
+    d = (await rig.engine.get(run.id))!;
+    expect(d.run.note).toContain("fast-forwarded main");
+    expect(d.worktree).toBeNull();
+    expect(existsSync(join(rig.repo, "feature.txt"))).toBe(true);   // main checkout fast-forwarded
+    expect(sh(rig.repo, "git", "log", "--oneline", "-1")).toContain("fake: feature.txt");
+    expect(rig.moves.map((m) => m.status)).toEqual(["doing", "review", "doing", "done"]);
+    const evs = await rig.engine.events(run.id);
+    expect(evs.map((e) => e.seq)).toEqual(evs.map((_, i) => i + 1));
+    expect(evs.some((e) => e.kind === "verdict" && e.text.includes("ACCEPT"))).toBe(true);
+    expect((await rig.engine.events(run.id, evs.length - 2)).length).toBe(2);
+    expect(await rig.engine.readOutput(run.id, "intake.md")).toContain("Verdict: ACCEPT");
+    expect(await rig.engine.runForToken(tok)).toBeNull();   // the token died with the run
+  }, 30_000);
+
+  it("loops back on a failing verdict and records iterations", async () => {
+    rig = makeRig({ steps: {
+      "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }),
+      "02-review.md": STEP({ kind: "agent", writes: "review-{iteration}.md", verdict: ["PASS", "CHANGES"], on_fail: "01-build.md" }),
+    } });
+    rig.addTask("loop");
+    rig.plan({ steps: {
+      "01-build.md": [{ write: "## Summary\n\n- b\n", commit: "a.txt" }, { write: "## Summary\n\n- b2\n", commit: "b.txt" }],
+      "02-review.md": [{ verdict: "CHANGES" }, { verdict: "PASS" }],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "loop" });
+    await rig.waitFor(run.id, (s) => s === "done");
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.run.iteration).toBe(2);
+    expect(d.files.map((f) => f.name).sort()).toEqual(["build-1.md", "build-2.md", "review-1.md", "review-2.md"]);
+    expect(d.steps.find((x) => x.file === "01-build.md")!.iterations).toBe(2);
+    expect(rig.calls().map((c) => `${c.step}@${c.iteration}`)).toEqual(["01-build.md@1", "02-review.md@1", "01-build.md@2", "02-review.md@2"]);
+    expect(existsSync(join(rig.repo, "b.txt"))).toBe(true);
+  }, 30_000);
+
+  it("stops in needs-you when out of iterations, and a message resumes the session", async () => {
+    rig = makeRig({ settings: { max_iterations: 2 }, steps: {
+      "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }),
+      "02-review.md": STEP({ kind: "agent", writes: "review-{iteration}.md", verdict: ["PASS", "CHANGES"], on_fail: "01-build.md" }),
+    } });
+    rig.addTask("stuck");
+    rig.plan({ steps: {
+      "01-build.md": [{ write: "## Summary\n\n- b\n", commit: "x.txt" }],
+      "02-review.md": [{ verdict: "CHANGES" }, { verdict: "CHANGES" }, { verdict: "PASS" }],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "stuck" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    let d = (await rig.engine.get(run.id))!;
+    expect(d.run.note).toContain("out of iterations (2/2)");
+    expect(d.run.step).toBe("01-build.md");
+
+    await rig.engine.message(run.id, "Use the other approach.");
+    await rig.waitFor(run.id, (s) => s === "done");
+    d = (await rig.engine.get(run.id))!;
+    expect(d.files.some((f) => f.name === "feedback-1.md")).toBe(true);
+    const calls = rig.calls();
+    const builds = calls.filter((c) => c.step === "01-build.md");
+    expect(builds.length).toBe(3);
+    // The third build resumed the second build's session with the human's words.
+    expect(builds[2].resume).toBe(builds[1].session);
+    expect(builds[2].prompt).toContain("Use the other approach.");
+    expect(d.run.max_iterations).toBe(3);
+  }, 30_000);
+
+  it("retries a step that wrote nothing once, then needs you", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }) } });
+    rig.addTask("silent");
+    rig.plan({ steps: { "01-build.md": [{}] } });
+    const run = await rig.engine.dispatch("demo", { task: "silent" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.run.note).toContain("did not write build-1.md");
+    expect(rig.calls().length).toBe(2);
+  }, 30_000);
+
+  it("sets an output without a verdict line aside and retries", async () => {
+    rig = makeRig({ steps: { "01-review.md": STEP({ kind: "agent", writes: "review.md", verdict: ["PASS", "CHANGES"] }) } });
+    rig.addTask("noverdict");
+    rig.plan({ steps: { "01-review.md": [{ write: "## Summary\n\n- forgot\n" }, { verdict: "PASS" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "noverdict" });
+    await rig.waitFor(run.id, (s) => s === "done");
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.files.map((f) => f.name).sort()).toEqual(["review.invalid.md", "review.md"]);
+    expect(d.run.note).toContain("no commits to merge");
+  }, 30_000);
+
+  it("a failing verdict without on_fail needs you; approve carries on", async () => {
+    rig = makeRig({ steps: {
+      "01-intake.md": STEP({ kind: "agent", writes: "intake.md", verdict: ["ACCEPT", "REJECT"] }),
+      "02-build.md": STEP({ kind: "agent", writes: "build.md" }),
+    } });
+    rig.addTask("rej");
+    rig.plan({ steps: { "01-intake.md": [{ verdict: "REJECT" }], "02-build.md": [{ write: "## Summary\n\n- ok\n" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "rej" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    expect((await rig.engine.get(run.id))!.run.note).toContain("01-intake.md said REJECT");
+    await rig.engine.approve(run.id);
+    await rig.waitFor(run.id, (s) => s === "done");
+    expect(rig.calls().map((c) => c.step)).toEqual(["01-intake.md", "02-build.md"]);
+  }, 30_000);
+
+  it("runs script steps: exit 0 passes, anything else loops back", async () => {
+    rig = makeRig({ steps: {
+      "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }),
+      "02-check.md": STEP({ kind: "script", writes: "check-{iteration}.md", on_fail: "01-build.md" }, "```sh\ntest -f two.txt && echo found || { echo missing; exit 1; }\n```"),
+    } });
+    rig.addTask("script");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- one\n", commit: "one.txt" }, { write: "## Summary\n\n- two\n", commit: "two.txt" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "script" });
+    await rig.waitFor(run.id, (s) => s === "done");
+    expect(await rig.engine.readOutput(run.id, "check-1.md")).toContain("Verdict: FAIL");
+    expect(await rig.engine.readOutput(run.id, "check-2.md")).toContain("Verdict: PASS");
+    expect(await rig.engine.readOutput(run.id, "check-2.md")).toContain("found");
+  }, 30_000);
+
+  it("reject on a human step without on_fail cancels the run and keeps the branch", async () => {
+    rig = makeRig({ steps: {
+      "01-build.md": STEP({ kind: "agent", writes: "build.md" }),
+      "02-approve.md": STEP({ kind: "human" }, "Look."),
+    } });
+    rig.addTask("nope");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- ok\n", commit: "n.txt" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "nope" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const out = await rig.engine.reject(run.id, "not needed");
+    expect(out.state).toBe("cancelled");
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.run.note).toContain("rejected: not needed");
+    expect(d.worktree).toBeNull();
+    expect(sh(rig.repo, "git", "branch", "--list", `factory/${run.id}`)).toContain(run.id);
+    expect(rig.moves.at(-1)!.status).toBe("backlog");
+    expect(await rig.engine.readOutput(run.id, "feedback-1.md")).toContain("not needed");
+  }, 30_000);
+
+  it("refuses a second active run of the same task and validates requests", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("one");
+    rig.plan({ steps: { "01-build.md": [{ sleepMs: 5000 }] } });
+    const run = await rig.engine.dispatch("demo", { task: "one" });
+    await expect(rig.engine.dispatch("demo", { task: "one" })).rejects.toThrow("already has an active run");
+    await expect(rig.engine.dispatch("demo", { task: "missing" })).rejects.toThrow("no task");
+    await expect(rig.engine.dispatch("demo", { task: "one", maxIterations: 0 })).rejects.toThrow("maxIterations");
+    await rig.engine.cancel(run.id);
+  }, 30_000);
+});
+
+describe("engine: goal loop", () => {
+  it("loops build ↔ verify until every check passes, and overrides a PASS with unchecked items", async () => {
+    rig = makeRig({ steps: {
+      "01-intake.md": STEP({ kind: "agent", writes: "intake.md", verdict: ["ACCEPT", "REJECT"], when: "task" }),
+      "02-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }),
+      "03-verify.md": STEP({ kind: "agent", writes: "verify-{iteration}.md", verdict: ["PASS", "FAIL"], on_fail: "02-build.md", skill: "factory-verification" }),
+    } });
+    rig.addTask("goal", { kind: "goal", doneWhen: ["The API answers 200"] });
+    rig.plan({ steps: {
+      "02-build.md": [{ write: "## Summary\n\n- b\n", commit: "g.txt" }],
+      "03-verify.md": [
+        { verdict: "FAIL", extra: CHECKS([["Checks pass", true], ["Docs updated", false], ["The API answers 200", false]]) },
+        { verdict: "PASS", extra: CHECKS([["Checks pass", true], ["Docs updated", true], ["The API answers 200", false]]) },
+        { verdict: "PASS", extra: CHECKS([["Checks pass", true], ["Docs updated", true], ["The API answers 200", true]]) },
+      ],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "goal" });
+    expect(run.kind).toBe("goal");
+    expect(run.max_iterations).toBe(4);
+    const pending = await rig.engine.checklist(run.id);
+    expect(pending.map((c) => [c.text, c.state])).toEqual([["Checks pass", "pending"], ["Docs updated", "pending"], ["The API answers 200", "pending"]]);
+    await rig.waitFor(run.id, (s) => s === "done");
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.iterations).toEqual([{ n: 1, passed: 1, total: 3 }, { n: 2, passed: 2, total: 3 }, { n: 3, passed: 3, total: 3 }]);
+    expect(d.run.checks).toEqual({ passed: 3, total: 3 });
+    expect(d.steps.find((x) => x.file === "01-intake.md")!.state).toBe("skipped");
+    const verifies = rig.calls().filter((c) => c.step === "03-verify.md");
+    expect(verifies[0].prompt).toContain("- [ ] The API answers 200");
+    expect(d.checklist.every((c) => c.state === "pass")).toBe(true);
+    const ev = await rig.engine.events(run.id);
+    expect(ev.filter((e) => e.kind === "verdict").map((e) => e.text)).toEqual(["03-verify.md: FAIL", "03-verify.md: FAIL", "03-verify.md: PASS"]);
+  }, 30_000);
+});
+
+describe("engine: secrets", () => {
+  it("waits in waiting-secrets for a declared secret, files a request, starts no step, then runs on grant", async () => {
+    rig = makeRig({ settings: { secrets: ["API_KEY"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("sec");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- ok\n", echoEnv: "API_KEY" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "sec" });
+    await rig.waitFor(run.id, (s) => s === "waiting-secrets");
+    let d = (await rig.engine.get(run.id))!;
+    expect(d.run.waiting_on).toEqual({ secrets: ["API_KEY"] });
+    expect(d.worktree).toBeNull();
+    expect(rig.calls().length).toBe(0);
+    expect(rig.requests.map((r) => [r.name, r.run, r.state])).toEqual([["API_KEY", run.id, "open"]]);
+
+    await rig.engine.onSecretsChanged();   // nothing granted yet: still waiting
+    expect((await rig.engine.get(run.id))!.run.state).toBe("waiting-secrets");
+
+    await rig.s.secrets.grant(rig.requests[0].id, { value: "sk-live-supersecret", grants: ["demo"] });
+    await rig.engine.onSecretsChanged();
+    await rig.waitFor(run.id, (s) => s === "done");
+    d = (await rig.engine.get(run.id))!;
+    expect(d.secrets).toEqual([{ name: "API_KEY", scope: "project", when: "preflight" }]);
+    const evText = JSON.stringify(await rig.engine.events(run.id));
+    expect(evText).toContain("env API_KEY=[redacted]");
+    expect(evText).not.toContain("sk-live-supersecret");
+  }, 30_000);
+
+  it("keeps redacting a value revoked mid-turn: it is still in the agent's env", async () => {
+    rig = makeRig({ settings: { secrets: ["API_KEY"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    const r = rig;
+    r.addTask("revoke");
+    const value = "sk-live-revoked-mid-turn";
+    r.plan({ steps: { "01-build.md": [{ sleepMs: 500, say: `using ${value}`, write: `## Summary\n\n- used ${value}\n` }] } });
+    const run = await r.engine.dispatch("demo", { task: "revoke" });
+    await r.waitFor(run.id, (s) => s === "waiting-secrets");
+    await r.s.secrets.grant(r.requests[0].id, { value, grants: ["demo"] });
+    await r.engine.onSecretsChanged();
+    while (r.calls().length === 0) await Bun.sleep(20);
+    r.secretValues.delete("API_KEY");   // revoked while the turn runs: the project redactor forgets it
+    await r.waitFor(run.id, (s) => s === "done");
+    const out = await r.engine.readOutput(run.id, "build.md");
+    expect(out).not.toContain(value);
+    expect(out).toContain("‹API_KEY›");
+    expect(JSON.stringify(await r.engine.events(run.id))).not.toContain(value);
+    expect(readFileSync(join(r.home, "runs", "demo", run.id, "run.md"), "utf8")).not.toContain(value);
+  }, 30_000);
+
+  it("a denied preflight secret needs you", async () => {
+    rig = makeRig({ settings: { secrets: ["NOPE_KEY"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("deny");
+    const run = await rig.engine.dispatch("demo", { task: "deny" });
+    await rig.waitFor(run.id, (s) => s === "waiting-secrets");
+    await rig.s.secrets.deny(rig.requests[0].id);
+    await rig.engine.onSecretsChanged();
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.run.state).toBe("needs-you");
+    expect(d.run.note).toContain("secret denied: NOPE_KEY");
+    // Approving carries on without it.
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- without the key\n" }] } });
+    await rig.engine.approve(run.id);
+    await rig.waitFor(run.id, (s) => s === "done");
+    expect(rig.calls().length).toBe(1);
+  }, 30_000);
+
+  it("mid-run: waits after the turn, then resumes the same session with the new env", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("mid");
+    rig.plan({ steps: { "01-build.md": [{ needSecret: "STRIPE_KEY" }, { needSecret: "STRIPE_KEY", write: "## Summary\n\n- used it\n", echoEnv: "STRIPE_KEY" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "mid" });
+    await rig.waitFor(run.id, (s) => s === "waiting-secrets");
+    let d = (await rig.engine.get(run.id))!;
+    expect(d.run.waiting_on).toEqual({ secrets: ["STRIPE_KEY"] });
+    const req = rig.requests.find((r) => r.name === "STRIPE_KEY")!;
+    await rig.s.secrets.grant(req.id, { value: "rk_test_123456", grants: ["demo"] });
+    await rig.engine.onSecretsChanged();
+    await rig.waitFor(run.id, (s) => s === "done");
+    const calls = rig.calls();
+    expect(calls.length).toBe(2);
+    expect(calls[1].resume).toBe(calls[0].session);
+    expect(calls[1].secretEnv).toBe("rk_test_123456");
+    expect(calls[1].prompt).toContain("`STRIPE_KEY` is now available");
+    d = (await rig.engine.get(run.id))!;
+    expect(d.secrets).toEqual([{ name: "STRIPE_KEY", scope: "01-build.md", when: "mid-run" }]);
+    expect(JSON.stringify(await rig.engine.events(run.id))).not.toContain("rk_test_123456");
+  }, 30_000);
+
+  it("preflight with an agent adds the secrets it names", async () => {
+    rig = makeRig({ settings: { preflight: "agent", secrets: ["DECLARED"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md", secrets: ["STEP_KEY"] }) } });
+    rig.addTask("pf", { secrets: ["TASK_KEY"] });
+    rig.plan({ preflight: [{ answer: "Secret: OPENAI_API_KEY — calls the model\nSecret: DECLARED — dup" }] });
+    rig.secretValues.set("DECLARED", "xxxx");
+    const res = await rig.engine.preflight("demo", { task: "pf" });
+    expect(res.secrets.map((x) => [x.name, x.source, x.status])).toEqual([
+      ["DECLARED", "project", "ungranted"], ["STEP_KEY", "step", "missing"], ["TASK_KEY", "task", "missing"], ["OPENAI_API_KEY", "agent", "missing"],
+    ]);
+    expect(res.ready).toBe(false);
+    const call = rig.calls()[0];
+    expect(call.readOnly).toBe(true);
+    expect(call.cwd).toBe(rig.repo);
+  }, 30_000);
+});
+
+describe("engine: control", () => {
+  it("cancel kills the harness, removes the worktree and puts the card back", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("long");
+    rig.plan({ steps: { "01-build.md": [{ sleepMs: 20_000, write: "x" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "long" });
+    await rig.waitFor(run.id, (s) => s === "running");
+    while (rig.calls().length === 0) await Bun.sleep(20);
+    const wt = (await rig.engine.get(run.id))!.worktree!;
+    expect(existsSync(wt)).toBe(true);
+    const t0 = Date.now();
+    const out = await rig.engine.cancel(run.id);
+    expect(Date.now() - t0).toBeLessThan(8000);
+    expect(out.state).toBe("cancelled");
+    expect(existsSync(wt)).toBe(false);
+    expect(rig.moves.at(-1)!.status).toBe("backlog");
+    await rig.engine.idle();
+    expect((await rig.engine.get(run.id))!.run.state).toBe("cancelled");
+  }, 30_000);
+
+  it("pause kills the turn; resume continues the same session", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("pause");
+    rig.plan({ steps: { "01-build.md": [{ sleepMs: 20_000 }, { write: "## Summary\n\n- resumed\n" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "pause" });
+    while (rig.calls().length === 0) await Bun.sleep(20);
+    // wait until the session id reached run.md
+    for (let i = 0; i < 200; i++) { const ev = await rig.engine.events(run.id); if (ev.some((e) => e.text.startsWith("session "))) break; await Bun.sleep(20); }
+    await rig.engine.pause(run.id);
+    await rig.engine.idle();
+    expect((await rig.engine.get(run.id))!.run.state).toBe("paused");
+    await rig.engine.resume(run.id);
+    await rig.waitFor(run.id, (s) => s === "done");
+    const calls = rig.calls();
+    expect(calls.length).toBe(2);
+    expect(calls[1].resume).toBe(calls[0].session);
+  }, 30_000);
+
+  /** Plays a pause/cancel that finished in the gap before the harness spawned (no proc to kill yet). */
+  function stateFlipsAtSpawn(r: Rig, state: "paused" | "cancelled"): { spawned: number } {
+    const seen = { spawned: 0 };
+    const real = r.s.hosts.connect.bind(r.s.hosts);
+    r.s.hosts.connect = async (name) => {
+      const c = await real(name);
+      return {
+        ...c,
+        spawn(argv, opts) {
+          const id = opts?.env?.FACTORY_RUN_ID;
+          if (id) {
+            seen.spawned++;
+            const f = join(r.home, "runs", "demo", id, "run.md");
+            writeFileSync(f, readFileSync(f, "utf8").replace(/^state: running$/m, `state: ${state}`));
+          }
+          return c.spawn(argv, opts);
+        },
+      };
+    };
+    return seen;
+  }
+
+  for (const state of ["paused", "cancelled"] as const) {
+    it(`a ${state === "paused" ? "pause" : "cancel"} that lands just before the spawn still stops the turn`, async () => {
+      rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+      rig.addTask("gap");
+      rig.plan({ steps: { "01-build.md": [{ sleepMs: 20_000, write: "## Summary\n\n- should never be written\n" }] } });
+      const seen = stateFlipsAtSpawn(rig, state);
+      const t0 = Date.now();
+      const run = await rig.engine.dispatch("demo", { task: "gap" });
+      await rig.engine.idle();
+      expect(seen.spawned).toBe(1);
+      expect(Date.now() - t0).toBeLessThan(8000);   // the 20 s turn was killed, not waited out
+      const d = (await rig.engine.get(run.id))!;
+      expect(d.run.state).toBe(state);
+      expect(d.files.map((f) => f.name)).toEqual([]);
+    }, 30_000);
+  }
+
+  it("runs at most two runs per project at once", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    for (const t of ["a", "b", "c"]) rig.addTask(t);
+    rig.plan({ steps: { "01-build.md": [{ sleepMs: 1500, write: "## Summary\n\n- ok\n" }] } });
+    const runs = [];
+    for (const t of ["a", "b", "c"]) runs.push(await rig.engine.dispatch("demo", { task: t }));
+    await Bun.sleep(300);
+    const states = await Promise.all(runs.map(async (r) => (await rig!.engine.get(r.id))!.run.state));
+    expect(states.filter((x) => x === "running").length).toBe(2);
+    expect(states.filter((x) => x === "queued").length).toBe(1);
+    for (const r of runs) await rig.waitFor(r.id, (s) => s === "done");
+  }, 30_000);
+
+  it("start() marks runs a crash left running as paused", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("crash");
+    rig.plan({ steps: { "01-build.md": [{ sleepMs: 20_000 }] } });
+    const run = await rig.engine.dispatch("demo", { task: "crash" });
+    while (rig.calls().length === 0) await Bun.sleep(20);
+    // A second engine over the same home plays the restarted app.
+    const { createEngine } = await import("../../server/engine/index.ts");
+    const fresh = createEngine(rig.s);
+    await fresh.start();
+    const d = (await fresh.get(run.id))!;
+    expect(d.run.state).toBe("paused");
+    expect(d.run.note).toContain("app restart");
+    const md = readFileSync(join(rig.home, "runs", "demo", run.id, "run.md"), "utf8");
+    expect(md).toContain("pending:");
+  }, 30_000);
+});
