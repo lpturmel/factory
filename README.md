@@ -26,12 +26,18 @@ project, Pipeline).
   (spec, build, review, approve by default). Each step's front
   matter sets its kind, runner, output file, verdicts and where to loop on
   failure; its body is the instruction.
-- **One fresh review, defined per project.** There are no reviewer agents to
-  configure. The review step is a new session that didn't write the code, and
-  it walks `.factory/verify.md`: the project's gates (checks, CI…) and the
-  review areas it requires (code, security, API, UI…, each with when it
-  applies and what to look for). Edit that file to change what a change must
-  pass.
+- **Review lanes, defined in one file.** There are no reviewer agents to
+  configure. `.factory/verify.md` lists what a change must pass, and each of
+  its `##` sections (Gates, Code, Security…) is a review lane: a fresh
+  session that didn't write the code and checks only that section's items.
+  The lanes run in parallel and the review passes when every lane does. Add a
+  review by adding a section; give a lane its own runner, or limit it to the
+  paths it cares about, in the file's front matter:
+
+  ```yaml
+  reviews:
+    security: { runner: codex/default/xhigh, paths: ["src/auth/**", "**/*.sql"] }
+  ```
 - **Goal loops** repeat build ↔ review until every item in `verify.md` and the
   card's `## Done when` list passes.
 - **Secrets**: a small vault (macOS Keychain) with grants per project, several

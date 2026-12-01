@@ -1,4 +1,5 @@
 """bin/factory against a tiny local fake of the factory server, in temp dirs."""
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -176,6 +177,16 @@ class CliTest(unittest.TestCase):
         self.assertIn("before", out)
         self.assertNotIn("after", out)
         self.assertEqual(out.splitlines()[-1], "CHECKS FAIL (exit 3)")
+
+    def test_check_runs_one_at_a_time_per_worktree(self):
+        log = os.path.join(self.tmp.name, "order.log")
+        self.write_checks("echo start >> %s\nsleep 0.4\necho end >> %s" % (log, log))
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            runs = list(pool.map(lambda _: self.run_cli("check"), range(2)))
+        self.assertEqual([r[0] for r in runs], [0, 0])
+        with open(log) as f:
+            self.assertEqual(f.read().split(), ["start", "end", "start", "end"])
+        self.assertTrue(any("waiting for it to finish" in r[2] for r in runs))
 
     def test_check_without_checks_file(self):
         code, _, err = self.run_cli("check")

@@ -4,6 +4,7 @@
   factory secret need NAME [--why TEXT]   ask for a secret; exit 0 when $NAME is set, 75 when you must stop and wait
   factory secret has NAME                 exit 0 when $NAME is set, 1 when not
   factory check                           run the project's checks (.factory/checks.md) here; exit with their code
+                                          (one at a time per worktree: parallel review lanes wait their turn)
   factory out FILE                        print where to write a step output file
 
 Environment (set by the factory for every run): FACTORY_URL, FACTORY_RUN_TOKEN, FACTORY_RUN_ID,
@@ -135,6 +136,34 @@ def cmd_secret_has(args):
     return EX_NO
 
 
+def check_lock():
+    """An exclusive lock per run worktree (in $FACTORY_OUT_DIR), held until the process exits.
+
+    Review lanes run at the same time in one worktree; two test suites at once would trip over each
+    other's build output, so a second `factory check` waits for the first. None where locking isn't
+    possible (no out dir, no fcntl): the checks still run.
+    """
+    out_dir = os.environ.get("FACTORY_OUT_DIR", "").strip()
+    if not out_dir:
+        return None
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        f = open(os.path.join(out_dir, ".check.lock"), "w")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        err("another `factory check` is running in this worktree (a parallel review lane); waiting for it to finish")
+        sys.stderr.flush()
+        fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
 def cmd_check(args):
     if args:
         raise CliError("usage: factory check (no arguments; runs in the current directory)")
@@ -148,6 +177,7 @@ def cmd_check(args):
     m = SH_BLOCK_RE.search(text)
     if not m or not m.group(1).strip():
         raise CliError("%s has no ```sh block with commands." % path, EX_NO)
+    lock = check_lock()  # noqa: F841 (released when the process exits)
     sys.stdout.flush()
     sys.stderr.flush()
     try:

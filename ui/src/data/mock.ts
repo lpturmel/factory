@@ -260,6 +260,7 @@ export class MockBackend {
         iterations: ran ? prev?.iterations || (s.writes?.includes("{iteration}") ? run.sum.iteration : 1) : prev?.iterations ?? 0,
         output: state === "done" && out ? prev?.output ?? out : prev?.output ?? null,
         summary: prev?.summary.length ? prev.summary : state === "done" ? [`${s.role} finished`] : [],
+        ...(prev?.lanes ? { lanes: prev.lanes } : {}),
       };
     });
   }
@@ -284,14 +285,22 @@ export class MockBackend {
     vault.iterations = [{ n: 1, passed: 3, total: 10 }, { n: 2, passed: 6, total: 10 }, { n: 3, passed: 7, total: 10 }];
     vault.secrets = [{ name: "GITHUB_TOKEN", scope: "all projects", when: "preflight" }, { name: "VAULT_TEST_KEY", scope: "factory", when: "preflight" }, { name: "STRIPE_TEST_KEY", scope: "factory", when: "mid-run" }];
     vault.cost = { usd: 4.12, tokens: 1_900_000 };
-    for (const f of ["spec.md", "build-1.md", "review-1.md", "build-2.md", "review-2.md"]) {
+    for (const f of ["spec.md", "build-1.md", "review-1.md", "build-2.md", "review-2.md", "review-2-gates.md", "review-2-code.md", "review-2-security.md", "review-2-done-when.md"]) {
       vault.outputs.set(f, `# ${f.replace(".md", "")}\n\n## Summary\n\n- ${f.startsWith("verify") ? "6 of 10 checks pass" : "Changes committed on the run branch"}\n- Next: grant scopes, resume after grant, audit log\n\n## Details\n\nSee the worktree at \`.factory/worktrees/${vault.sum.id}\`.\n\n\`\`\`sh\nbun test test/secrets.test.ts\n\`\`\`\n\nVerdict: ${f.startsWith("verify") ? "FAIL" : "PASS"}\n`);
     }
     vault.steps.forEach((s) => { if (s.state === "done") { s.output = s.file === "01-spec.md" ? "spec.md" : s.output; s.summary = s.file === "01-spec.md" ? ["Store values in the Keychain, metadata in markdown", "Grants: project slugs or *"] : ["Accepted · risk medium"]; } });
     const vb = vault.steps.find((s) => s.file === "02-build.md");
     if (vb) { vb.iterations = 3; vb.output = "build-2.md"; vb.summary = ["Resume after grant", "Audit log of reads"]; }
     const vv = vault.steps.find((s) => s.file === "03-review.md");
-    if (vv) { vv.iterations = 2; vv.output = "review-2.md"; vv.verdict = "FAIL"; vv.summary = ["6 of 10 checks pass"]; }
+    if (vv) {
+      vv.iterations = 2; vv.output = "review-2.md"; vv.verdict = "FAIL"; vv.summary = ["6 of 10 checks pass"];
+      vv.lanes = [
+        { key: "gates", title: "Gates", state: "done", verdict: "PASS", output: "review-2-gates.md", passed: 3, total: 3, runner: null, note: null },
+        { key: "code", title: "Code", state: "failed", verdict: "FAIL", output: "review-2-code.md", passed: 2, total: 4, runner: null, note: null },
+        { key: "security", title: "Security", state: "done", verdict: "PASS", output: "review-2-security.md", passed: 1, total: 1, runner: { harness: "codex", model: "gpt-5.5", effort: "xhigh" }, note: null },
+        { key: "done-when", title: "Done when", state: "failed", verdict: "FAIL", output: "review-2-done-when.md", passed: 0, total: 2, runner: null, note: null },
+      ];
+    }
     const L: [number, RunEventKind, string][] = [
       [41, "step", "iteration 2 verified: 6/10 · next: grant scopes, resume after grant, audit log"], [40, "status", "iteration 3 started from verify-2.md feedback"],
       [38, "tool", "edit server/secrets/store.ts  +84 −12"], [35, "tool", "edit server/secrets/grants.ts  +51"],

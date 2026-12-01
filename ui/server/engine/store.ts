@@ -2,7 +2,7 @@
 // run.md front matter is the run (RunDoc); its body is the human log, one `- HH:MM:SS text` line per event.
 import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import type { RunEvent, RunState, RunSummary, TaskKind } from "../../src/shared/model.ts";
+import type { LaneStatus, RunEvent, RunState, RunSummary, TaskKind } from "../../src/shared/model.ts";
 import { parseRunner } from "../../src/shared/model.ts";
 import { nowIso, readMdOrNull, updateMd, writeMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
@@ -64,6 +64,8 @@ export interface RunDoc {
   pending: Pending | null;
   /** The harness turn in flight, if any. */
   active: { step: string; session: string | null; iteration: number } | null;
+  /** The review lanes of the review step in flight (or last run), for one iteration; session ids to resume them. */
+  lanes?: { step: string; iteration: number; items: (LaneStatus & { session: string | null })[] } | null;
   /** Spawns per output file (an agent gets two tries to write it). */
   attempts: Record<string, number>;
   feedback: number;
@@ -213,6 +215,7 @@ export function withDefaults(d: RunDoc): RunDoc {
   d.attempts ??= {};
   d.pending ??= null;
   d.active ??= null;
+  d.lanes ??= null;
   d.feedback ??= 0;
   d.cost_usd ??= 0;
   d.tokens ??= 0;

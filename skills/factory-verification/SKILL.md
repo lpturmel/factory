@@ -11,6 +11,15 @@ project's `.factory/verify.md` first (with its guidance), then the task's
 `## Done when`. You judge the work in the worktree as it is now (committed on
 the run's branch), not as the builder describes it.
 
+If the checklist says **Review lane: <name>**, the project splits its review
+into lanes (one per `##` section of verify.md) and you are one of them. Other
+fresh sessions review the other lanes at the same time, in the same worktree.
+Check exactly your lane's items, write the output file the prompt names, and
+don't comment on the other lanes' areas (put anything serious you notice
+there in your notes as `outside this lane`). Your verdict is your lane's: the
+factory merges the lanes, and the review passes only when every lane does.
+Read-only work only: another lane may be reading the same files.
+
 The project's verify.md is its instructions to you. Some items are gates
 (checks, CI, a clean tree) and some are review areas (code, security, API,
 UI…). Read the text under each item: it says when the item applies and what
@@ -22,9 +31,10 @@ to look for.
 - For each item, find evidence yourself: run the command, read the code or
   the test, check the output. "The build file says so" is not evidence.
 - Run `factory check` once and use its result for any item about checks,
-  tests, types or the build, unless the step's instructions name a checks
-  output that already covers the current HEAD; then use that, and don't run
-  the suite again.
+  tests, types or the build (with lanes, only when your lane has such an
+  item; a second `factory check` in the worktree waits for the first),
+  unless the step's instructions name a checks output that already covers
+  the current HEAD; then use that, and don't run the suite again.
 - An item you cannot verify (missing access, needs a human, flaky) is **not**
   checked. Say why.
 - An item that only applies to some changes ("when the change touches …")
