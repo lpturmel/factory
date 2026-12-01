@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Add a project</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#090b10}
+a{color:#8fd8ff}a:hover{color:#c4ecff}
+@keyframes fxspin{to{transform:rotate(360deg)}}
+input,select{font:inherit}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1000px; background: #090b10; color: #eef1f7; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+  <div style="flex: 1 1 248px; max-width: 248px; display: flex">
+    <dc-import name="Sidebar" active="onboard" hint-size="248px,1000px"></dc-import>
+  </div>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 16px 24px; border-bottom: 1px solid #1f2533; background: #0b0e14">
+      <h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 22px; font-weight: 700">Add a project</h1>
+      <span style="font-size: 13px; color: #a9b2c4">The factory's skills and agents stay in the factory. The project only gets a <span style="font-family: 'JetBrains Mono', monospace; color: #eef1f7">.factory/</span> folder of markdown.</span>
+    </header>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 24px 32px; align-items: flex-start">
+      <form style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+        <fieldset style="margin: 0; padding: 16px; border-radius: 14px; border: 1px solid #1f2533; background: #121620; display: flex; flex-direction: column; gap: 12px">
+          <legend style="padding: 0 6px; font-weight: 700">1 · Where it lives</legend>
+          <div role="radiogroup" aria-label="Host" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+            <button type="button" role="radio" aria-checked="true" style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px; border-radius: 10px; border: 1px solid #52c7ff; background: rgba(82,199,255,.1); color: #eef1f7; cursor: pointer"><strong>This Mac</strong><span style="font-size: 12px; color: #a9b2c4">a local folder</span></button>
+            <button type="button" role="radio" aria-checked="false" style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px; border-radius: 10px; border: 1px solid #232a39; background: #0d1017; color: #eef1f7; cursor: pointer"><strong>devbox · ssh</strong><span style="font-size: 12px; color: #a9b2c4">harnesses run there</span></button>
+            <button type="button" role="radio" aria-checked="false" style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px; border-radius: 10px; border: 1px dashed #2a3244; background: transparent; color: #a9b2c4; cursor: pointer"><strong>Add a host</strong><span style="font-size: 12px">ssh target + runner check</span></button>
+          </div>
+          <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #a9b2c4">Folder
+            <span style="display: flex; gap: 8px"><input type="text" value="~/dev/api-server" style="flex: 1; height: 38px; padding: 0 12px; border-radius: 9px; border: 1px solid #2a3244; background: #0d1017; color: #eef1f7; font-family: 'JetBrains Mono', monospace; font-size: 13px"><button type="button" style="height: 38px; padding: 0 14px; border-radius: 9px; border: 1px solid #2a3244; background: #0d1017; color: #eef1f7; font-weight: 600; cursor: pointer">Browse</button></span>
+          </label>
+          <ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+            <li style="display: flex; gap: 8px; align-items: center"><span aria-hidden="true" style="color: #3ddc97; font-weight: 800">✓</span>git repo, default branch <span style="font-family: 'JetBrains Mono', monospace">main</span>, remote <span style="font-family: 'JetBrains Mono', monospace">github.com/acme/api-server</span></li>
+            <li style="display: flex; gap: 8px; align-items: center"><span aria-hidden="true" style="color: #3ddc97; font-weight: 800">✓</span>found <span style="font-family: 'JetBrains Mono', monospace">package.json</span> scripts: test, lint, typecheck</li>
+            <li style="display: flex; gap: 8px; align-items: center"><span aria-hidden="true" style="color: #3ddc97; font-weight: 800">✓</span>claude, codex on PATH · antigravity not found on this host</li>
+          </ul>
+        </fieldset>
+
+        <fieldset style="margin: 0; padding: 16px; border-radius: 14px; border: 1px solid #1f2533; background: #121620; display: flex; flex-direction: column; gap: 12px">
+          <legend style="padding: 0 6px; font-weight: 700">2 · Backlog and merge</legend>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #a9b2c4">Backlog
+              <select style="height: 38px; padding: 0 10px; border-radius: 9px; border: 1px solid #2a3244; background: #0d1017; color: #eef1f7"><option>Markdown files + GitHub issues</option><option>Markdown files only</option><option>GitHub issues only</option></select>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #a9b2c4">Merge
+              <select style="height: 38px; padding: 0 10px; border-radius: 9px; border: 1px solid #2a3244; background: #0d1017; color: #eef1f7"><option>Pull request, I approve</option><option>Pull request, auto-merge when green</option><option>Local fast-forward</option></select>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset style="margin: 0; padding: 16px; border-radius: 14px; border: 1px solid #1f2533; background: #121620; display: flex; flex-direction: column; gap: 12px">
+          <legend style="padding: 0 6px; font-weight: 700">3 · Default runner</legend>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #a9b2c4">Harness<select style="height: 38px; padding: 0 10px; border-radius: 9px; border: 1px solid #2a3244; background: #0d1017; color: #eef1f7"><option>Claude Code</option><option>Codex</option><option>Antigravity</option></select></label>
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #a9b2c4">Model<select style="height: 38px; padding: 0 10px; border-radius: 9px; border: 1px solid #2a3244; background: #0d1017; color: #eef1f7"><option>opus</option><option>sonnet</option></select></label>
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #a9b2c4">Reasoning<select style="height: 38px; padding: 0 10px; border-radius: 9px; border: 1px solid #2a3244; background: #0d1017; color: #eef1f7"><option>high</option><option>medium</option><option>xhigh</option></select></label>
+          </div>
+          <span style="font-size: 12.5px; color: #8891a5">Every dispatch can override this. Steps can pin their own runner in front matter.</span>
+        </fieldset>
+
+        <div style="display: flex; gap: 10px; justify-content: flex-end">
+          <a href="Main.dc.html" style="display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 9px; color: #c9d1e0; text-decoration: none; font-weight: 600">Cancel</a>
+          <a href="Steps.dc.html" style="display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 9px; background: #52c7ff; color: #04121c; text-decoration: none; font-weight: 700">Add project and review steps</a>
+        </div>
+      </form>
+
+      <aside aria-labelledby="tree-h" style="flex: 1 1 340px; min-width: 0; padding: 16px; border-radius: 14px; background: #0d1017; border: 1px solid #1f2533; display: flex; flex-direction: column; gap: 10px">
+        <h2 id="tree-h" style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 16px; font-weight: 600">Writes into the repo</h2>
+        <ul style="list-style: none; margin: 0; padding: 0; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.9; color: #c9d1e0">
+          <sc-for list="{{ tree }}" as="t" hint-placeholder-count="10">
+            <li style="{{ t.style }}"><span>{{ t.name }}</span><span style="flex: 1"></span><span style="font-family: Inter, sans-serif; font-size: 12px; color: #8891a5">{{ t.note }}</span></li>
+          </sc-for>
+        </ul>
+        <p style="margin: 0; font-size: 12.5px; color: #8891a5">Updating the factory never touches these files. Run state lives in the factory's own data folder, not in the repo.</p>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const T = (name, depth, note) => ({ name, note: note || '', style: 'display: flex; gap: 8px; padding-left: ' + depth * 16 + 'px;' + (depth === 0 ? ' color: #eef1f7; font-weight: 600;' : '') });
+    const tree = [
+      T('.factory/', 0),
+      T('project.md', 1, 'runner, backlog, merge'),
+      T('verify.md', 1, 'done-when checklist'),
+      T('checks.md', 1, 'commands to run'),
+      T('steps/', 1),
+      T('01-intake.md', 2, 'from template'),
+      T('02-spec.md', 2, 'from template'),
+      T('03-build.md', 2, 'from template'),
+      T('04-verify.md', 2, 'factory-verification'),
+      T('05-review.md', 2, 'from template'),
+      T('backlog/', 1, 'your tasks as .md')
+    ];
+    return { tree };
+  }
+}
+</script>
+</body>
+</html>

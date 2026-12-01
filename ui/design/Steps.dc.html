@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project pipeline</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#090b10}
+a{color:#8fd8ff}a:hover{color:#c4ecff}
+@keyframes fxspin{to{transform:rotate(360deg)}}
+@keyframes fxin{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.fx-step{transition:background 120ms ease,box-shadow 120ms ease}
+.fx-step:hover{background:#151a25}
+.fx-ed{animation:fxin 160ms ease-out both}
+@media (prefers-reduced-motion: reduce){.fx-ed{animation:none}}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1000px; background: #090b10; color: #eef1f7; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+  <div style="flex: 1 1 248px; max-width: 248px; display: flex">
+    <dc-import name="Sidebar" active="settings" hint-size="248px,1000px"></dc-import>
+  </div>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 16px 24px; border-bottom: 1px solid #1f2533; background: #0b0e14">
+      <h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 22px; font-weight: 700">factory · Pipeline</h1>
+      <span style="font-size: 13px; color: #a9b2c4">Steps run in file order. Each is a markdown file in <span style="font-family: 'JetBrains Mono', monospace; color: #eef1f7">.factory/steps/</span>; edit here or in your editor.</span>
+      <span style="flex: 1"></span>
+      <button type="button" style="height: 36px; padding: 0 14px; border-radius: 9px; border: 1px solid #2a3244; background: #121620; color: #eef1f7; font: inherit; font-weight: 600; cursor: pointer">Add step</button>
+    </header>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 18px; padding: 20px 24px 32px; align-items: flex-start">
+      <ol style="flex: 1 1 340px; max-width: 420px; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px">
+        <sc-for list="{{ steps }}" as="s" hint-placeholder-count="6">
+          <li>
+            <button type="button" onClick="{{ s.pick }}" class="fx-step" aria-current="{{ s.current }}" style="{{ s.style }}">
+              <span style="{{ s.numStyle }}">{{ s.n }}</span>
+              <span style="display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; text-align: left">
+                <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 600">{{ s.file }}</span>
+                <span style="font-size: 12.5px; color: #a9b2c4">{{ s.desc }}</span>
+              </span>
+              <span style="{{ s.kindStyle }}">{{ s.kind }}</span>
+            </button>
+            <sc-if value="{{ s.loops }}" hint-placeholder-val="{{ false }}">
+              <span style="display: block; padding: 4px 0 0 46px; font-size: 12px; color: #8891a5">↺ on fail, back to {{ s.loopTo }}</span>
+            </sc-if>
+          </li>
+        </sc-for>
+        <li style="padding: 10px 12px; border-radius: 10px; border: 1px dashed #2a3244; font-size: 12.5px; color: #8891a5">Files outside <span style="font-family: 'JetBrains Mono', monospace">steps/</span>: <span style="font-family: 'JetBrains Mono', monospace; color: #c9d1e0">verify.md</span> (the goal-loop checklist), <span style="font-family: 'JetBrains Mono', monospace; color: #c9d1e0">checks.md</span>, <span style="font-family: 'JetBrains Mono', monospace; color: #c9d1e0">project.md</span></li>
+      </ol>
+
+      <section class="fx-ed" aria-label="Step file" style="flex: 999 1 480px; min-width: 0; border-radius: 14px; background: #0d1017; border: 1px solid #1f2533; overflow: hidden">
+        <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid #1f2533; background: #121620">
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #c9d1e0">.factory/steps/{{ sel.file }}</span>
+          <span style="flex: 1"></span>
+          <span style="font-size: 12px; color: #7ee8b7">saved</span>
+        </div>
+        <pre style="margin: 0; padding: 16px 18px; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.7; color: #dfe4ee; white-space: pre-wrap; min-height: 520px">{{ sel.body }}</pre>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { sel: 3 }; }
+  renderVals() {
+    const defs = [
+      { file: '01-intake.md', kind: 'agent', desc: 'Worth building? Rescope, rate risk.', body: '---\nkind: agent\nrole: intake\nrunner: claude-code/fable/medium\nwrites: intake.md\nverdicts: [ACCEPT, NEEDS-INFO, REJECT]\n---\n\nDecide whether this backlog item is worth building.\nRescope it if the ask is too wide. Rate risk low, medium or high.\n' },
+      { file: '02-spec.md', kind: 'agent', desc: 'Write spec.md for the builder.', body: '---\nkind: agent\nrole: spec-writer\nwrites: spec.md\n---\n\nTurn the accepted item into spec.md: what changes,\nwhere, and how we will know it works.\n' },
+      { file: '03-build.md', kind: 'agent', desc: 'Implement the spec, commit.', body: '---\nkind: agent\nrole: builder\nrunner: inherit          # dispatch runner wins\nwrites: build-{round}.md\nsecrets: [GITHUB_TOKEN]\n---\n\nImplement spec.md in the worktree and commit.\nRead every feedback-*.md newer than your last build file.\nRun `factory check` before you stop.\n' },
+      { file: '04-verify.md', kind: 'agent', desc: 'factory-verification against verify.md', loops: true, loopTo: '03-build.md', body: '---\nkind: agent\nrole: verifier\nskill: factory-verification\nchecklist: ../verify.md\nwrites: verify-{round}.md\non_fail: 03-build.md\nsecrets: [SENTRY_AUTH_TOKEN]\n---\n\nRun `factory check`, then walk every item in verify.md\n(and the goal checks of a goal loop). Mark each one\nPASS or FAIL with evidence: a command, a file, a URL.\n\nThe run is done when every item passes.\n' },
+      { file: '05-review.md', kind: 'agent', desc: 'Code review, routed by risk.', loops: true, loopTo: '03-build.md', body: '---\nkind: agent\nrole: reviewer\nparallel:\n  - code-reviewer: {low: haiku, default: sonnet}\n  - ui-reviewer: {when: surfaces.ui}\non_fail: 03-build.md\n---\n\nReview the diff for correctness, scope and test integrity.\n' },
+      { file: '06-approve.md', kind: 'human', desc: 'You approve the PR, or auto-merge.', body: '---\nkind: human\nask: Approve and merge?\nmerge: pr\n---\n\nShows the PR, the verify report and the review files.\n' }
+    ];
+    const kc = { agent: 'background: rgba(82,199,255,.12); color: #8fd8ff;', script: 'background: rgba(61,220,151,.12); color: #7ee8b7;', human: 'background: rgba(255,181,71,.12); color: #ffc46b;' };
+    const steps = defs.map((d, i) => {
+      const on = i === this.state.sel;
+      return {
+        ...d, n: i + 1, loops: !!d.loops,
+        current: on ? 'true' : 'false',
+        pick: () => this.setState({ sel: i }),
+        kindStyle: 'display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; ' + kc[d.kind],
+        numStyle: 'flex: 0 0 26px; width: 26px; height: 26px; border-radius: 8px; display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; ' + (on ? 'background: #52c7ff; color: #04121c;' : 'background: #1a2130; color: #a9b2c4;'),
+        style: 'width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; cursor: pointer; color: inherit; font: inherit; ' + (on ? 'background: #1a2130; border: 1px solid #52c7ff;' : 'background: #121620; border: 1px solid #1f2533;')
+      };
+    });
+    return { steps, sel: defs[this.state.sel] };
+  }
+}
+</script>
+</body>
+</html>
