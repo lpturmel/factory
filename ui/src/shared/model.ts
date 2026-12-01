@@ -304,3 +304,20 @@ export type BusEvent =
   | { type: "host"; host: string };
 
 export interface ApiErrorBody { error: string }
+
+// ---------- pure helpers shared by server and UI ----------
+
+export const HARNESS_IDS: HarnessId[] = ["claude-code", "codex", "antigravity"];
+export const HARNESS_LABELS: Record<HarnessId, string> = { "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+
+/** "codex/default/high" → Runner; "claude-code/opus" → effort "high"; null when malformed. */
+export function parseRunner(s: string | null | undefined): Runner | null {
+  if (typeof s !== "string") return null;
+  const [h, model = "default", effort = "high", ...rest] = s.trim().split("/").map((x) => x.trim());
+  if (rest.length || !HARNESS_IDS.includes(h as HarnessId) || !model || !EFFORTS.includes(effort as Effort)) return null;
+  return { harness: h as HarnessId, model, effort: effort as Effort };
+}
+
+export const formatRunner = (r: Runner): string => `${r.harness}/${r.model}/${r.effort}`;
+export const describeRunner = (r: Runner): string =>
+  `${HARNESS_LABELS[r.harness]} · ${r.model === "default" ? "default model" : r.model} · ${r.effort}`;
