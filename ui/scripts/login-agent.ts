@@ -1,11 +1,11 @@
-// Runs the dashboard when you log in (macOS LaunchAgent).
+// Runs the factory app when you log in (macOS LaunchAgent).
 //
 //   bun run login:install     build the app, write the LaunchAgent, (re)start it
 //   bun run login:status      is it loaded and answering?
 //   bun run login:uninstall   stop it and remove the LaunchAgent
 //
 // The agent runs `bun server/main.ts` from this folder, which serves the built app
-// and the read-only API on http://127.0.0.1:$FACTORY_PORT (default 4317). It restarts
+// and the API on http://127.0.0.1:$FACTORY_PORT (default 4317). It restarts
 // if it crashes. Re-run `login:install` after pulling changes, to rebuild and restart.
 // FACTORY_HOME, FACTORY_PORT and FACTORY_AGENT_PORT, if set when you install, are baked into the agent.
 // (Agents reach the server on FACTORY_AGENT_PORT, default FACTORY_PORT + 1.)
@@ -27,9 +27,16 @@ const url = `http://127.0.0.1:${port}/`;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function plist(): string {
+  // launchd starts with a bare PATH, but the server spawns harness CLIs (claude lives in
+  // ~/.local/bin, codex and gh in Homebrew), git and python3. Keep the usual install dirs first,
+  // then whatever else was on PATH when you installed, so a CLI found in your shell is found here.
+  const dirs = [
+    join(homedir(), ".bun", "bin"), join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin",
+    ...(process.env.PATH ?? "").split(":"), "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+  ].filter((d) => d.startsWith("/"));
   const env: Record<string, string> = {
     FACTORY_PORT: port,
-    PATH: `${join(homedir(), ".bun", "bin")}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`,
+    PATH: [...new Set(dirs)].join(":"),
   };
   if (process.env.FACTORY_HOME) env.FACTORY_HOME = process.env.FACTORY_HOME;
   if (process.env.FACTORY_AGENT_PORT) env.FACTORY_AGENT_PORT = process.env.FACTORY_AGENT_PORT;
@@ -80,11 +87,17 @@ async function install(): Promise<void> {
   mkdirSync(join(homedir(), "Library", "Logs"), { recursive: true });
   launchctl("bootout", `${domain}/${LABEL}`); // fine if it wasn't loaded
   writeFileSync(plistPath, plist());
-  const boot = launchctl("bootstrap", domain, plistPath);
+  // bootout returns before launchd has fully unloaded the old job, and a bootstrap in
+  // that window fails ("Input/output error"). Retry for a few seconds.
+  let boot = launchctl("bootstrap", domain, plistPath);
+  for (let i = 0; boot.code !== 0 && i < 10; i++) {
+    await Bun.sleep(500);
+    boot = launchctl("bootstrap", domain, plistPath);
+  }
   if (boot.code !== 0) throw new Error(`launchctl bootstrap failed: ${boot.out.trim()}`);
   launchctl("kickstart", "-k", `${domain}/${LABEL}`);
 
-  if (await answering()) console.log(`Installed. The dashboard starts at login and is running now: ${url}`);
+  if (await answering()) console.log(`Installed. The factory starts at login and is running now: ${url}`);
   else console.log(`Installed, but ${url} isn't answering yet. Check ${logPath}`);
   console.log(`LaunchAgent: ${plistPath}\nLog: ${logPath}`);
 }
@@ -102,7 +115,7 @@ async function status(): Promise<void> {
 function uninstall(): void {
   launchctl("bootout", `${domain}/${LABEL}`);
   if (existsSync(plistPath)) rmSync(plistPath);
-  console.log(`Removed. The dashboard no longer starts at login. (Log kept at ${logPath})`);
+  console.log(`Removed. The factory no longer starts at login. (Log kept at ${logPath})`);
 }
 
 if (platform() !== "darwin") {
