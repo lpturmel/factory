@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""factory: the command agents call from inside a factory run (Python 3 stdlib only, runs on any ssh host).
+
+  factory secret need NAME [--why TEXT]   ask for a secret; exit 0 when $NAME is set, 75 when you must stop and wait
+  factory secret has NAME                 exit 0 when $NAME is set, 1 when not
+  factory check                           run the project's checks (.factory/checks.md) here; exit with their code
+  factory out FILE                        print where to write a step output file
+
+Environment (set by the factory for every run): FACTORY_URL, FACTORY_RUN_TOKEN, FACTORY_RUN_ID,
+FACTORY_PROJECT_ROOT, FACTORY_OUT_DIR. Secret values are never printed.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+EX_OK = 0
+EX_NO = 1
+EX_USAGE = 2
+EX_NOPERM = 77      # the human denied the secret
+EX_UNAVAILABLE = 69  # the factory server could not be reached
+EX_TEMPFAIL = 75    # stop now; the factory resumes this session once the secret is granted
+
+NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+SH_BLOCK_RE = re.compile(r"^```(?:sh|bash|shell)[ \t]*\r?\n(.*?)^```[ \t]*$", re.M | re.S)
+
+
+class CliError(Exception):
+    def __init__(self, message, code=EX_USAGE):
+        super().__init__(message)
+        self.code = code
+
+
+def err(msg):
+    print("factory: " + msg, file=sys.stderr)
+
+
+def need_env(var, what):
+    v = os.environ.get(var, "").strip()
+    if not v:
+        raise CliError(
+            "%s is not set. %s only works inside a factory run, which sets it for you." % (var, what))
+    return v
+
+
+def check_name(name):
+    if not NAME_RE.match(name or ""):
+        raise CliError("%r is not a secret name: use UPPER_SNAKE_CASE, like GITHUB_TOKEN." % (name,))
+    return name
+
+
+def post_json(path, body):
+    base = need_env("FACTORY_URL", "`factory secret need`").rstrip("/")
+    token = need_env("FACTORY_RUN_TOKEN", "`factory secret need`")
+    req = urllib.request.Request(
+        base + path,
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+        headers={"content-type": "application/json", "x-factory-run-token": token},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            return json.loads(res.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read().decode("utf-8") or "{}").get("error") or e.reason
+        except Exception:
+            detail = e.reason
+        if e.code == 401:
+            raise CliError("the factory does not recognise this run's token (%s). Is the run still active?" % detail, EX_NO)
+        raise CliError("the factory refused the request (HTTP %d: %s)." % (e.code, detail), EX_NO)
+    except (urllib.error.URLError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise CliError("could not reach the factory at %s (%s)." % (base, reason), EX_UNAVAILABLE)
+
+
+def stop_message(name):
+    return (
+        "STOP now: finish your turn with the line `WAITING-FOR-SECRET %s`. "
+        "The factory resumes this session with $%s set once it is granted." % (name, name)
+    )
+
+
+def cmd_secret_need(args):
+    name, why = None, ""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--why":
+            if i + 1 >= len(args):
+                raise CliError("--why needs a value.")
+            why = args[i + 1]
+            i += 2
+            continue
+        if a.startswith("--why="):
+            why = a[len("--why="):]
+        elif a.startswith("-"):
+            raise CliError("unknown option %s. Usage: factory secret need NAME [--why TEXT]" % a)
+        elif name is None:
+            name = a
+        else:
+            raise CliError("one secret per call. Usage: factory secret need NAME [--why TEXT]")
+        i += 1
+    if name is None:
+        raise CliError("usage: factory secret need NAME [--why TEXT]")
+    check_name(name)
+    if os.environ.get(name):
+        print("%s is available as $%s" % (name, name))
+        return EX_OK
+    res = post_json("/api/agent/secrets/need", {"name": name, "why": why})
+    status = res.get("status")
+    if status == "denied":
+        print("The human denied %s. Do not wait for it: carry on without it if the task allows, "
+              "or finish your turn saying what is blocked without it." % name)
+        return EX_NOPERM
+    if status == "granted":
+        print("%s is granted but not in this session's environment yet." % name)
+    else:
+        print("Requested %s from the human." % name)
+    print(stop_message(name))
+    return EX_TEMPFAIL
+
+
+def cmd_secret_has(args):
+    if len(args) != 1:
+        raise CliError("usage: factory secret has NAME")
+    name = check_name(args[0])
+    if os.environ.get(name):
+        print("%s is set" % name)
+        return EX_OK
+    print("%s is not set" % name)
+    return EX_NO
+
+
+def cmd_check(args):
+    if args:
+        raise CliError("usage: factory check (no arguments; runs in the current directory)")
+    root = need_env("FACTORY_PROJECT_ROOT", "`factory check`")
+    path = os.path.join(root, ".factory", "checks.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        raise CliError("no %s. The project has no checks declared." % path, EX_NO)
+    m = SH_BLOCK_RE.search(text)
+    if not m or not m.group(1).strip():
+        raise CliError("%s has no ```sh block with commands." % path, EX_NO)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        return subprocess.call(["bash", "-e", "-o", "pipefail", "-c", m.group(1)])
+    except FileNotFoundError:
+        raise CliError("bash is not installed on this host.", EX_UNAVAILABLE)
+
+
+def cmd_out(args):
+    if len(args) != 1:
+        raise CliError("usage: factory out FILE")
+    rel = args[0]
+    if os.path.isabs(rel) or ".." in rel.replace("\\", "/").split("/") or not rel.strip():
+        raise CliError("FILE must be a plain relative name like build-1.md.")
+    out_dir = need_env("FACTORY_OUT_DIR", "`factory out`")
+    os.makedirs(out_dir, exist_ok=True)
+    print(os.path.abspath(os.path.join(out_dir, rel)))
+    return EX_OK
+
+
+def usage():
+    print(__doc__.strip())
+    return EX_OK
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        return usage()
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "secret":
+        if not rest or rest[0] in ("-h", "--help"):
+            print("usage: factory secret need NAME [--why TEXT] | factory secret has NAME")
+            return EX_OK if rest else EX_USAGE
+        sub, sargs = rest[0], rest[1:]
+        if sub == "need":
+            return cmd_secret_need(sargs)
+        if sub == "has":
+            return cmd_secret_has(sargs)
+        raise CliError("unknown command `secret %s`. Try: factory secret need NAME" % sub)
+    if cmd == "check":
+        return cmd_check(rest)
+    if cmd == "out":
+        return cmd_out(rest)
+    raise CliError("unknown command `%s`. Run `factory --help`." % cmd)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except CliError as e:
+        err(str(e))
+        sys.exit(e.code)
+    except KeyboardInterrupt:
+        sys.exit(130)
