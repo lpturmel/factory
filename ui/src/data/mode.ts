@@ -3,7 +3,7 @@
 const KEY = "factory-mock";
 
 const envMock = (): boolean => {
-  try { return (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_MOCK === "1"; } catch { return false; }
+  try { return import.meta.env?.VITE_MOCK === "1"; } catch { return false; }
 };
 
 function detect(): boolean {
