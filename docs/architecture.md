@@ -274,7 +274,10 @@ Two listeners (`main.ts`, `handleApi(…, {scope})`):
   `fd7a:115c:a1e0::/48`, IPv4-mapped forms included). Any other peer, and a
   peer whose address is unknown, gets an empty 403, static files included.
   The API has no login, so this filter is what keeps LAN and public Wi‑Fi
-  neighbours out.
+  neighbours out. Anyone your tailnet ACLs let reach this machine can use
+  it. Don't put `tailscale serve` or `tailscale funnel` in front of it:
+  proxied requests arrive from 127.0.0.1 with a `*.ts.net` Host, so the
+  guards would let them through (with Funnel, from the whole internet).
 - **Agent port** (`FACTORY_AGENT_PORT`, default main + 1): only
   `/api/agent/*`, and every request needs the run's `x-factory-run-token`
   (401 without one). Everything else is a 404. `FACTORY_URL`, the ssh

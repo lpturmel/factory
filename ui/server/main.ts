@@ -90,11 +90,18 @@ const TYPES: Record<string, string> = {
 
 async function serveStatic(pathname: string): Promise<Response> {
   if (!existsSync(DIST)) return new Response("UI not built. Run `bun run build`, or `bun run dev` for the dev server.", { status: 404 });
-  const target = resolve(DIST, "." + decodeURIComponent(pathname));
+  let decoded: string;
+  try { decoded = decodeURIComponent(pathname); } catch { return new Response("bad path", { status: 400 }); }
+  const target = resolve(DIST, "." + decoded);
   const inside = target === DIST || target.startsWith(DIST + sep);
   const file = inside && extname(target) ? Bun.file(target) : Bun.file(join(DIST, "index.html"));
   if (!(await file.exists())) return new Response("Not found", { status: 404 });
   return new Response(file, { headers: { "content-type": TYPES[extname(file.name ?? "")] ?? "application/octet-stream" } });
+}
+
+/** A bind address only loopback peers can reach (127/8, ::1, localhost). */
+function isLoopbackBind(h: string): boolean {
+  return /^127\.\d+\.\d+\.\d+$/.test(h) || h === "::1" || h === "localhost";
 }
 
 export async function startServer(opts: { home?: string; port?: number; agentPort?: number; hostname?: string } = {}) {
@@ -135,7 +142,7 @@ export async function startServer(opts: { home?: string; port?: number; agentPor
       running: async () => (await s.engine.list({ active: true })).filter((r) => r.state === "running").length,
     }).start();
   }
-  console.log(`factory: http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${server.port} (loopback + tailscale only)  agents: http://127.0.0.1:${agentServer.port}  (home ${s.paths.home})`);
+  console.log(`factory: http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${server.port} (${isLoopbackBind(hostname) ? "loopback only" : "loopback + tailscale only"})  agents: http://127.0.0.1:${agentServer.port}  (home ${s.paths.home})`);
   return { server, agentServer, services: s };
 }
 

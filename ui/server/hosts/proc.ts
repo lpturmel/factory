@@ -44,10 +44,24 @@ function lineHub() {
 /** The server's own settings, never inherited by what it spawns (harnesses, scripts, ssh). */
 export const SERVER_ONLY_ENV = ["FACTORY_VAULT_KEY", "FACTORY_SECRETS_BACKEND", "FACTORY_HOME", "FACTORY_PORT", "FACTORY_AGENT_PORT"];
 
-/** The server's environment minus SERVER_ONLY_ENV, plus `env` (the run vars the engine sets on purpose). */
+/**
+ * Per-run variables the engine sets for each step it spawns. When the server itself runs inside
+ * a factory step (tests started by `factory check`, a dev server started by an agent), the outer
+ * run's values must not leak into what this server spawns: a step only gets the ones its own
+ * engine sets (e.g. a stray FACTORY_REVIEW_LANE would turn every step into a review lane).
+ */
+export const RUN_ENV = [
+  "FACTORY_URL", "FACTORY_RUN_TOKEN", "FACTORY_RUN_ID", "FACTORY_PROJECT", "FACTORY_PROJECT_ROOT",
+  "FACTORY_OUT_DIR", "FACTORY_BASE_BRANCH", "FACTORY_BASE_REF", "FACTORY_TASK", "FACTORY_TASK_TITLE",
+  "FACTORY_BRANCH", "FACTORY_STEP", "FACTORY_ITERATION", "FACTORY_REVIEW_LANE",
+];
+
+/** The server's environment minus SERVER_ONLY_ENV and inherited RUN_ENV, plus `env` (the run vars the engine sets on purpose). */
 export function mergedEnv(env?: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (typeof v === "string" && !SERVER_ONLY_ENV.includes(k)) out[k] = v;
+  for (const [k, v] of Object.entries(process.env)) {
+    if (typeof v === "string" && !SERVER_ONLY_ENV.includes(k) && !RUN_ENV.includes(k)) out[k] = v;
+  }
   return { ...out, ...(env ?? {}) };
 }
 

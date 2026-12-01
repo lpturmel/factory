@@ -7,7 +7,7 @@ import { handleApi, Router } from "../../server/core/http.ts";
 import { makePaths } from "../../server/core/paths.ts";
 import type { Harness, HarnessRegistry, Services } from "../../server/core/services.ts";
 import { createHosts, localConn, register, remoteInvocation, remoteScript, shq, spawnProc, sshArgs, sshConn } from "../../server/hosts/index.ts";
-import { runProc } from "../../server/hosts/proc.ts";
+import { RUN_ENV, runProc } from "../../server/hosts/proc.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "factory-hosts-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -197,6 +197,21 @@ describe("spawned processes", () => {
       p.onStdoutLine((l) => out.push(l));
       await p.exited;
       expect(out).toEqual(["unset"]);
+    } finally {
+      for (const k of keys) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; }
+    }
+  });
+
+  it("never inherit an outer run's variables (the server itself running inside a factory step)", async () => {
+    const keys = [...RUN_ENV];
+    const old = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    for (const k of keys) process.env[k] = `outer-${k}`;
+    try {
+      const script = keys.map((k) => `echo "${k}=\${${k}-unset}"`).join("; ");
+      const r = await runProc(["sh", "-c", script], { env: { FACTORY_STEP: "01-build.md", FACTORY_RUN_ID: "run-1" } });
+      const want = keys.map((k) => `${k}=${k === "FACTORY_STEP" ? "01-build.md" : k === "FACTORY_RUN_ID" ? "run-1" : "unset"}`);
+      expect(r.stdout.split("\n")).toEqual(want);
+      expect(keys).toContain("FACTORY_REVIEW_LANE");
     } finally {
       for (const k of keys) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; }
     }
