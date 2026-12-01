@@ -234,6 +234,7 @@ strong.run { color: var(--run-text); } strong.ok { color: var(--ok-text); } stro
 .sub-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-btn { border-color: var(--run-line); color: var(--run-text); font-weight: 700; }
 .pr-btn:hover:not(:disabled) { border-color: var(--run); }
+.pr-panel .pr-btn { align-self: flex-start; }
 .panel { padding: 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; animation: fxin 200ms ease-out both; }
 .panel.flush { padding: 0; gap: 0; overflow: hidden; }
 .panel-head { display: flex; align-items: baseline; gap: 10px; }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RunSummary, Step, Task, TaskStatus } from "../../src/shared/model.ts";
-import { HEADLINE_MAX, applyMove, attention, cardProgress, cardTone, groupColumns, keyboardMove, matchesFilter } from "../../src/data/board.ts";
+import { HEADLINE_MAX, applyMove, attention, cardProgress, cardTone, groupColumns, keyboardMove, matchesFilter, prPanel } from "../../src/data/board.ts";
 
 const task = (slug: string, status: TaskStatus, order: number, extra: Partial<Task> = {}): Task => ({
   slug, project: "p", file: `.factory/backlog/${slug}.md`, title: slug.toUpperCase(), status, kind: "task", order, runner: null, secrets: [],
@@ -212,5 +212,28 @@ describe("attention", () => {
 
   test("a short unknown note has no detail", () => {
     expect(ny("the run's worktree is gone")).toEqual({ headline: "The run's worktree is gone", detail: null, action: "resume" });
+  });
+});
+
+describe("run page PR panel", () => {
+  const OPENS = { note: "Opens when the run reaches merge." };
+  test("shows the PR link once the run has one", () => {
+    expect(prPanel(run({ pr: { number: 44, url: "https://github.com/o/r/pull/44" } }), "pr")).toEqual({ url: "https://github.com/o/r/pull/44", number: 44 });
+    expect(prPanel(run({ state: "done", pr: { number: 7, url: "https://github.com/o/r/pull/7" } }), undefined)).toEqual({ url: "https://github.com/o/r/pull/7", number: 7 });
+  });
+  test("before the PR exists it says when it will open", () => {
+    for (const m of ["pr", "pr-auto", "pr-merge", undefined] as const) expect(prPanel(run(), m)).toEqual(OPENS);
+    expect(prPanel(run({ state: "queued" }), "pr")).toEqual(OPENS);
+    expect(prPanel(run({ state: "needs-you" }), "pr-auto")).toEqual(OPENS);
+  });
+  test("local merge projects never get a PR", () => {
+    expect(prPanel(run(), "local")).toEqual({ note: "This project merges locally; no pull request." });
+  });
+  test("a failed or cancelled run without a PR says none was opened", () => {
+    expect(prPanel(run({ state: "failed" }), "pr")).toEqual({ note: "No pull request was opened." });
+    expect(prPanel(run({ state: "cancelled" }), undefined)).toEqual({ note: "No pull request was opened." });
+  });
+  test("an unsafe PR URL is never linked", () => {
+    expect(prPanel(run({ pr: { number: 1, url: "javascript:alert(1)" } }), "pr")).toEqual(OPENS);
   });
 });

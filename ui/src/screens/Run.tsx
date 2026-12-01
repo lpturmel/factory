@@ -7,8 +7,8 @@ import { ACTIVE_RUN_STATES } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { ApiError, type RunAction, api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { attention, awaitsApproval } from "../data/board.ts";
-import { RUN_STATE, clock, duration, safeUrl, sameRunner, shortRunner, tokens, ts, usd } from "../data/format.ts";
+import { attention, awaitsApproval, prPanel } from "../data/board.ts";
+import { RUN_STATE, clock, duration, sameRunner, shortRunner, tokens, ts, usd } from "../data/format.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
 import { Clamp, Empty, ErrorNote, KindTag, Markdown, Modal, PageHeader, Ping, Skeleton, StateBadge } from "../components/ui.tsx";
@@ -107,7 +107,9 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
   const approve = () => awaitsApproval(r());
   const taskHref = () => href(`/p/${encodeURIComponent(r().project)}`);
   const currentStep = () => r().step?.replace(/^\d+-/, "").replace(/\.md$/, "");
-  const prUrl = () => safeUrl(r().pr?.url);
+  const pr = () => prPanel(r(), project()?.settings?.merge);
+  const prLink = () => { const p = pr(); return "url" in p ? p : null; };
+  const prNote = () => { const p = pr(); return "note" in p ? p.note : ""; };
   const att = () => attention(r());
   const usesSecrets = () => props.detail.secrets.length > 0 || !!r().waiting_on?.secrets?.length;
 
@@ -123,11 +125,6 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
             <span>Iteration <strong>{r().iteration}</strong> of {r().max_iterations}</span>
           </>
         }>
-        <Show when={prUrl()}>
-          <a class="btn pr-btn" href={prUrl()!} target="_blank" rel="noreferrer" title={`Open pull request #${r().pr!.number} on GitHub`}>
-            <Icon name="github" size={15} />PR #{r().pr!.number}<Icon name="external" size={12} />
-          </a>
-        </Show>
         <Show when={r().state === "running" || r().state === "queued"}>
           <button type="button" class="btn" disabled={!!busy()} onClick={() => void act("pause")}><Icon name="pause" size={14} />Pause</button>
         </Show>
@@ -164,6 +161,15 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
         </div>
 
         <aside class="run-side">
+          <section class="panel pr-panel" aria-labelledby="pr-h">
+            <h2 id="pr-h">Pull request</h2>
+            <Show when={prLink()} fallback={<p class="muted small">{prNote()}</p>}>
+              <a class="btn pr-btn" href={prLink()!.url} target="_blank" rel="noreferrer" title={`Open pull request #${prLink()!.number} on GitHub`}>
+                <Icon name="github" size={15} />PR #{prLink()!.number}<Icon name="external" size={12} />
+              </a>
+            </Show>
+          </section>
+
           <Show when={props.detail.checklist.length || r().kind === "goal"}>
             <Checklist detail={props.detail} />
           </Show>
