@@ -61,8 +61,13 @@ cd ui && bun install
 bun run start
 ```
 
-Open http://127.0.0.1:4317. `bun run dev` runs the server and a Vite dev
-server with hot reload. Add `?mock` to the URL to explore the UI with fake
+Open http://127.0.0.1:4317. From another device on your tailnet, open
+`http://<tailscale-ip>:4317` or `http://<machine>.<tailnet>.ts.net:4317`: the
+server listens on `0.0.0.0` but answers only loopback and Tailscale peers.
+There is no login: anyone on your tailnet who can reach this machine can use
+it. Set `FACTORY_HOST=127.0.0.1` to keep it local only, and
+`FACTORY_ALLOWED_HOSTS=<name>` to use a short MagicDNS name. `bun run dev`
+runs the server and a Vite dev server with hot reload. Add `?mock` to the URL to explore the UI with fake
 data. To keep it running at login: `bun run login:install`.
 
 Installed that way, it also keeps itself current: about once a minute it

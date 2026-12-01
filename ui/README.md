@@ -23,7 +23,7 @@ bun run dev        # server on :4317 + Vite on :5173 (proxies /api)
 
 Open http://127.0.0.1:5173.
 
-`bun start` builds the UI and serves the app and the API from one process on http://127.0.0.1:4317.
+`bun start` builds the UI and serves the app and the API from one process on http://127.0.0.1:4317. It listens on `0.0.0.0` and answers only loopback and Tailscale peers, so other devices on your tailnet can open it too (see the root README).
 
 ### Mock mode
 

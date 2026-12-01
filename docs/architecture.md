@@ -264,18 +264,33 @@ is what onboarding writes into a repo.
 
 ## HTTP API
 
-Two listeners, both bound to 127.0.0.1 (`main.ts`, `handleApi(…, {scope})`):
+Two listeners (`main.ts`, `handleApi(…, {scope})`):
 
 - **Main port** (`FACTORY_PORT`, default 4317): the UI and every `/api/*`
-  route below except `/api/agent/*`, which is a 404 there.
+  route below except `/api/agent/*`, which is a 404 there. It binds
+  `FACTORY_HOST` (default `0.0.0.0`; set `127.0.0.1` for local only) so you
+  can open it from another device over Tailscale, but it answers only
+  loopback peers (127.0.0.0/8, `::1`) and Tailscale peers (100.64.0.0/10,
+  `fd7a:115c:a1e0::/48`, IPv4-mapped forms included). Any other peer, and a
+  peer whose address is unknown, gets an empty 403, static files included.
+  The API has no login, so this filter is what keeps LAN and public Wi‑Fi
+  neighbours out. Anyone your tailnet ACLs let reach this machine can use
+  it. Don't put `tailscale serve` or `tailscale funnel` in front of it:
+  proxied requests arrive from 127.0.0.1 with a `*.ts.net` Host, so the
+  guards would let them through (with Funnel, from the whole internet).
 - **Agent port** (`FACTORY_AGENT_PORT`, default main + 1): only
   `/api/agent/*`, and every request needs the run's `x-factory-run-token`
   (401 without one). Everything else is a 404. `FACTORY_URL`, the ssh
   reverse tunnel (`-R p:127.0.0.1:p`) and `HostConn.serverUrl()` all use
   this port, so neither agents nor other users of an ssh host can reach
-  the UI API through them.
+  the UI API through them. It is always bound to 127.0.0.1.
 
-Host header must be `127.0.0.1` or `localhost`. Mutations on the main port
+Host header (DNS-rebinding guard, `hostAllowed`; anything else is a 421): on
+the agent port it must be `127.0.0.1`, `localhost` or `[::1]`. On the main
+port it may also be any IPv4 or bracketed IPv6 literal, any `*.ts.net` name
+(MagicDNS), or a name listed in `FACTORY_ALLOWED_HOSTS` (comma-separated,
+exact, case-insensitive; e.g. `FACTORY_ALLOWED_HOSTS=macbook` for
+`http://macbook:4317`), each with or without `:port`. Mutations on the main port
 need `content-type: application/json` (forces a CORS preflight a foreign
 page can't pass). A run token stops working once its run is done, failed
 or cancelled.

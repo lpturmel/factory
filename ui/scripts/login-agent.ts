@@ -5,12 +5,14 @@
 //   bun run login:uninstall   stop it and remove the LaunchAgent
 //
 // The agent runs `bun server/main.ts` from this folder, which serves the built app
-// and the API on http://127.0.0.1:$FACTORY_PORT (default 4317). It restarts
+// and the API on $FACTORY_HOST:$FACTORY_PORT (default 0.0.0.0:4317, answering only loopback and
+// Tailscale peers, so http://<tailscale-ip>:4317 works from your tailnet). It restarts
 // if it crashes. It also keeps itself current: about once a minute it fetches this checkout's
 // upstream and, after a merge, fast-forwards, rebuilds and restarts (server/update/index.ts).
 // It leaves the checkout alone while it has uncommitted changes or local commits, and waits for
 // running runs to finish. Install with FACTORY_AUTO_UPDATE=0 to turn that off.
-// FACTORY_HOME, FACTORY_PORT and FACTORY_AGENT_PORT, if set when you install, are baked into the agent.
+// FACTORY_HOME, FACTORY_PORT, FACTORY_AGENT_PORT, FACTORY_HOST and FACTORY_ALLOWED_HOSTS, if set when
+// you install, are baked into the agent.
 // (Agents reach the server on FACTORY_AGENT_PORT, default FACTORY_PORT + 1.)
 // The working directory is "/" on purpose: under launchd, a process whose cwd is inside
 // the project folder blocked forever in getcwd() at startup. The server uses absolute paths.
@@ -44,6 +46,8 @@ function plist(): string {
   };
   if (process.env.FACTORY_HOME) env.FACTORY_HOME = process.env.FACTORY_HOME;
   if (process.env.FACTORY_AGENT_PORT) env.FACTORY_AGENT_PORT = process.env.FACTORY_AGENT_PORT;
+  if (process.env.FACTORY_HOST) env.FACTORY_HOST = process.env.FACTORY_HOST;
+  if (process.env.FACTORY_ALLOWED_HOSTS) env.FACTORY_ALLOWED_HOSTS = process.env.FACTORY_ALLOWED_HOSTS;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
