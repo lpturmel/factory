@@ -1,11 +1,16 @@
-# Factory dashboard
+# Factory app
 
-A read-only dashboard for every factory in `~/.claude/factory/registry.json`. It has three views:
-- **All factories:** what's blocked on you, what's stuck, and each factory's pipeline, throughput and spend.
-- **One factory:** a 4-column board grouped by who acts next.
-- **One job:** a timeline with folded rounds, gate log tails, reviewer verdicts, cost by agent, and every stage file one click away.
+A local app that runs coding agents against any number of projects: a Bun server (`server/`) and a SolidJS 2.0 UI (`src/`). The product and the HTTP API are in [`docs/architecture.md`](../docs/architecture.md).
 
-Built with SolidJS 2.0 and Vite, run with Bun. The design and spec are in [`design/`](design/DESIGN.md).
+The UI has these screens:
+- **Board** (`/p/:project`): the project's kanban (ideas, backlog, doing, review, done) with drag and drop.
+- **Run** (`/p/:project/runs/:id`): live events, steps, the "Done when" checklist, secrets and step outputs.
+- **Runs** (`/runs`): every active run across projects.
+- **Inbox**, **Secrets**, **Usage**.
+- **Pipeline** (`/p/:project/pipeline`): edit the project's markdown step files.
+- **Add project** (`/projects/new`).
+
+The approved design is the canvas "Factory multi-project app". Its artboards are in [`design/`](design/) as `*.dc.html`.
 
 ## Run it
 
@@ -13,100 +18,56 @@ Requires [Bun](https://bun.sh) 1.2 or newer.
 
 ```bash
 bun install
+bun run dev        # server on :4317 + Vite on :5173 (proxies /api)
 ```
 
-Run against your real registry (`~/.claude/factory/registry.json`):
+Open http://127.0.0.1:5173.
 
-```bash
-bun run dev
-```
+`bun start` builds the UI and serves the app and the API from one process on http://127.0.0.1:4317.
 
-Or run against generated demo data (five factories in varied states, including a game project with a `gameplay-reviewer`):
+### Mock mode
 
-```bash
-bun run demo
-```
-
-Then open http://127.0.0.1:5173.
-
-Build once and serve the app and the API from one process on http://127.0.0.1:4317:
-
-```bash
-bun start
-```
-
-### Start at login (macOS)
-
-```bash
-bun run login:install
-```
-
-This builds the app and installs a LaunchAgent (`~/Library/LaunchAgents/dev.factory.dashboard.plist`).
-- **What runs:** the agent runs `bun server/reader.ts` from this folder whenever you log in, and restarts it if it crashes.
-- **Where:** the dashboard is then always at http://127.0.0.1:4317.
-- **Log:** `~/Library/Logs/factory-dashboard.log`.
-- **After pulling changes:** re-run `login:install` to rebuild and restart.
-- **Settings:** `FACTORY_REGISTRY` and `READER_PORT`, if set when you install, are baked into the agent.
-
-```bash
-bun run login:status
-```
-
-```bash
-bun run login:uninstall
-```
-
-| Env var | Default | Meaning |
-|---|---|---|
-| `FACTORY_REGISTRY` | `~/.claude/factory/registry.json` | Registry to read. Relative project paths resolve against its folder. |
-| `READER_PORT` | `4317` | Port of the local reader. |
-| `PORT` | `5173` | Vite dev server port (dev only). |
-
-## How it works
-
-```
-browser (Solid app)  ──/api/*──▶  server/reader.ts  ──reads──▶  registry.json
-        ▲                              │                         <project>/factory/config.json, run.json
-        └──── server-sent events ◀─────┘ fs.watch                <project>/factory/jobs/<id>/*
-```
-
-**The reader.** `server/reader.ts` is a dependency-free server (Bun, using its Node-compatible APIs) and the only thing that touches the disk.
-- **Strictly local, strictly read-only:**
-  - It binds to `127.0.0.1` and answers only `GET`/`HEAD`.
-  - It rejects any `Host` other than `127.0.0.1` or `localhost`, which blocks DNS rebinding.
-  - It reads only the registry and files under each registered project's `factory/` folder. Job ids and file names are matched against the patterns in `docs/state-contract.md`, and paths are resolved with `realpath`, so `../` and symlinks can't escape.
-- **Change events:** it watches those folders and pushes change events over server-sent events.
-- **Production build:** it also serves the built `dist/`.
-
-**The app.** `src/data/live.tsx` holds the registry and one snapshot per factory in signals.
-- **Live updates:** they refresh on each event, with a 5 s poll as a backup (30 s while the tab is hidden).
-- **Failed reads:** a failed read keeps the last good data on screen and shows an error bar.
-
-**Shared logic.** Derivations live in `src/shared/` and are shared with the reader: attention ranking, run state, throughput, the review matrix, and stage-file parsing.
-
-Stage files are rendered with `marked` and sanitized with DOMPurify, because they can quote issue text written by anyone.
+Add `?mock` to any URL, for example http://127.0.0.1:5173/?mock, or build with `VITE_MOCK=1`. The UI then talks to an in-memory backend (`src/data/mock.ts`) instead of the server:
+- **Data:** four projects on two hosts, with tasks, runs, secrets, an agent's secret request, inbox items and usage.
+- **Mutations:** they apply in memory, so drag and drop, dispatch, preflight, grant and deny, run actions, inbox actions, pipeline edits and onboarding all work.
+- **Live runs:** running runs keep producing events, and goal-loop checks pass one by one.
+- **Persistence:** `?mock` stays on links as you navigate (and for the tab's session). Reloading resets the data. `?mock=0` turns it off.
+- **Errors:** moving a card with a running run to Done is refused, so you can see the rollback and the toast.
 
 ## Checks
 
 ```bash
-bun test
-```
-
-Runs unit tests for the derivations and parsers, plus reader tests that start the server on generated fixtures and try path traversal, a foreign Host header and a POST.
-
-```bash
+bun test               # server tests + UI logic tests in test/ui/
 bun run typecheck
+bash ../scripts/check.sh
 ```
 
-## Layout
+`test/ui/` covers the pure UI logic:
+- the board: columns, the filter, optimistic moves and keyboard moves, card progress;
+- formatting: relative times, durations, runner labels;
+- the inbox filter;
+- the mock backend's mutations.
+
+## UI layout
 
 | Path | What |
 |---|---|
-| `server/reader.ts` | Local read-only API, SSE and static server |
-| `server/dev.ts` | `bun run dev`: reader + Vite, with `/api` proxied |
-| `scripts/login-agent.ts` | `login:install` / `login:status` / `login:uninstall` (macOS LaunchAgent) |
-| `src/shared/` | Contract types, stage-file parsing, pure derivations (shared with the reader) |
-| `src/data/` | API client, live data and theme providers |
-| `src/components/`, `src/screens/` | UI |
-| `src/styles/fd.css` | Tokens, components and motion, from the design canvas |
-| `test/` | `bun test` suites and the demo fixture generator |
+| `src/data/api.ts` | Typed client for every endpoint. Mutations send `content-type: application/json`. |
+| `src/data/store.tsx` | Live store: `GET /api/state`, the SSE stream `/api/events`, refetches per event, a safety poll, and guarded optimistic writes |
+| `src/data/mock.ts`, `src/data/mode.ts` | Mock backend and mock-mode detection |
+| `src/data/board.ts`, `format.ts`, `inbox.ts` | Pure logic (tested) |
+| `src/components/` | Shell (sidebar, drawer on phones), Dispatch dialog, toasts, shared UI |
+| `src/screens/` | One file per route |
+| `src/styles/app.css` | Tokens (dark default, light), layout and motion from the design |
+
+### Notes
+
+**Accessibility:**
+- Cards move with the mouse, a pen, or a long press on touch screens.
+- From the keyboard, press `Alt` + arrow keys on a focused card, or use the card's menu ("Move to…").
+- Moves and run status are announced through `aria-live`.
+- Animations stay under 260 ms and stop under `prefers-reduced-motion`.
+
+**Secrets:** values are write-only in the UI. It sends them and never displays them.
+
+**Markdown:** step outputs and inbox threads are rendered with `marked` and sanitized with DOMPurify.

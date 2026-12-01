@@ -1,0 +1,23 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-12-01T15:00:00Z"},
+  "title": "Factory multi-project app",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1440, "h": 980, "title": "Board: one project's kanban (drag cards)", "expand": "fill", "is_interactive": true},
+    "Task.dc.html": {"x": 1520, "y": 0, "w": 1440, "h": 980, "title": "Goal loop: live run + verification", "expand": "fill"},
+    "Sidebar.dc.html": {"x": 3040, "y": 0, "w": 248, "h": 980, "title": "Sidebar (shared component)"},
+    "Dispatch.dc.html": {"x": 0, "y": 1100, "w": 720, "h": 1040, "title": "Dispatch: task or goal loop, provider override, secret preflight", "is_interactive": true},
+    "Inbox.dc.html": {"x": 800, "y": 1100, "w": 1440, "h": 1040, "title": "Inbox: GitHub reviews and comments", "expand": "fill", "is_interactive": true},
+    "Secrets.dc.html": {"x": 0, "y": 2260, "w": 1440, "h": 1000, "title": "Secrets: vault, scopes, agent requests", "expand": "fill"},
+    "Usage.dc.html": {"x": 1520, "y": 2260, "w": 1440, "h": 1000, "title": "Usage limits per provider", "expand": "fill"},
+    "Onboard.dc.html": {"x": 0, "y": 3380, "w": 1440, "h": 1000, "title": "Add a project (local or remote)", "expand": "fill"},
+    "Steps.dc.html": {"x": 1520, "y": 3380, "w": 1440, "h": 1000, "title": "Project pipeline: markdown step files", "expand": "fill", "is_interactive": true}
+  },
+  "order": ["Main.dc.html", "Task.dc.html", "Sidebar.dc.html", "Dispatch.dc.html", "Inbox.dc.html", "Secrets.dc.html", "Usage.dc.html", "Onboard.dc.html", "Steps.dc.html"],
+  "notes": {
+    "t1": {"x": 0, "y": -300, "text": "Factory: one app, every project", "kind": "title1", "maxW": 3288}
+  },
+  "designSystems": []
+}

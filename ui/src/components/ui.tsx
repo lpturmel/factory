@@ -1,159 +1,142 @@
-// Small presentational components (DESIGN.md §5). Classes come from styles/fd.css.
-import { For, Show, createSignal } from "solid-js";
+// Small shared pieces: tags, chips, badges, header, modal, markdown, empty and loading states.
+import { For, Show, createMemo, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import type { ApiFactory, Risk, Stage } from "../shared/contract.ts";
-import { ACTIVE_STAGES } from "../shared/contract.ts";
-import { type AttentionKind, type RunState, ago, gateFailStreak, phaseOf, safeHttpUrl, shortReviewer } from "../shared/derive.ts";
-import { useLive } from "../data/live.tsx";
+import { marked } from "marked";
+import DOMPurify from "dompurify";
+import type { HarnessId, RunState, Runner, TaskKind } from "../shared/model.ts";
+import { RUN_STATE, ago, shortRunner } from "../data/format.ts";
+import { useLive } from "../data/store.tsx";
+import { Icon, type IconName } from "./icons.tsx";
 
-export type Tone = "attn" | "warn" | "run" | "ok" | "stale" | "mute";
-
-export function Badge(props: { tone: Tone; children: JSX.Element; title?: string }) {
-  return <span class={`badge b-${props.tone}`} title={props.title}>{props.children}</span>;
+export function KindTag(props: { kind: TaskKind; big?: boolean }) {
+  return <span class={["kind-tag", props.kind, { big: props.big }]}>{props.kind === "goal" ? "Goal loop" : "Task"}</span>;
 }
 
-export const stageTone = (s: Stage): Tone =>
-  s === "needs-human" ? "attn" : s === "needs-info" ? "warn" : s === "merged" ? "ok" : s === "rejected" ? "mute" : "run";
+export const HarnessDot = (props: { harness: HarnessId }) => <span class={["hdot", props.harness]} aria-hidden="true" />;
 
-const STAGE_GLYPH: Partial<Record<Stage, string>> = { "needs-human": "▲", "needs-info": "?", merged: "✓", rejected: "✕" };
-
-export function StageBadge(props: { stage: Stage }) {
-  return <Badge tone={stageTone(props.stage)}><span aria-hidden="true">{STAGE_GLYPH[props.stage] ?? "●"}</span>{props.stage}</Badge>;
-}
-
-/** `ready`: a needs-human job that only waits on a sign-off takes the calm ok tone, not attn. */
-export function StageTag(props: { stage: Stage; stuck?: boolean; ready?: boolean }) {
-  const cls = () => (props.stage === "needs-human" ? (props.ready ? "ok" : "attn") : props.stage === "needs-info" || props.stuck ? "warn" : ACTIVE_STAGES.includes(props.stage) ? "run" : "");
-  return <span class={`stage-tag ${cls()}`}>{props.stage}</span>;
-}
-
-export const KIND_BADGE: Record<AttentionKind, { tone: Tone; glyph: string; label: string }> = {
-  unreadable: { tone: "attn", glyph: "✕", label: "Unreadable" },
-  "max-rounds": { tone: "attn", glyph: "▲", label: "Max rounds" },
-  escalated: { tone: "attn", glyph: "▲", label: "Escalated" },
-  "ready-for-approval": { tone: "ok", glyph: "✓", label: "Ready for your approval" },
-  gate: { tone: "warn", glyph: "◆", label: "Gate failing" },
-  "needs-info": { tone: "warn", glyph: "?", label: "Needs info" },
-};
-
-export function KindBadge(props: { kind: AttentionKind; extra?: string }) {
-  const b = () => KIND_BADGE[props.kind];
-  return <Badge tone={b().tone}><span aria-hidden="true">{b().glyph}</span>{b().label}{props.extra ? ` ${props.extra}` : ""}</Badge>;
-}
-
-export const RUN_BADGE: Record<RunState, { tone: Tone; glyph: string; label: string }> = {
-  running: { tone: "run", glyph: "●", label: "Running" },
-  idle: { tone: "mute", glyph: "○", label: "Idle" },
-  stopped: { tone: "stale", glyph: "■", label: "Stopped" },
-  error: { tone: "attn", glyph: "✕", label: "Unreadable" },
-};
-
-/** `label` replaces "Running" with what the factory is waiting on (from progress.json). */
-export function RunBadge(props: { state: RunState; label?: string }) {
-  const b = () => RUN_BADGE[props.state];
+export function RunnerChip(props: { runner: Runner; title?: string }) {
   return (
-    <Badge tone={b().tone}>
-      <Show when={props.state === "running"} fallback={<span aria-hidden="true">{b().glyph}</span>}><span class="ping run" aria-hidden="true" /></Show>
-      {props.state === "running" && props.label ? props.label : b().label}
-    </Badge>
-  );
-}
-
-/** A progress detail link, rendered only when the URL is http(s). */
-export function ProgressLink(props: { url?: string; text?: string }) {
-  const href = () => safeHttpUrl(props.url);
-  return (
-    <Show when={href()}>
-      <a class="plink" href={href()!} target="_blank" rel="noreferrer" title={href()!}>{props.text || "Open run"} ↗</a>
-    </Show>
-  );
-}
-
-export function RiskMeter(props: { risk: Risk | null }) {
-  return (
-    <Show when={props.risk} fallback={<span class="faint" style={{ "font-size": "12px" }}>unrated</span>}>
-      <span class={`risk ${props.risk}`} title={`Risk ${props.risk}`}><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" />{props.risk}</span>
-    </Show>
-  );
-}
-
-export function ReviewerChip(props: { name: string; model: string; state?: "PASS" | "CHANGES" | "running" | string | null }) {
-  const cls = () => (props.state === "PASS" ? "pass" : props.state === "CHANGES" ? "changes" : props.state === "running" ? "running" : "");
-  return (
-    <span class={`rev ${cls()}`} title={`${props.name} on ${props.model}${props.state ? `: ${props.state}` : ""}`}>
-      <Show when={cls()}><span class="dot" aria-hidden="true" /></Show>
-      {shortReviewer(props.name)} <span class="model">{props.model}</span>
+    <span class="runner-chip" title={props.title ?? shortRunner(props.runner)}>
+      <HarnessDot harness={props.runner.harness} />{shortRunner(props.runner)}
     </span>
   );
 }
 
-export function Pips(props: { used: number; max: number }) {
-  return (
-    <span class="pips" aria-hidden="true">
-      <For each={Array.from({ length: Math.max(props.max, props.used) }, (_, i) => i)}>
-        {(i) => <i class={i < props.used ? (props.used >= props.max && i === props.used - 1 ? "u max" : "u") : ""} />}
-      </For>
-    </span>
-  );
-}
+export const Ping = (props: { tone?: "run" | "warn" | "ok" | "attn"; label?: string }) => (
+  <span class={["ping", props.tone ?? "run"]} role={props.label ? "img" : undefined} aria-label={props.label} aria-hidden={props.label ? undefined : "true"} />
+);
 
-export function Sparkline(props: { days: number[] }) {
-  const max = () => Math.max(1, ...props.days);
+export function StateBadge(props: { state: RunState }) {
+  const s = () => RUN_STATE[props.state];
   return (
-    <span class="spark" aria-hidden="true">
-      <For each={props.days}>{(v) => <i class={v ? "" : "z"} style={{ height: `${Math.max(2, Math.round((v / max()) * 28))}px` }} />}</For>
+    <span class={["state-badge", s().tone]}>
+      <Show when={props.state === "running"} fallback={<span class="dot" aria-hidden="true" />}><Ping /></Show>
+      {s().label}
     </span>
-  );
-}
-
-/** 4-segment strip: you · queue · build · review (DESIGN.md §3.2). */
-export function PipelineStrip(props: { factory: ApiFactory }) {
-  const seg = () => {
-    const jobs = props.factory.jobs;
-    const c = { you: 0, queue: 0, info: 0, building: 0, stuck: 0, review: 0 };
-    for (const j of jobs) {
-      const p = phaseOf(j.stage);
-      if (p === "you") c.you++;
-      else if (p === "queue") { c.queue++; if (j.stage === "needs-info") c.info++; }
-      else if (p === "building") { c.building++; if (gateFailStreak(j) >= 2) c.stuck++; }
-      else if (p === "review") c.review++;
-    }
-    return c;
-  };
-  const label = () => { const c = seg(); return `${c.you} need you, ${c.queue} in queue, ${c.building} building, ${c.review} in review`; };
-  return (
-    <div>
-      <div class="pstrip" role="img" aria-label={label()}>
-        <span class={`pseg ${seg().you ? "on-attn" : ""}`} />
-        <span class={`pseg ${seg().info ? "on-warn" : seg().queue ? "on-run" : ""}`} />
-        <span class={`pseg ${seg().stuck ? "on-warn" : seg().building ? "on-run" : ""}`} />
-        <span class={`pseg ${seg().review ? "on-run" : ""}`} />
-      </div>
-      <div class="pstrip-legend" aria-hidden="true"><span>you {seg().you || ""}</span><span>queue {seg().queue || ""}</span><span>build {seg().building || ""}</span><span>review {seg().review || ""}</span></div>
-    </div>
   );
 }
 
 /** Relative time that ticks with the live clock. */
-export function Ago(props: { t: number; suffix?: string }) {
+export function Ago(props: { t: string | number | null | undefined; suffix?: string }) {
   const live = useLive();
-  return <>{ago(props.t, live.now())}{props.suffix ?? ""}</>;
+  return <time datetime={typeof props.t === "string" ? props.t : undefined} title={typeof props.t === "string" ? new Date(props.t).toLocaleString() : undefined}>{ago(props.t, live.now())}{props.suffix ?? ""}</time>;
 }
 
-export function CopyButton(props: { text: string; label?: string; class?: string }) {
-  const [done, setDone] = createSignal(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(props.text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* clipboard blocked */ }
-  };
-  return <button type="button" class={props.class ?? "cmd copy"} onClick={copy} title="Copy to clipboard">{done() ? "Copied ✓" : props.label ?? props.text}</button>;
-}
-
-export function Kpi(props: { tone?: "attn" | "warn" | "run" | "ok"; label: string; value: JSX.Element; sub: JSX.Element; delay?: number }) {
+export function Segmented<K extends string>(props: { label: string; value: K; options: { key: K; label: string; count?: number }[]; onChange: (k: K) => void }) {
   return (
-    <div class={`kpi ${props.tone ?? ""} ${props.delay ? `d${props.delay}` : ""}`}>
-      <div class="label">{props.label}</div>
-      <div class="v">{props.value}</div>
-      <div class="d">{props.sub}</div>
+    <div class="seg" role="group" aria-label={props.label}>
+      <For each={props.options} keyed={(o) => o.key}>
+        {(o) => (
+          <button type="button" aria-pressed={props.value === o().key ? "true" : "false"} onClick={() => props.onChange(o().key)}>
+            {o().label}<Show when={o().count}><span class="seg-n">{o().count}</span></Show>
+          </button>
+        )}
+      </For>
     </div>
   );
 }
+
+export function PageHeader(props: { title: JSX.Element; sub?: JSX.Element; children?: JSX.Element; crumbs?: JSX.Element }) {
+  return (
+    <header class="page-head">
+      <Show when={props.crumbs}><nav class="crumbs" aria-label="Breadcrumb">{props.crumbs}</nav></Show>
+      <div class="page-head-row">
+        <div class="page-head-text"><h1>{props.title}</h1></div>
+        <Show when={props.children}><div class="page-actions">{props.children}</div></Show>
+      </div>
+      <Show when={props.sub}><div class="page-sub">{props.sub}</div></Show>
+    </header>
+  );
+}
+
+/**
+ * Native modal dialog, shown on mount: focus trap, Escape and backdrop click close it,
+ * focus returns to the opener. Render it under a <Show>.
+ */
+export function Modal(props: { title: JSX.Element; onClose: () => void; children: JSX.Element; footer?: JSX.Element; wide?: boolean; class?: string; labelId?: string }) {
+  let dialog!: HTMLDialogElement;
+  const opener = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+  const id = props.labelId ?? `dlg-${Math.random().toString(36).slice(2, 8)}`;
+  onSettled(() => {
+    if (!dialog.open) dialog.showModal();
+    const onClose = () => { props.onClose(); opener?.focus?.(); };
+    const onClick = (e: MouseEvent) => { if (e.target === dialog) dialog.close(); };
+    dialog.addEventListener("close", onClose);
+    dialog.addEventListener("click", onClick);
+    return () => {
+      dialog.removeEventListener("close", onClose);
+      dialog.removeEventListener("click", onClick);
+      if (dialog.open) dialog.close();
+    };
+  });
+  return (
+    <dialog ref={dialog} class={["modal", props.class, { wide: props.wide }]} aria-labelledby={id}>
+      <div class="modal-in">
+        <div class="modal-head">
+          <h2 id={id}>{props.title}</h2>
+          <button type="button" class="icon-btn" aria-label="Close" onClick={() => dialog.close()}><Icon name="x" /></button>
+        </div>
+        <div class="modal-body">{props.children}</div>
+        <Show when={props.footer}><div class="modal-foot">{props.footer}</div></Show>
+      </div>
+    </dialog>
+  );
+}
+
+/** Sanitized markdown: step outputs and inbox bodies can quote text anyone wrote. */
+export function Markdown(props: { text: string; class?: string }) {
+  const html = createMemo(() => DOMPurify.sanitize(marked.parse(props.text ?? "", { async: false }) as string));
+  return <div class={["md", props.class]} innerHTML={html()} />;
+}
+
+export function Empty(props: { icon?: IconName; title: string; children?: JSX.Element }) {
+  return (
+    <div class="empty">
+      <div class="empty-ill" aria-hidden="true"><span><Icon name={props.icon ?? "board"} size={26} /></span></div>
+      <div class="empty-text">
+        <h2>{props.title}</h2>
+        <Show when={props.children}><div class="muted">{props.children}</div></Show>
+      </div>
+    </div>
+  );
+}
+
+export function Skeleton(props: { lines?: number; label?: string }) {
+  return (
+    <div class="skel-block" role="status" aria-label={props.label ?? "Loading"}>
+      <For each={Array.from({ length: props.lines ?? 3 }, (_, i) => i)}>{(i) => <span class="skel" style={{ width: `${[72, 56, 64, 48][i % 4]}%` }} />}</For>
+    </div>
+  );
+}
+
+export function ErrorNote(props: { error: string; onRetry?: () => void }) {
+  return (
+    <div class="note attn" role="alert">
+      <Icon name="alert" />
+      <span>{props.error}</span>
+      <Show when={props.onRetry}><button type="button" class="linkish" onClick={() => props.onRetry?.()}>Retry</button></Show>
+    </div>
+  );
+}
+
+export const Mono = (props: { children: JSX.Element }) => <span class="mono">{props.children}</span>;
