@@ -1,0 +1,235 @@
+// Run state on disk: $FACTORY_HOME/runs/<project>/<run-id>/{run.md, events.jsonl, <outputs>}.
+// run.md front matter is the run (RunDoc); its body is the human log, one `- HH:MM:SS text` line per event.
+import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import type { RunEvent, RunState, RunSummary, TaskKind } from "../../src/shared/model.ts";
+import { parseRunner } from "../../src/shared/model.ts";
+import { nowIso, readMdOrNull, updateMd, writeMd } from "../core/md.ts";
+
+export interface HistoryEntry {
+  step: string;
+  iteration: number;
+  verdict: string | null;
+  output: string | null;
+  state: "done" | "failed" | "skipped" | "invalid";
+  at: string;
+}
+
+export interface Pending { step: string; session: string | null; message: string | null }
+
+export interface RunDoc {
+  id: string;
+  project: string;
+  task: string;
+  title: string;
+  kind: TaskKind;
+  state: RunState;
+  runner: string;
+  runner_override: string | null;
+  host: string;
+  step: string | null;
+  iteration: number;
+  max_iterations: number;
+  checks: { passed: number; total: number } | null;
+  branch: string | null;
+  worktree: string | null;
+  base_branch: string | null;
+  sessions: Record<string, string>;
+  waiting_on: { secrets?: string[]; human?: string } | null;
+  pr: { number: number; url: string } | null;
+  started_at: string;
+  updated_at: string;
+  finished_at: string | null;
+  note: string;
+  token: string;
+  phase: "preflight" | "steps" | "merge" | "finished";
+  history: HistoryEntry[];
+  scores: { n: number; passed: number; total: number }[];
+  secrets: { name: string; scope: string; when: "preflight" | "mid-run" }[];
+  /** Secret names the preflight agent asked for (injected with the declared ones). */
+  agent_secrets: string[];
+  /** The preflight agent turn already ran (it is not repeated after a grant). */
+  agent_secrets_checked: boolean;
+  /** A human step the human approved; the loop moves past it. */
+  approved: string | null;
+  /** Latest verification output (its `## Checks` is the run's checklist). */
+  checklist_file: string | null;
+  /** A harness session to resume (with a message) before anything else at `step`. */
+  pending: Pending | null;
+  /** The harness turn in flight, if any. */
+  active: { step: string; session: string | null; iteration: number } | null;
+  /** Spawns per output file (an agent gets two tries to write it). */
+  attempts: Record<string, number>;
+  feedback: number;
+  cost_usd: number;
+  tokens: number;
+  budget_usd: number | null;
+}
+
+export class RunStore {
+  private dirs = new Map<string, string>();   // run id → folder
+  private seqs = new Map<string, number>();
+
+  constructor(private root: string) {}
+
+  dir(project: string, id: string): string {
+    const d = join(this.root, project, id);
+    this.dirs.set(id, d);
+    return d;
+  }
+
+  async find(id: string): Promise<string | null> {
+    const known = this.dirs.get(id);
+    if (known) return known;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) return null;
+    for (const p of await this.projects()) {
+      const d = join(this.root, p, id);
+      try { if ((await stat(join(d, "run.md"))).isFile()) { this.dirs.set(id, d); return d; } } catch { /* not here */ }
+    }
+    return null;
+  }
+
+  async projects(): Promise<string[]> {
+    try { return (await readdir(this.root, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { return []; }
+  }
+
+  async ids(project?: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const p of project ? [project] : await this.projects()) {
+      let names: string[] = [];
+      try { names = (await readdir(join(this.root, p), { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name); } catch { continue; }
+      for (const n of names) { this.dirs.set(n, join(this.root, p, n)); out.push(n); }
+    }
+    return out;
+  }
+
+  async read(id: string): Promise<{ doc: RunDoc; body: string } | null> {
+    const d = await this.find(id);
+    if (!d) return null;
+    const md = await readMdOrNull<RunDoc>(join(d, "run.md"));
+    return md ? { doc: withDefaults(md.data), body: md.body } : null;
+  }
+
+  async create(doc: RunDoc, log: string): Promise<void> {
+    const d = this.dir(doc.project, doc.id);
+    await mkdir(d, { recursive: true });
+    await writeMd(join(d, "run.md"), doc as unknown as Record<string, unknown>, logLine(log));
+  }
+
+  /** Read-modify-write of run.md; `log` appends a body line. */
+  async update(id: string, fn: (doc: RunDoc) => void, log?: string): Promise<RunDoc> {
+    const d = await this.find(id);
+    if (!d) throw new Error(`no run ${id}`);
+    const out = await updateMd<Record<string, unknown>>(join(d, "run.md"), (md) => {
+      const doc = withDefaults(md.data as unknown as RunDoc);
+      fn(doc);
+      doc.updated_at = nowIso();
+      const body = log ? md.body.replace(/\s*$/, "\n") + logLine(log) : md.body;
+      return { data: doc as unknown as Record<string, unknown>, body: body.replace(/^\n+/, "") };
+    });
+    return out.data as unknown as RunDoc;
+  }
+
+  /** Appends are serialized per run so seq numbers stay strictly increasing. */
+  appendEvent(id: string, ev: Omit<RunEvent, "seq">): Promise<RunEvent> {
+    const prev = this.chains.get(id) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(() => this.doAppend(id, ev));
+    this.chains.set(id, next);
+    void next.finally(() => { if (this.chains.get(id) === next) this.chains.delete(id); }).catch(() => {});
+    return next;
+  }
+  private chains = new Map<string, Promise<unknown>>();
+
+  private async doAppend(id: string, ev: Omit<RunEvent, "seq">): Promise<RunEvent> {
+    const d = await this.find(id);
+    if (!d) throw new Error(`no run ${id}`);
+    let seq = this.seqs.get(id);
+    if (seq === undefined) seq = (await this.events(id)).reduce((m, e) => Math.max(m, e.seq), 0);
+    const full: RunEvent = { seq: seq + 1, ...ev };
+    this.seqs.set(id, full.seq);
+    await appendFile(join(d, "events.jsonl"), JSON.stringify(full) + "\n", "utf8");
+    return full;
+  }
+
+  async events(id: string, after = 0): Promise<RunEvent[]> {
+    const d = await this.find(id);
+    if (!d) return [];
+    let text = "";
+    try { text = await readFile(join(d, "events.jsonl"), "utf8"); } catch { return []; }
+    const out: RunEvent[] = [];
+    for (const l of text.split("\n")) {
+      if (!l.trim()) continue;
+      try { const e = JSON.parse(l) as RunEvent; if (e.seq > after) out.push(e); } catch { /* torn line */ }
+    }
+    return out;
+  }
+
+  async files(id: string): Promise<{ name: string; size: number; mtime: string }[]> {
+    const d = await this.find(id);
+    if (!d) return [];
+    const out: { name: string; size: number; mtime: string }[] = [];
+    let names: string[] = [];
+    try { names = await readdir(d); } catch { return []; }
+    for (const n of names.sort()) {
+      if (n === "run.md" || n === "events.jsonl" || n.startsWith(".")) continue;
+      try {
+        const st = await stat(join(d, n));
+        if (st.isFile()) out.push({ name: n, size: st.size, mtime: st.mtime.toISOString().replace(/\.\d{3}Z$/, "Z") });
+      } catch { /* raced */ }
+    }
+    return out;
+  }
+}
+
+function logLine(text: string): string {
+  const t = new Date().toISOString().slice(11, 19);
+  return `- ${t} ${text.replace(/\s*\n\s*/g, " ").trim()}\n`;
+}
+
+export function withDefaults(d: RunDoc): RunDoc {
+  d.sessions ??= {};
+  d.history ??= [];
+  d.scores ??= [];
+  d.secrets ??= [];
+  d.agent_secrets ??= [];
+  d.agent_secrets_checked ??= false;
+  d.approved ??= null;
+  d.checklist_file ??= null;
+  d.attempts ??= {};
+  d.pending ??= null;
+  d.active ??= null;
+  d.feedback ??= 0;
+  d.cost_usd ??= 0;
+  d.tokens ??= 0;
+  d.waiting_on ??= null;
+  d.pr ??= null;
+  d.checks ??= null;
+  d.note ??= "";
+  d.phase ??= "preflight";
+  d.iteration ??= 1;
+  d.budget_usd ??= null;
+  return d;
+}
+
+export function summarize(d: RunDoc): RunSummary {
+  return {
+    id: d.id,
+    project: d.project,
+    task: d.task,
+    title: d.title ?? d.task,
+    kind: d.kind,
+    state: d.state,
+    runner: parseRunner(d.runner) ?? { harness: "claude-code", model: "default", effort: "high" },
+    host: d.host,
+    step: d.step,
+    iteration: d.iteration,
+    max_iterations: d.max_iterations,
+    checks: d.checks,
+    waiting_on: d.waiting_on,
+    pr: d.pr,
+    started_at: d.started_at,
+    updated_at: d.updated_at,
+    finished_at: d.finished_at,
+    note: d.note,
+  };
+}
