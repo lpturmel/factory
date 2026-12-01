@@ -2,16 +2,16 @@
 // "Done when" checklist with iteration chips, secrets used, and step output files.
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { useParams } from "@solidjs/router";
-import type { LaneStatus, RunDetail, RunEvent, RunStepStatus } from "../shared/model.ts";
+import type { LaneStatus, RunDetail, RunEvent, RunStepStatus, RunSummary } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { ApiError, type RunAction, api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { awaitsApproval } from "../data/board.ts";
+import { attention, awaitsApproval } from "../data/board.ts";
 import { RUN_STATE, clock, duration, safeUrl, sameRunner, shortRunner, tokens, ts, usd } from "../data/format.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Empty, ErrorNote, KindTag, Markdown, Modal, PageHeader, Ping, Skeleton, StateBadge } from "../components/ui.tsx";
+import { Clamp, Empty, ErrorNote, KindTag, Markdown, Modal, PageHeader, Ping, Skeleton, StateBadge } from "../components/ui.tsx";
 
 const MAX_EVENTS = 1500;
 
@@ -103,57 +103,58 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
 
   const elapsed = () => duration((r().finished_at ? ts(r().finished_at) : live.now()) - ts(r().started_at));
   const isDefault = () => sameRunner(r().runner, project()?.settings?.runner);
+  const hostLabel = () => live.state()?.hosts.find((h) => h.name === r().host)?.label ?? r().host;
   const approve = () => awaitsApproval(r());
   const taskHref = () => href(`/p/${encodeURIComponent(r().project)}`);
   const currentStep = () => r().step?.replace(/^\d+-/, "").replace(/\.md$/, "");
   const prUrl = () => safeUrl(r().pr?.url);
+  const att = () => attention(r());
+  const usesSecrets = () => props.detail.secrets.length > 0 || !!r().waiting_on?.secrets?.length;
 
   return (
     <div class="run-page">
       <PageHeader
-        crumbs={<><a href={taskHref()}>{project()?.name ?? r().project}</a><span aria-hidden="true">/</span><span class="mono">backlog/{r().task}.md</span></>}
-        title={<span class="title-line"><KindTag kind={r().kind} big /><span>{r().title}</span></span>}
+        crumbs={<><a href={taskHref()}>{project()?.name ?? r().project}</a><span aria-hidden="true">/</span><span class="mono crumb-file" title={`backlog/${r().task}.md`}>backlog/{r().task}.md</span></>}
+        title={<span class="title-line run-title-line"><KindTag kind={r().kind} big /><span class="run-title" title={r().title}>{r().title}</span></span>}
         sub={
           <>
-            <span aria-live="polite"><StateBadge state={r().state} /> <strong class={RUN_STATE[r().state].tone}>{r().note}</strong></span>
+            <span class="sub-state" aria-live="polite"><StateBadge state={r().state} /> <strong class={["sub-note", RUN_STATE[r().state].tone]} title={r().note}>{r().note}</strong></span>
             <span><span class="tick">{elapsed()}</span>{active() ? "" : " total"}</span>
             <span>Iteration <strong>{r().iteration}</strong> of {r().max_iterations}</span>
-            <span>Runner <strong>{shortRunner(r().runner)}</strong> <span class="faint">{isDefault() ? "(project default)" : "(override)"}</span></span>
-            <span>Host <strong>{live.state()?.hosts.find((h) => h.name === r().host)?.label ?? r().host}</strong></span>
-            <Show when={props.detail.branch}><span class="mono">{props.detail.branch}</span></Show>
-            <Show when={props.detail.cost.usd != null || props.detail.cost.tokens != null}><span>Spent <strong>{usd(props.detail.cost.usd)}</strong> · {tokens(props.detail.cost.tokens)} tokens</span></Show>
-            <Show when={prUrl()}><a href={prUrl()!} target="_blank" rel="noreferrer">PR #{r().pr!.number} <Icon name="external" size={12} /></a></Show>
           </>
         }>
-        <Show when={approve()}>
-          <button type="button" class="btn ok" disabled={!!busy()} onClick={() => void act("approve")}><Icon name="check" size={15} stroke={2.4} />{busy() === "approve" ? "Approving…" : "Approve"}</button>
-          <button type="button" class="btn" disabled={!!busy()} onClick={() => setDialog("reject")}>Reject</button>
-        </Show>
-        <Show when={r().state === "waiting-secrets"}>
-          <a class="btn warn" href={href("/secrets")}><Icon name="key" size={15} />Grant secrets</a>
+        <Show when={prUrl()}>
+          <a class="btn pr-btn" href={prUrl()!} target="_blank" rel="noreferrer" title={`Open pull request #${r().pr!.number} on GitHub`}>
+            <Icon name="github" size={15} />PR #{r().pr!.number}<Icon name="external" size={12} />
+          </a>
         </Show>
         <Show when={r().state === "running" || r().state === "queued"}>
           <button type="button" class="btn" disabled={!!busy()} onClick={() => void act("pause")}><Icon name="pause" size={14} />Pause</button>
         </Show>
-        <Show when={r().state === "paused" || (r().state === "needs-you" && !approve() && !r().waiting_on?.secrets?.length)}>
+        <Show when={r().state === "paused"}>
           <button type="button" class="btn" disabled={!!busy()} onClick={() => void act("resume")}><Icon name="play" size={14} />Resume</button>
         </Show>
         <Show when={active()}>
           <button type="button" class="btn ghost danger" disabled={!!busy()} onClick={() => { if (confirm("Cancel this run? The worktree stays for inspection.")) void act("cancel"); }}><Icon name="stop" size={13} />Cancel</button>
-          <button type="button" class={["btn", approve() ? "" : "primary"]} disabled={!!busy()} onClick={() => setDialog("message")}><Icon name="message" size={15} />Message agent</button>
+          <Show when={!att()}>
+            <button type="button" class="btn primary" disabled={!!busy()} onClick={() => setDialog("message")}><Icon name="message" size={15} />Message agent</button>
+          </Show>
         </Show>
         <Show when={!active()}>
           <a class="btn" href={taskHref()}><Icon name="board" size={15} />Back to the board</a>
         </Show>
       </PageHeader>
 
+      <Show when={att()}>
+        <AttentionBanner run={r()} steps={props.detail.steps} busy={busy()}
+          onApprove={() => void act("approve")} onReject={() => setDialog("reject")} onResume={() => void act("resume")}
+          onMessage={() => setDialog("message")} onOpen={setFile} />
+      </Show>
+
       <div class="run-grid">
         <div class="run-main">
           <section class="panel" aria-labelledby="steps-h">
-            <div class="panel-head">
-              <h2 id="steps-h">Steps</h2>
-              <span class="muted small">from <span class="mono">.factory/steps/*.md</span></span>
-            </div>
+            <h2 id="steps-h">Steps</h2>
             <ol class="steps-strip">
               <For each={props.detail.steps} keyed={(s) => s.file}>{(s) => <StepTile step={s()} current={s().file === r().step} runState={r().state} onOpen={setFile} />}</For>
             </ol>
@@ -167,9 +168,10 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
             <Checklist detail={props.detail} />
           </Show>
 
+          <Show when={usesSecrets()}>
           <section class="panel" aria-labelledby="sec-h">
             <h2 id="sec-h">Secrets</h2>
-            <p class="muted small">{r().waiting_on?.secrets?.length ? `Waiting on ${r().waiting_on!.secrets!.join(", ")}.` : props.detail.secrets.length ? "Checked at dispatch. Values are injected as env vars and redacted from logs." : "This run uses no secrets."}</p>
+            <p class="muted small">{r().waiting_on?.secrets?.length ? `Waiting on ${r().waiting_on!.secrets!.join(", ")}.` : "Injected as env vars; redacted from logs."}</p>
             <ul class="plain-list">
               <For each={props.detail.secrets} keyed={(s) => s.name}>
                 {(s) => (
@@ -185,6 +187,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
               </For>
             </ul>
           </section>
+          </Show>
 
           <section class="panel" aria-labelledby="files-h">
             <h2 id="files-h">Files</h2>
@@ -195,8 +198,18 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
                 )}
               </For>
             </ul>
-            <Show when={props.detail.worktree}><p class="faint small mono wrap-any">{props.detail.worktree}</p></Show>
           </section>
+
+          <details class="panel history run-details">
+            <summary><h2>Run details</h2><span class="muted small ellipsis">{shortRunner(r().runner)} · {hostLabel()}</span></summary>
+            <dl class="facts">
+              <dt>Runner</dt><dd><strong>{shortRunner(r().runner)}</strong> <span class="faint">{isDefault() ? "(project default)" : "(override)"}</span></dd>
+              <dt>Host</dt><dd>{hostLabel()}</dd>
+              <Show when={props.detail.branch}><dt>Branch</dt><dd class="mono wrap-any">{props.detail.branch}</dd></Show>
+              <Show when={props.detail.cost.usd != null || props.detail.cost.tokens != null}><dt>Spent</dt><dd>{usd(props.detail.cost.usd)} · {tokens(props.detail.cost.tokens)} tokens</dd></Show>
+              <Show when={props.detail.worktree}><dt>Worktree</dt><dd class="mono wrap-any">{props.detail.worktree}</dd></Show>
+            </dl>
+          </details>
 
           <Show when={props.detail.log.length}>
             <details class="panel history">
@@ -217,6 +230,59 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
         <FileDialog runId={r().id} name={file()!} onClose={() => setFile(null)} />
       </Show>
     </div>
+  );
+}
+
+/** The step that stopped the run: the current step, or for an approval the last finished agent step before it. */
+function stoppingStep(run: RunSummary, steps: RunStepStatus[]): RunStepStatus | null {
+  const at = run.step ? steps.findIndex((s) => s.file === run.step) : -1;
+  if (awaitsApproval(run)) {
+    for (let i = (at < 0 ? steps.length : at) - 1; i >= 0; i--) if (steps[i].kind === "agent" && steps[i].state === "done") return steps[i];
+    return null;
+  }
+  return at >= 0 ? steps[at] : null;
+}
+
+function AttentionBanner(props: {
+  run: RunSummary; steps: RunStepStatus[]; busy: RunAction | null;
+  onApprove: () => void; onReject: () => void; onResume: () => void; onMessage: () => void; onOpen: (f: string) => void;
+}) {
+  const a = () => attention(props.run)!;
+  const [more, setMore] = createSignal(false);
+  const step = () => stoppingStep(props.run, props.steps);
+  const context = () => step()?.summary[0] ?? null;
+  return (
+    <section class="attn-banner" role="region" aria-label="Needs you">
+      <Ping tone="warn" />
+      <div class="attn-main">
+        <strong class="attn-head">{a().headline}</strong>
+        <Show when={context() || step()?.output}>
+          <div class="attn-ctx">
+            <Show when={context()}><Clamp lines={2} title={context()!}>{context()}</Clamp></Show>
+            <Show when={step()?.output}>
+              <button type="button" class="linkish small" onClick={() => props.onOpen(step()!.output!)}><Icon name="file" size={13} />{step()!.output}</button>
+            </Show>
+          </div>
+        </Show>
+        <Show when={more() && a().detail}><p class="attn-detail">{a().detail}</p></Show>
+      </div>
+      <div class="attn-actions">
+        <Show when={a().detail}>
+          <button type="button" class="btn sm ghost" aria-expanded={more() ? "true" : "false"} onClick={() => setMore(!more())}>{more() ? "Hide details" : "Details"}</button>
+        </Show>
+        <Show when={a().action === "approve"}>
+          <button type="button" class="btn ok" disabled={!!props.busy} onClick={() => props.onApprove()}><Icon name="check" size={15} stroke={2.4} />{props.busy === "approve" ? "Approving…" : "Approve"}</button>
+          <button type="button" class="btn" disabled={!!props.busy} onClick={() => props.onReject()}>Reject</button>
+        </Show>
+        <Show when={a().action === "secrets"}>
+          <a class="btn warn" href={href("/secrets")}><Icon name="key" size={15} />Grant secrets</a>
+        </Show>
+        <Show when={a().action === "resume"}>
+          <button type="button" class="btn primary" disabled={!!props.busy} onClick={() => props.onResume()}><Icon name="play" size={14} />{props.busy === "resume" ? "Resuming…" : "Resume"}</button>
+        </Show>
+        <button type="button" class="btn" disabled={!!props.busy} onClick={() => props.onMessage()}><Icon name="message" size={15} />Message agent</button>
+      </div>
+    </section>
   );
 }
 
@@ -242,7 +308,7 @@ function StepTile(props: { step: RunStepStatus; current: boolean; runState: stri
       </Show>
       <Show when={props.step.lanes?.length} fallback={
         <Show when={props.step.summary.length}>
-          <ul class="step-sum">{<For each={props.step.summary.slice(0, 2)}>{(l) => <li>{l}</li>}</For>}</ul>
+          <ul class="step-sum">{<For each={props.step.summary.slice(0, 2)}>{(l) => <li><Clamp lines={2} title={l}>{l}</Clamp></li>}</For>}</ul>
         </Show>
       }>
         <ul class="lanes" aria-label="Review lanes">
@@ -280,9 +346,14 @@ const EVENT_TONE: Record<RunEvent["kind"], string> = {
   text: "text", tool: "tool", "tool-result": "ok", status: "run", error: "attn", usage: "dim", step: "dim", verdict: "ok", secret: "warn",
 };
 
+/** Log lines past ~3 lines get clamped with a per-line toggle; no per-line DOM measuring over 1500 events. */
+const isLong = (t: string): boolean => t.length > 320 || t.split("\n", 5).length > 3;
+
 function LiveLog(props: { events: RunEvent[]; ready: boolean; running: boolean; where: string }) {
   let box!: HTMLDivElement;
   const [follow, setFollow] = createSignal(true);
+  const [open, setOpen] = createSignal<ReadonlySet<number>>(new Set());
+  const toggle = (seq: number) => setOpen((cur) => { const n = new Set(cur); if (n.has(seq)) n.delete(seq); else n.add(seq); return n; });
   const last = createMemo(() => props.events.at(-1)?.seq ?? 0);
   createEffect(() => [last(), follow()] as const, ([, f]) => { if (f && box) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; }); });
   const onScroll = () => {
@@ -306,7 +377,12 @@ function LiveLog(props: { events: RunEvent[]; ready: boolean; running: boolean; 
             {(e) => (
               <div class={["log-line", EVENT_TONE[e.kind]]}>
                 <time class="log-t" datetime={e.at}>{clock(e.at)}</time>
-                <span class="log-x">{e.text}</span>
+                <span class="log-body">
+                  <span class={["log-x", { cl: isLong(e.text) && !open().has(e.seq) }]}>{e.text}</span>
+                  <Show when={isLong(e.text)}>
+                    <button type="button" class="linkish log-more" aria-expanded={open().has(e.seq) ? "true" : "false"} onClick={() => toggle(e.seq)}>{open().has(e.seq) ? "less" : "more"}</button>
+                  </Show>
+                </span>
               </div>
             )}
           </For>
@@ -329,7 +405,6 @@ function Checklist(props: { detail: RunDetail }) {
         <span class="grow" />
         <span class={["score", passed() === total() && total() ? "ok" : passed() ? "run" : "mute"]}>{passed()}/{total()}</span>
       </div>
-      <p class="muted small">factory-verification reads <span class="mono">.factory/verify.md</span> and the task's goal checks after every iteration</p>
       <Show when={props.detail.iterations.length}>
         <div class="iter-chips">
           <For each={props.detail.iterations} keyed={(i) => i.n}>{(i) => <span class={["iter-chip", { on: i().n === latest() }]}>#{i().n} · {i().passed}/{i().total}</span>}</For>
@@ -342,7 +417,7 @@ function Checklist(props: { detail: RunDetail }) {
               <span class={["check-ic", c().state]} role="img" aria-label={c().state}>{c().state === "pass" ? "✓" : c().state === "fail" ? "–" : ""}</span>
               <span class="check-text">
                 <span>{c().text}</span>
-                <Show when={c().note && c().state !== "running"}><span class="check-note">{c().note}</span></Show>
+                <Show when={c().note && c().state !== "running"}><Clamp lines={2} class="check-note" title={c().note ?? undefined}>{c().note}</Clamp></Show>
               </span>
             </li>
           )}

@@ -7,11 +7,11 @@ import type { Project, Step, Task, TaskKind, TaskStatus } from "../shared/model.
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { BOARD_FILTERS, type BoardFilter, COLUMNS, type Move, applyMove, awaitsApproval, cardProgress, cardTone, groupColumns, isActiveRun, keyboardMove } from "../data/board.ts";
-import { duration, harnessLabel, plural, shortRunner, ts } from "../data/format.ts";
+import { BOARD_FILTERS, type BoardFilter, COLUMNS, type Move, applyMove, attention, awaitsApproval, cardProgress, cardTone, groupColumns, isActiveRun, keyboardMove } from "../data/board.ts";
+import { duration, harnessLabel, plural, safeUrl, shortRunner, ts } from "../data/format.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Ago, Empty, KindTag, Ping, RunnerChip, Segmented, Skeleton } from "../components/ui.tsx";
+import { Ago, Clamp, Empty, KindTag, Ping, RunnerChip, Segmented, Skeleton } from "../components/ui.tsx";
 import { DispatchDialog, type DispatchOpen } from "../components/Dispatch.tsx";
 
 const FILTER_KEY = "factory-board-filter";
@@ -256,7 +256,7 @@ function BoardView(props: { project: Project }) {
   // ---------- waiting on you ----------
 
   const waits = createMemo(() => {
-    const out: { key: string; text: string; to: string; action: string }[] = [];
+    const out: { key: string; text: string; title?: string; to: string; action: string }[] = [];
     const list = tasks() ?? [];
     for (const r of live.requests()) {
       if (r.project !== p()) continue;
@@ -266,9 +266,9 @@ function BoardView(props: { project: Project }) {
     for (const t of list) {
       const r = t.run;
       if (!r || r.state !== "needs-you") continue;
-      out.push(awaitsApproval(r)
-        ? { key: `run-${r.id}`, text: `“${t.title}” is ready to approve`, to: `/p/${encodeURIComponent(p())}/runs/${encodeURIComponent(r.id)}`, action: "Review" }
-        : { key: `run-${r.id}`, text: `“${t.title}”: ${r.note}`, to: `/p/${encodeURIComponent(p())}/runs/${encodeURIComponent(r.id)}`, action: "Open run" });
+      const a = attention(r);
+      if (!a) continue;
+      out.push({ key: `run-${r.id}`, title: t.title, text: a.headline, to: `/p/${encodeURIComponent(p())}/runs/${encodeURIComponent(r.id)}`, action: a.action === "approve" ? "Review" : "Open run" });
     }
     return out;
   });
@@ -313,7 +313,15 @@ function BoardView(props: { project: Project }) {
           <Ping tone="warn" />
           <strong>{waits().length === 1 ? "1 thing waits on you" : `${waits().length} things wait on you`}</strong>
           <ul>
-            <For each={waits()} keyed={(w) => w.key}>{(w) => <li><span>{w().text}</span> <a href={href(w().to)}>{w().action}</a></li>}</For>
+            <For each={waits()} keyed={(w) => w.key}>{(w) => (
+              <li>
+                <Show when={w().title} fallback={<span class="wait-text">{w().text}</span>}>
+                  <span class="wait-title" title={w().title}>{w().title}</span>
+                  <span class="wait-text">{w().text}</span>
+                </Show>
+                <a href={href(w().to)}>{w().action}</a>
+              </li>
+            )}</For>
           </ul>
         </div>
       </Show>
@@ -405,13 +413,13 @@ function Card(props: CardProps) {
     const r = run();
     if (r && (r.state === "running" || r.state === "queued")) return duration(props.now - ts(r.started_at));
     if (r?.state === "waiting-secrets" || (r?.state === "needs-you" && !awaitsApproval(r))) return "you";
-    if (r?.pr && t.status === "review") return `PR #${r.pr.number}`;
     if (t.status === "done") return null;
     if (t.secrets.length && !r) return `needs ${plural(t.secrets.length, "secret")}`;
     if (t.kind === "goal" && t.doneWhen.length && !r) return plural(t.doneWhen.length, "check");
     if (t.author) return `from ${t.author}`;
     return null;
   };
+  const prUrl = () => safeUrl(run()?.pr?.url);
   const doneMeta = () => (props.task.status === "done" ? props.task.updated_at : null);
 
   return (
@@ -427,7 +435,7 @@ function Card(props: CardProps) {
       </div>
       <h3><button type="button" class="card-title" onClick={() => props.onOpen()}>{props.task.title}</button></h3>
       <Show when={run() && isActiveRun(run()) ? run()!.note : run()?.state === "failed" ? run()!.note : null}>
-        <p class={["card-status", tone()]}>{run()!.note}</p>
+        <Clamp lines={2} class={["card-status", tone()].join(" ")} title={run()!.note}>{run()!.note}</Clamp>
       </Show>
       <Show when={prog()}>
         <div class="card-prog">
@@ -440,6 +448,11 @@ function Card(props: CardProps) {
       <div class="card-foot">
         <Show when={runner()}><RunnerChip runner={runner()!} /></Show>
         <span class="grow" />
+        <Show when={prUrl()}>
+          <a class="pr-link" href={prUrl()!} target="_blank" rel="noreferrer" title={`Open pull request #${run()!.pr!.number} on GitHub`} onClick={(e) => e.stopPropagation()}>
+            <Icon name="github" size={13} />PR #{run()!.pr!.number}
+          </a>
+        </Show>
         <Show when={meta()}><span class="card-meta">{meta()}</span></Show>
         <Show when={doneMeta()}><span class="card-meta">done <Ago t={doneMeta()} suffix=" ago" /></span></Show>
       </div>

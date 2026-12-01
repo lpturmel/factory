@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RunSummary, Step, Task, TaskStatus } from "../../src/shared/model.ts";
-import { applyMove, cardProgress, cardTone, groupColumns, keyboardMove, matchesFilter } from "../../src/data/board.ts";
+import { HEADLINE_MAX, applyMove, attention, cardProgress, cardTone, groupColumns, keyboardMove, matchesFilter } from "../../src/data/board.ts";
 
 const task = (slug: string, status: TaskStatus, order: number, extra: Partial<Task> = {}): Task => ({
   slug, project: "p", file: `.factory/backlog/${slug}.md`, title: slug.toUpperCase(), status, kind: "task", order, runner: null, secrets: [],
@@ -146,5 +146,71 @@ describe("card state", () => {
   });
   test("nothing to show for an idle task", () => {
     expect(cardProgress(task("a", "backlog", 0), steps)).toBeNull();
+  });
+});
+
+describe("attention", () => {
+  const ny = (note: string, o: Partial<RunSummary> = {}) => attention(run({ state: "needs-you", note, ...o }));
+
+  test("null unless the run waits on the user", () => {
+    expect(attention(null)).toBeNull();
+    expect(attention(run({ state: "running" }))).toBeNull();
+    expect(attention(run({ state: "done", note: "merged PR #3 (squash)" }))).toBeNull();
+    expect(attention(run({ state: "paused", note: "paused" }))).toBeNull();
+  });
+
+  test("approval", () => {
+    expect(ny("waiting for your approval (04-approve.md)", { waiting_on: { human: "approve" } }))
+      .toEqual({ headline: "Ready for your approval", detail: null, action: "approve" });
+  });
+
+  test("secrets, one and two", () => {
+    const one = attention(run({ state: "waiting-secrets", waiting_on: { secrets: ["GITHUB_TOKEN"] }, note: "waiting for secrets: GITHUB_TOKEN" }));
+    expect(one).toEqual({ headline: "Needs secret GITHUB_TOKEN", detail: null, action: "secrets" });
+    const two = attention(run({ state: "waiting-secrets", waiting_on: { secrets: ["A", "B"] }, note: "waiting for secrets: A, B" }));
+    expect(two?.headline).toBe("Needs secrets A, B");
+    expect(two?.action).toBe("secrets");
+    const many = attention(run({ state: "waiting-secrets", waiting_on: { secrets: Array.from({ length: 12 }, (_, i) => `SOME_LONG_SECRET_${i}`) }, note: "x" }));
+    expect(many!.headline.length).toBeLessThanOrEqual(HEADLINE_MAX);
+  });
+
+  test("engine notes get short headlines and keep the full note as detail", () => {
+    const cases: [string, string][] = [
+      ["out of iterations (4/4): 03-review.md said CHANGES", "Out of iterations (4/4)"],
+      ["budget of $5 reached ($5.12 spent); resume to continue without a budget", "Budget reached"],
+      ["merge conflict with main: ui/a.ts, ui/b.ts", "Merge conflict with main"],
+      ["merge conflict with origin/main", "Merge conflict with origin/main"],
+      ["push failed: remote rejected", "Couldn't push or open the PR"],
+      ["gh pr create failed: no auth", "Couldn't push or open the PR"],
+      ["gh pr ready #4 failed: nope", "Couldn't push or open the PR"],
+      ["PR #4 open; gh pr merge --squash failed: checks pending", "Couldn't push or open the PR"],
+      ["PR #4 open; auto-merge failed: not allowed", "Couldn't push or open the PR"],
+      ["interrupted by an app restart; resume to continue", "Interrupted by an app restart"],
+      ["01-spec.md said NEEDS-INFO", "spec said NEEDS-INFO"],
+      ["secret denied: STRIPE_KEY", "Secret denied: STRIPE_KEY"],
+    ];
+    for (const [note, headline] of cases) {
+      const a = ny(note);
+      expect(a?.headline).toBe(headline);
+      expect(a?.action).toBe("resume");
+      expect(a?.headline.length).toBeLessThanOrEqual(HEADLINE_MAX);
+    }
+    expect(ny("out of iterations (4/4): x")?.detail).toBe("out of iterations (4/4): x");
+  });
+
+  test("an unknown long note is cut to its first clause on a word boundary", () => {
+    const note = Array.from({ length: 100 }, (_, i) => `word${i}`).join(" ");
+    const a = ny(note)!;
+    expect(a.headline.length).toBeLessThanOrEqual(HEADLINE_MAX);
+    expect(a.headline.endsWith("…")).toBe(true);
+    expect(note.startsWith(a.headline.slice(0, -1).toLowerCase())).toBe(true);
+    expect(note.charAt(a.headline.length - 1)).toBe(" ");
+    expect(a.detail).toBe(note);
+    expect(a.action).toBe("resume");
+    expect(ny("could not create the worktree: EEXIST")?.headline).toBe("Could not create the worktree");
+  });
+
+  test("a short unknown note has no detail", () => {
+    expect(ny("the run's worktree is gone")).toEqual({ headline: "The run's worktree is gone", detail: null, action: "resume" });
   });
 });
