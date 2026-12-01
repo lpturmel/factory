@@ -186,6 +186,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       FACTORY_PROJECT: d.project,
       FACTORY_PROJECT_ROOT: ctx.project.path,
       FACTORY_OUT_DIR: `${d.worktree}/.factory/run`,
+      FACTORY_BASE_BRANCH: d.base_branch ?? ctx.settings.base_branch ?? "main",
       ...extra,
     };
     if (ctx.conn.host.kind === "local") env.PATH = `${dirname(s.paths.cli)}:${process.env.PATH ?? "/usr/bin:/bin"}`;
@@ -513,7 +514,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const earlier = (await store.files(d.id)).map((f) => f.name).filter((n) => !n.endsWith(".invalid.md"));
       return buildPrompt({
         step, runId: d.id, project: d.project, kind: d.kind, iteration: d.iteration, maxIterations: d.max_iterations,
-        worktree: wt, outDir, writes, taskText: await taskText(ctx, d.task), checklist, earlier, skills,
+        worktree: wt, baseBranch: d.base_branch ?? "main", outDir, writes, taskText: await taskText(ctx, d.task), checklist, earlier, skills,
       });
     };
 
@@ -637,8 +638,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     }
     const ahead = await commitsAhead(ctx.conn, wt, base);
     if (ahead === 0 && !d.pr) {
-      await finish(d, "finished with no commits to merge", ctx, true);
-      await moveCard(d.project, d.task, "done");
+      await finish(d, "finished with no commits to merge", ctx, true, "done");
       return;
     }
     const mode = ctx.settings.merge ?? "pr";
@@ -646,16 +646,14 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     if (mode === "local") {
       const r = await mergeLocal(ctx.conn, ctx.project.path, wt, { base, branch: d.branch! });
       if (!r.ok) { await needsYou(d, r.note); return; }
-      await finish(d, r.note, ctx, true);
-      await moveCard(d.project, d.task, "done");
+      await finish(d, r.note, ctx, true, "done");
       return;
     }
     const body = await prBody(d);
     const r = await mergePr(ctx.conn, wt, { base, branch: d.branch!, title: d.title, body, existing: d.pr, auto: mode === "pr-auto" });
     if (!r.ok) { await needsYou(d, r.note); return; }
     await update(d.id, (x) => { if (r.pr) x.pr = r.pr; });
-    await finish(d, r.note, ctx, false);
-    await moveCard(d.project, d.task, "review");
+    await finish(d, r.note, ctx, false, "review");
   }
 
   async function prBody(d: RunDoc): Promise<string> {
@@ -674,13 +672,15 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     return lines.join("\n");
   }
 
-  async function finish(d: RunDoc, note: string, ctx: Ctx, removeWt: boolean): Promise<void> {
-    await update(d.id, (x) => { x.state = "done"; x.phase = "finished"; x.finished_at = nowIso(); x.waiting_on = null; x.active = null; x.pending = null; x.step = null; x.note = note; }, `done: ${note}`);
-    await event(d, "status", null, `done: ${note}`);
+  /** Worktree cleanup and the card move happen before the state flips, so `done` is final when seen. */
+  async function finish(d: RunDoc, note: string, ctx: Ctx, removeWt: boolean, card: TaskStatus): Promise<void> {
     if (removeWt && d.worktree) {
       await removeWorktree(ctx.conn, ctx.project.path, d.worktree).catch(() => {});
-      await update(d.id, (x) => { x.worktree = null; });
+      await update(d.id, (x) => { x.worktree = null; }, "worktree removed");
     }
+    await moveCard(d.project, d.task, card);
+    await event(d, "status", null, `done: ${note}`);
+    await update(d.id, (x) => { x.state = "done"; x.phase = "finished"; x.finished_at = nowIso(); x.waiting_on = null; x.active = null; x.pending = null; x.step = null; x.note = note; }, `done: ${note}`);
   }
 
   // ---------- control ----------

@@ -22,6 +22,7 @@ export interface PromptInput {
   iteration: number;
   maxIterations: number;
   worktree: string;
+  baseBranch: string;
   outDir: string;
   writes: string | null;
   taskText: string;
@@ -38,6 +39,7 @@ export function buildPrompt(p: PromptInput): string {
   lines.push(`Project: ${p.project}`);
   lines.push(`Kind: ${p.kind} · Iteration ${p.iteration} of ${p.maxIterations}`);
   lines.push(`Worktree: ${p.worktree} (work only here; it is your current directory)`);
+  lines.push(`Base branch: ${p.baseBranch} ($FACTORY_BASE_BRANCH; see the run's changes with \`git diff ${p.baseBranch}...HEAD\`)`);
   lines.push(`Output dir: ${p.outDir} ($FACTORY_OUT_DIR)`);
   if (p.writes) lines.push(`Write: ${p.outDir}/${p.writes}`);
   if (step.verdict.length) lines.push(`Verdict: one of ${step.verdict.join(" | ")} (the first is the passing one)`);
