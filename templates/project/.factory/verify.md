@@ -23,7 +23,8 @@ when it applies and what to look for.
 - [ ] Scope: the change does what the task (or the accepted scope in `intake.md` and `spec.md`) asks, and nothing outside it
 - [ ] Code review: no blocking findings on correctness and maintainability
   - logic errors, unhandled errors and edge cases on the changed paths
-  - concurrency and resource handling where the code touches them
+  - broken contracts between modules (callers, types, formats the change affects)
+  - concurrency and resource handling (leaks, locks, cleanup) where the code touches them
   - the change follows the repository's conventions and existing patterns
 - [ ] Tests: new or changed behavior is covered; no test was weakened, skipped, deleted or special-cased to pass
 - [ ] Security (when the change touches authentication, authorization, secrets, untrusted input or network exposure): no blocking findings

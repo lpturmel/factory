@@ -651,6 +651,12 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         // PASS only when every check is ticked, whatever the agent wrote.
         if (v === step.verdict[0]?.toUpperCase() && passed < items.length) v = (step.verdict[1] ?? "FAIL").toUpperCase();
       }
+      // ...and only when every checklist item got its own line: a review that skips items is not a PASS.
+      const expected = (await s.projects.verifyChecklist(d.project).catch(() => [] as string[])).length + (ctx.task?.doneWhen?.length ?? 0);
+      if (v === step.verdict[0]?.toUpperCase() && items.length < expected) {
+        v = (step.verdict[1] ?? "FAIL").toUpperCase();
+        await event(d, "status", step.file, `${step.file}: ${items.length} of ${expected} checklist items reviewed; a review must check every item`);
+      }
     }
     if (!v) {
       const bad = writes.replace(/\.md$/, "") + ".invalid.md";

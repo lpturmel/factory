@@ -22,15 +22,21 @@ to look for.
 - For each item, find evidence yourself: run the command, read the code or
   the test, check the output. "The build file says so" is not evidence.
 - Run `factory check` once and use its result for any item about checks,
-  tests, types or the build.
+  tests, types or the build, unless the step's instructions name a checks
+  output that already covers the current HEAD; then use that, and don't run
+  the suite again.
 - An item you cannot verify (missing access, needs a human, flaky) is **not**
   checked. Say why.
 - An item that only applies to some changes ("when the change touches …")
-  and doesn't apply to this one is checked with `n/a` and the reason, e.g.
-  `- [x] Security (…) — n/a: the diff touches only web copy`. Decide from the
-  diff, not from the build file.
-- A review item means reading the changed code critically, as its guidance
-  says. It fails on any blocking finding; write each one as
+  and doesn't apply to this one is checked with `n/a` and the changed paths
+  that show it, e.g. `- [x] Security (…) — n/a: the diff only touches
+  web/src/pricing/*.tsx copy`. Decide from the diff (`git diff --stat`), not
+  from the build file. If `intake.md` or `spec.md` names the area as touched,
+  it applies: no n/a.
+- A review item means reading the changed code critically, point by point
+  as its guidance lists. Its evidence names every point you checked and what
+  you found, e.g. `— authz: new route checks project role ✓; secrets: none
+  touched ✓; input: …`. It fails on any blocking finding; write each one as
   `path/to/file.ext:42 — what is wrong → what would fix it`. Nits (style,
   naming, optional improvements) don't fail an item: list them in the notes.
 - Don't fix anything. You verify; the build step fixes. You may run read-only
@@ -61,7 +67,8 @@ the concrete next step; then any nits, marked `nit`>
 ```
 
 - One line per checklist item, with the item text copied exactly, then ` — `
-  and the evidence or the reason.
+  and the evidence or the reason. A review with fewer lines than the
+  checklist has items is a FAIL, whatever its verdict says.
 - `- [x]` only with evidence. Anything else is `- [ ]`.
 - The verdict is **PASS only if every item is checked**. One unchecked item
   means FAIL. The engine counts the lines and overrides a PASS that has an

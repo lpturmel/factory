@@ -67,6 +67,7 @@ export function buildPrompt(p: PromptInput): string {
       lines.push("<verify-md>", p.verifyText.trim(), "</verify-md>", "");
       const done = p.doneWhen ?? [];
       if (done.length) { lines.push("The task's `## Done when`:", ""); for (const c of done) lines.push(`- [ ] ${c}`); lines.push(""); }
+      if (!p.checklist.length) lines.push("- [ ] The task's description is implemented and the project's checks pass", "");
     } else {
       lines.push("Walk every item (the project's verify.md, then the task's `## Done when`):", "");
       if (p.checklist.length) for (const c of p.checklist) lines.push(`- [ ] ${c}`);
