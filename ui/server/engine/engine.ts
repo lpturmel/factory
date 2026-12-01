@@ -72,8 +72,11 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
 
   const emitRun = (d: RunDoc) => s.bus.emit({ type: "run", run: d.id, project: d.project });
 
+  /** Every cached redactor at once: notes and log lines may quote harness stderr. */
+  const redactAll = (t: string) => [...redactors.values()].reduce((acc, r) => r(acc), t);
+
   async function update(id: string, fn: (d: RunDoc) => void, log?: string): Promise<RunDoc> {
-    const d = await store.update(id, fn, log);
+    const d = await store.update(id, (x) => { fn(x); if (x.note) x.note = redactAll(x.note); }, log ? redactAll(log) : undefined);
     emitRun(d);
     return d;
   }
@@ -223,7 +226,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const n = running.get(d.project) ?? 0;
       if (n >= MAX_ACTIVE) continue;
       running.set(d.project, n + 1);
-      await update(d.id, (x) => { x.state = "running"; x.note = x.note || "running"; });
+      await update(d.id, (x) => { x.state = "running"; if (!x.note || x.note === "queued") x.note = "running"; });
       kick(d.id);
     }
   }
@@ -311,7 +314,9 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const runner = parseRunner(d.runner)!;
     const agent = ctx.settings.preflight === "agent" && !d.agent_secrets_checked;
     if (agent) await event(d, "step", "preflight", "preflight: asking the agent which secrets the task needs");
+    interrupts.delete(d.id);
     const { result, agentNames } = await computePreflight(ctx, { runner, taskSlug: d.task }, agent, { runId: d.id });
+    interrupts.delete(d.id);
     const now = await mustRead(d.id);
     if (now.state !== "running") return;   // paused or cancelled during the agent turn
     const missing = result.secrets.filter((x) => x.status !== "granted");
@@ -443,6 +448,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     if (!SAFE_NAME.test(writes)) { await needsYou(d, `${step.file}: bad writes name ${writes}`); return { kind: "stop" }; }
     await event(d, "step", step.file, `${step.file}: running script`);
     const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
+    interrupts.delete(d.id);
     const proc = ctx.conn.spawn(["sh", "-c", script], { cwd: d.worktree!, env, timeoutMs: SCRIPT_TIMEOUT });
     procs.set(d.id, proc);
     const lines: string[] = [];
@@ -538,6 +544,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
 
     const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
     await refreshRedactor(d.project);
+    interrupts.delete(d.id);
     const res = await runTurn(ctx.conn, harness, {
       runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness],
     }, {
@@ -884,7 +891,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       try { steps = await s.projects.steps(d.project); } catch { /* none */ }
       const idx = d.step ? steps.findIndex((x) => x.file === d.step) : -1;
       const out = await wake(id, (x) => {
-        if (x.phase === "steps" && idx >= 0) {
+        if (x.phase === "preflight") { x.phase = "steps"; x.agent_secrets_checked = true; }
+        else if (x.phase === "steps" && idx >= 0) {
           x.history.push({ step: steps[idx].file, iteration: x.iteration, verdict: "APPROVE", output: null, state: "done", at: nowIso() });
           x.step = steps[idx + 1]?.file ?? null;
           if (!x.step) x.phase = "merge";

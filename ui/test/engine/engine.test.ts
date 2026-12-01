@@ -279,6 +279,11 @@ describe("engine: secrets", () => {
     const d = (await rig.engine.get(run.id))!;
     expect(d.run.state).toBe("needs-you");
     expect(d.run.note).toContain("secret denied: NOPE_KEY");
+    // Approving carries on without it.
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- without the key\n" }] } });
+    await rig.engine.approve(run.id);
+    await rig.waitFor(run.id, (s) => s === "done");
+    expect(rig.calls().length).toBe(1);
   }, 30_000);
 
   it("mid-run: waits after the turn, then resumes the same session with the new env", async () => {
