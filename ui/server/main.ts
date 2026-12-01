@@ -33,6 +33,7 @@ export function createServices(opts: { home?: string; port?: number; agentPort?:
   s.engine = engine.createEngine(s);
   s.inbox = inbox.createInbox(s);
   s.usage = usage.createUsage(s);
+  s.backlog = projects.createBacklog(s);
   return s;
 }
 
@@ -119,6 +120,7 @@ export async function startServer(opts: { home?: string; port?: number; agentPor
   await s.engine.start();
   s.inbox.start();
   s.usage.start();
+  s.backlog.start();
   // Under the LaunchAgent: pull merges into this checkout, rebuild, and restart (update/index.ts).
   if (process.env.FACTORY_AUTO_UPDATE === "1") {
     createUpdater({

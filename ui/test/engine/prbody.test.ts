@@ -32,6 +32,12 @@ describe("buildPrBody", () => {
     expect(b).toContain("task `t` · task · 2 iteration(s) · checks 3/3");
   });
 
+  it("closes the task's issue, right under the status line", () => {
+    const b = buildPrBody(base({ issue: 12 }));
+    expect(b.split("\n").slice(0, 3)).toEqual([expect.stringContaining("ready for your review"), "", "Closes #12"]);
+    expect(buildPrBody(base())).not.toContain("Closes #");
+  });
+
   it("an updating status names the step and iteration", () => {
     const b = buildPrBody(base({ status: { phase: "updating", step: "02-build.md", iteration: 3 } }));
     expect(b.split("\n")[0]).toContain("updating");

@@ -18,7 +18,7 @@ const creds = JSON.stringify({ claudeAiOauth: { accessToken: TOKEN, refreshToken
 
 const project = (slug: string, harness: HarnessId): Project => ({
   slug, name: slug, host: "local", path: "/x", displayPath: "/x", repo: null, added_at: "", status: "ok", error: null,
-  settings: { runner: { harness, model: "default", effort: "high" }, merge: "pr", base_branch: "main", max_iterations: 4, goal_max_iterations: 8, preflight: "agent", secrets: [] },
+  settings: { runner: { harness, model: "default", effort: "high" }, merge: "pr", base_branch: "main", max_iterations: 4, goal_max_iterations: 8, preflight: "agent", secrets: [], backlog: "local", backlog_label: "factory" },
   counts: { tasks: { ideas: 0, backlog: 0, doing: 0, review: 0, done: 0 }, running: 0, needsYou: 0 },
 });
 const run = (id: string, projectSlug: string, harness: RunSummary["runner"]["harness"], state: RunSummary["state"]): RunSummary => ({

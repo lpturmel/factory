@@ -1,7 +1,7 @@
 // The contracts between server modules. Every module codes against these interfaces, never
 // another module's internals, so each can be built and tested alone (with fakes) and wired in main.ts.
 import type {
-  AppState, CheckItem, DispatchRequest, HarnessId, HarnessInfo, HarnessUsage, Host, InboxItem, InspectResult,
+  AppState, BacklogSyncStatus, CheckItem, DispatchRequest, HarnessId, HarnessInfo, HarnessUsage, Host, InboxItem, InspectResult,
   OnboardRequest, PreflightResult, Project, ProjectSettings, Runner, RunDetail, RunEvent, RunSummary, SecretAuditLine,
   SecretMeta, SecretRequest, Step, Task, TaskPatch, UsageReport,
 } from "../../src/shared/model.ts";
@@ -118,9 +118,15 @@ export interface ProjectService {
 export interface TaskService {
   list(project: string): Promise<Task[]>;
   get(project: string, slug: string): Promise<Task | null>;
-  create(project: string, t: { title: string; body?: string; kind?: Task["kind"]; status?: Task["status"]; source?: string; sourceUrl?: string; author?: string; secrets?: string[] }): Promise<Task>;
+  create(project: string, t: {
+    title: string; body?: string; kind?: Task["kind"]; status?: Task["status"]; source?: string; sourceUrl?: string; author?: string; secrets?: string[];
+    /** Extra front-matter fields (server-side callers only, e.g. the backlog sync's issue bookkeeping). */
+    meta?: Record<string, string | number | boolean | null>;
+  }): Promise<Task>;
   patch(project: string, slug: string, p: TaskPatch): Promise<Task>;
   remove(project: string, slug: string): Promise<void>;
+  /** Sets (null: removes) front-matter fields other than title/status/kind/order, and optionally the title and body. */
+  setMeta(project: string, slug: string, fields: Record<string, string | number | boolean | null>, content?: { title?: string; body?: string }): Promise<void>;
   /** Engine bookkeeping: latest run id on the card. */
   setRun(project: string, slug: string, runId: string): Promise<void>;
 }
@@ -195,6 +201,20 @@ export interface UsageService {
   stop(): void;
 }
 
+// ---------- backlog: GitHub issues <-> cards (ui/server/backlog) ----------
+
+export interface BacklogService {
+  status(project: string): Promise<BacklogSyncStatus>;
+  /** Syncs one project (or every `backlog: github` project) now. A sync already in flight is joined. */
+  sync(project?: string): Promise<BacklogSyncStatus[]>;
+  /** After the app creates a card in a `backlog: github` project: open its issue (or retry on the next sync). */
+  afterCreate(project: string, task: Task): Promise<Task>;
+  /** Onboarding check: gh can reach `repo`, issues are on, and `label` exists (created if missing). */
+  prepare(repo: string, label: string): Promise<void>;
+  start(): void;   // begins polling
+  stop(): void;
+}
+
 // ---------- wiring ----------
 
 export interface Services {
@@ -208,6 +228,7 @@ export interface Services {
   engine: EngineService;
   inbox: InboxService;
   usage: UsageService;
+  backlog: BacklogService;
   /** Main port: the UI and every /api route except /api/agent/*. */
   port: number;
   /** Agent port: only /api/agent/* (run token required). FACTORY_URL and ssh reverse tunnels use it. */

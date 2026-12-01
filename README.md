@@ -22,6 +22,11 @@ project, Pipeline).
   folder; it inspects the repo and writes `.factory/`).
 - **Board** per project: ideas, backlog, doing, review, done. Drag cards; live
   runs animate on their card.
+- **Backlog source**, picked when you add a project: local markdown files, or
+  the repo's **GitHub issues**. With issues, every open issue that has the
+  label (default `factory`) becomes a card, and a card you add opens an issue.
+  Closing either side closes the other. It syncs about once a minute, and the
+  board has a Sync button.
 - **Steps as markdown.** `.factory/steps/NN-name.md` defines the pipeline
   (spec, build, review, approve by default). Each step's front
   matter sets its kind, runner, output file, verdicts and where to loop on

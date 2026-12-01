@@ -3,7 +3,7 @@
 // on error. Keyboard: Alt+arrows on a card, or its menu's "Move to".
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
-import type { Project, Step, Task, TaskKind, TaskStatus } from "../shared/model.ts";
+import type { BacklogSyncStatus, Project, Step, Task, TaskKind, TaskStatus } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
@@ -35,6 +35,57 @@ export default function Board() {
       </Show>
     }>
       <BoardView project={project()!} />
+    </Show>
+  );
+}
+
+/** Header line: where the cards come from; for GitHub issues, the last sync and a Sync button. */
+function BacklogSource(props: { project: Project }) {
+  const live = useLive();
+  const toasts = useToasts();
+  const [st, setSt] = createSignal<BacklogSyncStatus | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const github = () => props.project.settings?.backlog === "github";
+  const load = (slug: string) => api.backlog(slug).then((x) => { if (x.project === props.project.slug) setSt(x); }, () => {});
+
+  createEffect(() => [props.project.slug, github()] as const, ([slug, gh]) => {
+    setSt(null);
+    if (gh) void load(slug);
+  });
+  onSettled(() => live.subscribe((ev) => {
+    if (ev.type === "backlog" && ev.project === props.project.slug && github()) void load(ev.project);
+  }));
+
+  async function sync() {
+    setBusy(true);
+    try {
+      const x = await api.syncBacklog(props.project.slug);
+      setSt(x);
+      if (x.error) toasts.error(`Sync: ${x.error}`);
+      else if (x.last) {
+        const n = x.last.added + x.last.updated + x.last.closed + x.last.published;
+        toasts.show(n ? `Synced: ${[x.last.added && `${x.last.added} new`, x.last.updated && `${x.last.updated} updated`, x.last.closed && `${x.last.closed} closed`, x.last.published && `${x.last.published} issues opened`].filter(Boolean).join(", ")}` : "Backlog is up to date");
+      }
+    } catch (e) { toasts.error(`Couldn't sync: ${errorText(e)}`); }
+    finally { setBusy(false); }
+  }
+
+  const repo = () => st()?.repo ?? props.project.repo;
+  const label = () => st()?.label ?? props.project.settings?.backlog_label ?? "factory";
+  const issuesUrl = () => (repo() ? safeUrl(`https://github.com/${repo()}/issues?q=${encodeURIComponent(`is:issue is:open label:"${label()}"`)}`) : null);
+
+  return (
+    <Show when={github()} fallback={<span>Backlog <span class="mono">.factory/backlog/*.md</span></span>}>
+      <span class="backlog-src">
+        <Icon name="github" size={13} />
+        <Show when={issuesUrl()} fallback={<span>GitHub issues</span>}><a href={issuesUrl()!} target="_blank" rel="noreferrer">{repo()} issues</a></Show>
+        <span class="mono faint">label:{label()}</span>
+        <Show when={st()?.syncing || busy()} fallback={
+          <Show when={st()?.last_sync_at} fallback={<span class="faint">not synced yet</span>}><span class="faint">synced <Ago t={st()!.last_sync_at} /></span></Show>
+        }><span class="faint">syncing…</span></Show>
+        <Show when={st()?.error}><span class="attn-text" title={st()!.error!}><Icon name="alert" size={13} />sync failed</span></Show>
+        <button type="button" class="btn ghost sm backlog-sync" disabled={busy()} onClick={() => void sync()} aria-label="Sync the backlog with GitHub issues now"><Icon name="refresh" size={13} />Sync</button>
+      </span>
     </Show>
   );
 }
@@ -295,7 +346,7 @@ function BoardView(props: { project: Project }) {
             </div>
             <div class="page-sub">
               <Show when={runner()}><span>Default runner <strong>{shortRunner(runner()!)}</strong></span></Show>
-              <span>Backlog <span class="mono">.factory/backlog/*.md</span></span>
+              <BacklogSource project={props.project} />
               <span>Steps <a href={href(`/p/${encodeURIComponent(p())}/pipeline`)}>{stepCount() == null ? "markdown files" : plural(stepCount()!, "markdown file")}</a></span>
               <Show when={props.project.error}><span class="attn-text">{props.project.error}</span></Show>
             </div>

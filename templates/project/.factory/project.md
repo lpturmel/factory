@@ -6,6 +6,8 @@ max_iterations: 4
 goal_max_iterations: 8
 preflight: agent
 secrets: []
+backlog: local
+backlog_label: factory
 ---
 
 # Factory settings for this project
@@ -24,5 +26,10 @@ The factory app reads the front matter above. Change it here or in the app
   needs before the run starts; `declared` only checks the `secrets:` lists.
 - `secrets`: names every run of this project needs (values live in the
   factory app's keychain, never here).
+- `backlog`: `local` (cards are the files in `.factory/backlog/`) or `github`
+  (also the repo's GitHub issues: open issues labelled `backlog_label` become
+  cards, cards made in the app open an issue, and closing one closes the
+  other). The app syncs about once a minute.
+- `backlog_label`: the issue label that marks an issue as a factory task.
 - `harness_args` (optional): extra CLI args per harness, e.g.
   `harness_args: {claude-code: ["--add-dir", "../shared"]}`.

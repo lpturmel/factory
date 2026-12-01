@@ -24,6 +24,8 @@ export interface PrBodyInput {
   diffStat: string | null;
   /** `git log --oneline base..HEAD` output, or null when git failed. */
   commits: string | null;
+  /** The repo's issue the task came from (`source: gh#N`): the PR closes it on merge. */
+  issue?: number | null;
 }
 
 /** A section's body from the latest output that has it; "" when absent, empty or just "None". */
@@ -56,6 +58,7 @@ export function buildPrBody(i: PrBodyInput): string {
     ? "**Status: ready for your review.** Every step passed; this is what the run did."
     : `**Status: updating.** The run is working again (${i.status.step ? `step \`${i.status.step}\`` : "all steps done, about to merge"}, iteration ${i.status.iteration}); this description is refreshed as it goes, and the diff updates at the next merge.`);
   out.push("");
+  if (i.issue) out.push(`Closes #${i.issue}`, "");
 
   // ---- Needs your attention: blockers first, then important things.
   out.push("## Needs your attention", "");

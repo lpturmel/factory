@@ -86,6 +86,15 @@ function nonEmptyTitle(v: unknown): string {
   return v.trim().replace(/\s+/g, " ");
 }
 
+/** Front-matter keys the board owns; metadata writers (the backlog sync) can't touch them. */
+const PROTECTED = new Set(["title", "status", "kind", "order", "created_at", "updated_at"]);
+
+function metaFields(meta: Record<string, string | number | boolean | null> | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(meta ?? {})) if (!PROTECTED.has(k) && v !== null && v !== undefined) out[k] = v;
+  return out;
+}
+
 export function createTasks(s: Services): TaskService {
   const lock = makeLock();
 
@@ -163,6 +172,7 @@ export function createTasks(s: Services): TaskService {
           ...(t.source ? { source: String(t.source) } : {}),
           ...(t.sourceUrl ? { source_url: String(t.sourceUrl) } : {}),
           ...(t.author ? { author: String(t.author) } : {}),
+          ...metaFields(t.meta),
           created_at: now, updated_at: now,
         };
         const c = parseCard(project, slug, renderMd(data, t.body ?? ""));
@@ -240,6 +250,26 @@ export function createTasks(s: Services): TaskService {
       });
       emit(project, slug);
       for (const t of touched) emit(project, t);
+    },
+
+    async setMeta(project, slug, fields, content) {
+      const { conn, dir } = await open(project);
+      await lock(project, async () => {
+        const file = pjoin(dir, `${slug}.md`);
+        const text = SLUG.test(slug) ? await conn.readFile(file) : null;
+        if (text == null) throw notFound(`Task "${slug}" not found in ${project}`);
+        const card = parseCard(project, slug, text);
+        if (card.broken) throw conflict(`.factory/backlog/${slug}.md: ${card.task.error}`);
+        for (const [k, v] of Object.entries(fields)) {
+          if (PROTECTED.has(k)) throw badRequest(`${k}: not a metadata field`);
+          if (v === null || v === undefined) delete card.data[k]; else card.data[k] = v;
+        }
+        if (content?.title !== undefined) card.data.title = nonEmptyTitle(content.title);
+        if (content?.body !== undefined) card.body = content.body;
+        card.data.updated_at = nowIso();
+        await write(conn, dir, card);
+      });
+      emit(project, slug);
     },
 
     async setRun(project, slug, runId) {

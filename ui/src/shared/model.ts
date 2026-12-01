@@ -41,6 +41,23 @@ export interface HarnessInfo {
 
 // ---------- projects ----------
 
+export type BacklogSource = "local" | "github";
+export const BACKLOG_SOURCES: BacklogSource[] = ["local", "github"];
+export const DEFAULT_BACKLOG_LABEL = "factory";
+
+/** The GitHub issues sync of one project (`backlog: github`). */
+export interface BacklogSyncStatus {
+  project: string;
+  source: BacklogSource;
+  repo: string | null;
+  label: string;
+  syncing: boolean;
+  last_sync_at: string | null;
+  /** Last sync's outcome; null before the first one. */
+  last: { added: number; updated: number; closed: number; published: number } | null;
+  error: string | null;
+}
+
 export interface ProjectSettings {
   runner: Runner;
   merge: "pr" | "pr-auto" | "pr-merge" | "local";
@@ -49,6 +66,10 @@ export interface ProjectSettings {
   goal_max_iterations: number;
   preflight: "agent" | "declared";
   secrets: string[];
+  /** Where the board's cards come from: `.factory/backlog/*.md` only, or also the repo's GitHub issues. */
+  backlog: BacklogSource;
+  /** `backlog: github`: open issues with this label are synced into cards, and new cards become issues with it. */
+  backlog_label: string;
   /** Extra CLI args per harness, appended to every turn's command line. */
   harness_args?: Partial<Record<HarnessId, string[]>>;
 }
@@ -323,7 +344,8 @@ export type BusEvent =
   | { type: "secret"; name?: string; request?: string }
   | { type: "inbox"; id?: string }
   | { type: "usage" }
-  | { type: "host"; host: string };
+  | { type: "host"; host: string }
+  | { type: "backlog"; project: string };
 
 export interface ApiErrorBody { error: string }
 
@@ -338,6 +360,18 @@ export function parseRunner(s: string | null | undefined): Runner | null {
   const [h, model = "default", effort = "high", ...rest] = s.trim().split("/").map((x) => x.trim());
   if (rest.length || !HARNESS_IDS.includes(h as HarnessId) || !model || !EFFORTS.includes(effort as Effort)) return null;
   return { harness: h as HarnessId, model, effort: effort as Effort };
+}
+
+/**
+ * The issue number of `repo` a card is linked to (`source: gh#N`), or null. A card whose URL names a pull
+ * request or another repo (an inbox card) is not linked; a card with no URL is trusted.
+ */
+export function linkedIssue(t: { source: string | null; sourceUrl: string | null }, repo: string | null): number | null {
+  const m = /^gh#(\d+)$/.exec(t.source ?? "");
+  if (!m || !repo) return null;
+  const n = Number(m[1]);
+  const url = t.sourceUrl?.toLowerCase().replace(/\/+$/, "");
+  return !url || url === `https://github.com/${repo}/issues/${n}`.toLowerCase() ? n : null;
 }
 
 export const formatRunner = (r: Runner): string => `${r.harness}/${r.model}/${r.effort}`;

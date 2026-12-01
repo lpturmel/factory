@@ -148,6 +148,7 @@ export function LiveProvider(props: { children: JSX.Element }) {
         soon("state", loadState);
         break;
       case "run-event":
+      case "backlog":
         break;
     }
     for (const fn of listeners) { try { fn(ev); } catch { /* a bad listener never breaks the stream */ } }

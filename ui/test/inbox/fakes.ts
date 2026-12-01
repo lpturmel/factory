@@ -69,7 +69,7 @@ export function fakeGh(): FakeGh {
 export const project = (slug: string, repo: string | null): Project => ({
   slug, name: slug, host: "local", path: `/tmp/${slug}`, displayPath: `/tmp/${slug}`, repo, added_at: "2026-11-01T00:00:00Z",
   status: "ok", error: null,
-  settings: { runner: { harness: "claude-code", model: "opus", effort: "high" }, merge: "pr", base_branch: "main", max_iterations: 4, goal_max_iterations: 8, preflight: "agent", secrets: [] },
+  settings: { runner: { harness: "claude-code", model: "opus", effort: "high" }, merge: "pr", base_branch: "main", max_iterations: 4, goal_max_iterations: 8, preflight: "agent", secrets: [], backlog: "local", backlog_label: "factory" },
   counts: { tasks: { ideas: 0, backlog: 0, doing: 0, review: 0, done: 0 }, running: 0, needsYou: 0 },
 });
 
