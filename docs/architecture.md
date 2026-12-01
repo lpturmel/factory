@@ -255,6 +255,8 @@ machine) or in a sandboxed harness.
 | `usage/` | `UsageService`: per-harness limits. |
 | `update/` | Self-update under the LaunchAgent: fast-forward the factory checkout after a merge, rebuild, restart. |
 
+Antigravity runs through the `agy` CLI (`agy -p … --output-format stream-json`; `--mode plan` for read-only turns, `--dangerously-skip-permissions` for write turns, `--conversation <id>` to resume). A `harness.antigravity.command` template in `settings.md` overrides that for other agy versions.
+
 `ui/src/shared/model.ts` holds every type that crosses HTTP. `bin/factory`
 is the CLI agents call (Python, stdlib only, so it runs on any ssh host).
 `skills/` holds the markdown skills inlined into prompts. `templates/project/`

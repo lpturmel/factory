@@ -122,10 +122,73 @@ describe("antigravity adapter", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const settings = join(dir, "settings.md");
 
-  it("uses a default template without settings", () => {
+  const ag = (p: Partial<TurnSpec> = {}) => spec({ runner: { harness: "antigravity", model: "default", effort: "high" }, ...p });
+  it("drives agy natively without settings", () => {
     const h = antigravityHarness(join(dir, "missing.md"));
-    expect(h.command(spec({ runner: { harness: "antigravity", model: "default", effort: "high" } }))).toEqual(["antigravity", "--prompt", "# Factory step: do it"]);
-    expect(h.versionCommand()).toEqual(["antigravity", "--version"]);
+    expect(h.command(ag())).toEqual(["agy", "-p", "# Factory step: do it", "--output-format", "stream-json", "--effort", "high", "--dangerously-skip-permissions"]);
+    expect(h.versionCommand()).toEqual(["agy", "--version"]);
+  });
+  it("builds write turns with a model, extra args last, and no plan mode", () => {
+    const argv = antigravityHarness(join(dir, "missing.md")).command(ag({ runner: { harness: "antigravity", model: "gemini-x", effort: "max" }, extraArgs: ["--foo", "bar"] }));
+    expect(argv.slice(0, 5)).toEqual(["agy", "-p", "# Factory step: do it", "--output-format", "stream-json"]);
+    expect(argv[argv.indexOf("--model") + 1]).toBe("gemini-x");
+    expect(argv[argv.indexOf("--effort") + 1]).toBe("max");
+    expect(argv).toContain("--dangerously-skip-permissions");
+    expect(argv).not.toContain("--mode");
+    expect(argv).not.toContain("--conversation");
+    expect(argv.slice(-2)).toEqual(["--foo", "bar"]);
+  });
+  it("uses plan mode without skipping permissions for read-only turns, and resumes a conversation", () => {
+    const argv = antigravityHarness(join(dir, "missing.md")).command(ag({ readOnly: true, resumeSession: "c42" }));
+    expect(argv[argv.indexOf("--mode") + 1]).toBe("plan");
+    expect(argv).not.toContain("--dangerously-skip-permissions");
+    expect(argv).not.toContain("--model");
+    expect(argv[argv.indexOf("--conversation") + 1]).toBe("c42");
+  });
+  it("parses agy stream-json", () => {
+    const h = antigravityHarness(join(dir, "missing.md"));
+    const L = (o: unknown) => h.parse(JSON.stringify(o));
+    const step = (s: Record<string, unknown>) => L({ event: "step_update", step_update: { conversation_id: "c1", ...s } });
+    expect(L({ event: "init", conversation_id: "c1", init: { cwd: "/w", tools: [], permission_mode: "request-review" } })).toEqual([{ kind: "session", sessionId: "c1" }]);
+    expect(step({ step_index: 1, state: "DONE", step_type: "agent_response", duration_seconds: 3.8, usage: { input_tokens: 1 } })).toEqual([]);
+    expect(step({ step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "/tmp/x/a.txt" } } }))
+      .toEqual([{ kind: "tool", text: "read_file /tmp/x/a.txt" }]);
+    expect(step({ step_index: 2, state: "DONE", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "/tmp/x/a.txt" }, output: "1 lines, 6 bytes" } }))
+      .toEqual([{ kind: "tool-result", text: "1 lines, 6 bytes" }]);
+    expect(step({ step_index: 3, state: "ACTIVE", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "echo hi > b.txt" } } }))
+      .toEqual([{ kind: "tool", text: "run_command echo hi > b.txt" }]);
+    expect(step({ step_index: 3, state: "ERROR", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "echo hi > b.txt" }, error: { type: "TOOL_ERROR", message: "permission check failed" } } }))
+      .toEqual([{ kind: "tool-result", text: "permission check failed (error)" }]);
+    expect(step({ step_index: 4, state: "ACTIVE", step_type: "agent_response", text_delta: "hel" })).toEqual([]);
+    expect(step({ step_index: 4, state: "ACTIVE", step_type: "agent_response", text_delta: "lo" })).toEqual([]);
+    expect(step({ step_index: 4, state: "DONE", step_type: "agent_response", text_delta: "\n", usage: {} })).toEqual([{ kind: "text", text: "hello" }]);
+    const res = L({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: "hello\n", num_turns: 1, usage: { input_tokens: 18632, output_tokens: 278, thinking_tokens: 214, cache_read_tokens: 14225, total_tokens: 18910 } } });
+    expect(res).toEqual([
+      { kind: "usage", tokens: { input: 18632, output: 278, cacheRead: 14225 }, sessionId: "c1" },
+      { kind: "done", text: "hello", sessionId: "c1" },
+    ]);
+    expect(L({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: "", usage: {} } }).at(-1)).toEqual({ kind: "done", text: undefined, sessionId: "c1" });
+    const denied = L({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: "x", usage: {}, denied_actions: [{ action: "command", display_name: "Bash" }] } });
+    expect(denied.map((e) => e.kind)).toEqual(["usage", "error", "done"]);
+    expect(denied[1]!.text).toContain("Bash");
+    const failed = L({ event: "result", result: { conversation_id: "c1", status: "ERROR", response: "", usage: {} } });
+    expect(failed.map((e) => e.kind)).toEqual(["usage", "error", "done"]);
+    expect(h.parse("jetski: no output produced")).toEqual([{ kind: "text", text: "jetski: no output produced" }]);
+    expect(h.parse("   ")).toEqual([]);
+    expect(L({ event: "something_new", x: 1 })).toEqual([]);
+  });
+  it("keeps text deltas of interleaved conversations apart and drops them on result", () => {
+    const h = antigravityHarness(join(dir, "missing.md"));
+    const d = (cid: string, idx: number, state: string, text_delta?: string) =>
+      h.parse(JSON.stringify({ event: "step_update", step_update: { conversation_id: cid, step_index: idx, state, step_type: "agent_response", text_delta } }));
+    d("a", 1, "ACTIVE", "alpha ");
+    d("b", 1, "ACTIVE", "beta ");
+    d("a", 1, "ACTIVE", "one");
+    expect(d("b", 1, "DONE", "two")).toEqual([{ kind: "text", text: "beta two" }]);
+    expect(d("a", 1, "DONE")).toEqual([{ kind: "text", text: "alpha one" }]);
+    d("a", 2, "ACTIVE", "stale");
+    h.parse(JSON.stringify({ event: "result", result: { conversation_id: "a", status: "SUCCESS", response: "", usage: {} } }));
+    expect(d("a", 2, "DONE")).toEqual([]);
   });
   it("fills the command template from settings.md (nested or dotted key, array or string)", () => {
     writeFileSync(settings, `---\nharness:\n  antigravity:\n    command: ["agy", "run", "-m", "{model}", "--cwd", "{cwd}", "{prompt}"]\n    resume: agy resume {session} {prompt}\n---\n`);
