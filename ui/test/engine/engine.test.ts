@@ -138,6 +138,30 @@ describe("engine: task runs", () => {
     expect(rig.moves.map((m) => m.status)).toEqual(["done"]);
   }, 30_000);
 
+  it("keeps the card in review when a message resumes a step past the review point", async () => {
+    rig = makeRig({ steps: {
+      "01-build.md": STEP({ kind: "agent", role: "builder", writes: "build-{iteration}.md" }),
+      "02-verify.md": STEP({ kind: "agent", role: "verifier", writes: "verify-{iteration}.md", verdict: ["PASS", "FAIL"], on_fail: "01-build.md", skill: "factory-verification" }),
+      "03-approve.md": STEP({ kind: "human", role: "approver" }, "Approve it."),
+    } });
+    rig.addTask("msgrev");
+    const pass = { verdict: "PASS", extra: CHECKS([["Checks pass", true], ["Docs updated", true]]) };
+    rig.plan({ steps: {
+      "01-build.md": [{ write: "## Summary\n\n- b\n", commit: "a.txt" }],
+      "02-verify.md": [pass, pass],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "msgrev" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    expect(rig.moves.map((m) => m.status)).toEqual(["doing", "review"]);
+    rig.moves.length = 0;
+    // At the human step (no on_fail), the message goes to the last agent step: 02-verify, past the review point.
+    await rig.engine.message(run.id, "Check the edge case too.");
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    expect(rig.calls().filter((c) => c.step === "02-verify.md").length).toBe(2);
+    expect(rig.moves.map((m) => m.status)).not.toContain("doing");
+    expect(rig.tasks.get("msgrev")!.status).toBe("review");
+  }, 30_000);
+
   it("stops in needs-you when out of iterations, and a message resumes the session", async () => {
     rig = makeRig({ settings: { max_iterations: 2 }, steps: {
       "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }),

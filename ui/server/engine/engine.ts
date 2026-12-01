@@ -1248,7 +1248,9 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       if (d.state !== "needs-you") throw conflict(`run is ${d.state}, not waiting for you`);
       if (d.waiting_on?.human) {
         let steps: Step[] = [];
-        try { steps = await s.projects.steps(d.project); } catch { /* none */ }
+        try { steps = await s.projects.steps(d.project); } catch (e) {
+          console.warn(`[engine] approve ${id}: cannot read steps, moving the card to doing:`, (e as Error).message);
+        }
         const idx = d.step ? steps.findIndex((x) => x.file === d.step) : -1;
         const rp = reviewPoint(steps, d.kind);
         // Approving a step past the review point: the run is still under review, keep the card there.
@@ -1306,6 +1308,13 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       if (d.state === "done" && !d.worktree) throw conflict("run is done and its worktree is gone");
       const target = await messageTarget(d);
       if (!target) throw conflict("this run has no agent step to send a message to");
+      // The column the card belongs in once the run resumes at `target` (same rule as the step-entry sync).
+      let msgSteps: Step[] = [];
+      try { msgSteps = await s.projects.steps(d.project); } catch (e) {
+        console.warn(`[engine] message ${id}: cannot read steps, moving the card to doing:`, (e as Error).message);
+      }
+      const rp = reviewPoint(msgSteps, d.kind);
+      const resumeCol: TaskStatus = rp >= 0 && msgSteps.findIndex((x) => x.file === target) >= rp ? "review" : "doing";
       const name = await writeFeedback(d, text, "message from you");
       const fresh = await mustRead(id);
       const msg = resumeMessage("feedback", `${text.trim()}\n\n(Saved as ${fresh.worktree ?? ""}/.factory/run/${name}.)`);
@@ -1327,7 +1336,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         if (x.iteration >= x.max_iterations) x.max_iterations = x.iteration + 1;
         x.note = "message from you";
       }, `resuming ${target} with your message`);
-      if (d.state === "done" || d.waiting_on?.human) await moveCard(d.project, d.task, "doing");
+      // Moving to the same column the resumed loop's syncCard targets, so their order doesn't matter.
+      if (d.state === "done" || d.waiting_on?.human) await moveCard(d.project, d.task, resumeCol);
       return summarize(out);
     },
 
