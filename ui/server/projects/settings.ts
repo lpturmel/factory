@@ -14,7 +14,7 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   secrets: [],
 };
 
-const MERGES: ProjectSettings["merge"][] = ["pr", "pr-auto", "local"];
+const MERGES: ProjectSettings["merge"][] = ["pr", "pr-auto", "pr-merge", "local"];
 const PREFLIGHTS: ProjectSettings["preflight"][] = ["agent", "declared"];
 const KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof ProjectSettings)[];
 // Git ref names: no whitespace, no ~^:?*[\ , no leading dash, no "..".

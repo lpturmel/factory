@@ -49,6 +49,28 @@ describe("engine: merge modes", () => {
     }, 30_000);
   }
 
+  it("pr-merge: squash-merges the PR at once, card to done, worktree removed", async () => {
+    rig = makeRig({ settings: { merge: "pr-merge" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    const r = rig;
+    const origin = join(r.root, "origin.git");
+    sh(r.root, "git", "init", "-q", "--bare", origin);
+    sh(r.repo, "git", "remote", "add", "origin", origin);
+    sh(r.repo, "git", "push", "-q", "origin", "main");
+    r.addTask("now");
+    r.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- made n.txt\n", commit: "n.txt" }] } });
+    await withFakeGh(r, async (log) => {
+      const run = await r.engine.dispatch("demo", { task: "now" });
+      await r.waitFor(run.id, (s) => s === "done");
+      const d = (await r.engine.get(run.id))!;
+      const gh = readFileSync(log, "utf8");
+      expect(gh).toContain("pr merge 7 --squash");
+      expect(gh).not.toContain("--auto");
+      expect(d.run.note).toContain("merged PR #7");
+      expect(d.worktree).toBeNull();
+      expect(r.moves.at(-1)!.status).toBe("done");
+    });
+  }, 30_000);
+
   it("reuses a draft PR a step already opened: marks it ready instead of creating one", async () => {
     rig = makeRig({ settings: { merge: "pr-auto" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
     const r = rig;

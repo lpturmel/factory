@@ -170,6 +170,7 @@ export default function Onboard() {
                 <select value={merge()} onChange={(e) => setMerge(e.currentTarget.value as ProjectSettings["merge"])}>
                   <option value="pr">Pull request, I approve</option>
                   <option value="pr-auto">Pull request, auto-merge when green</option>
+                  <option value="pr-merge">Pull request, merged by the factory when the run passes</option>
                   <option value="local">Local fast-forward</option>
                 </select>
               </label>
