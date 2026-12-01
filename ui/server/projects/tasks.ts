@@ -220,7 +220,9 @@ export function createTasks(s: Services): TaskService {
         }
         d.updated_at = nowIso();
         await write(conn, dir, card);
-        return { card: parseCard(project, slug, renderMd(d, card.body)), touched };
+        const out = parseCard(project, slug, renderMd(d, card.body));
+        if (Number.isNaN(out.task.order)) out.task.order = card.task.order;
+        return { card: out, touched };
       });
       emit(project, slug);
       for (const t of touched) emit(project, t);

@@ -64,6 +64,7 @@ describe("read", () => {
     expect(goal.run?.id).toBe("new");
     expect(all.find((t) => t.slug === "first")!.run).toBeNull();
     expect(all.find((t) => t.slug === "loose")!.order).toBe(2);
+    expect((await tasks.patch("p", "loose", { title: "Still loose" })).order).toBe(2);
     expect(all.find((t) => t.slug === "broken")!.error).toContain("YAML");
     expect((await tasks.get("p", "goal"))!.run?.id).toBe("new");
     expect(await tasks.get("p", "missing")).toBeNull();
