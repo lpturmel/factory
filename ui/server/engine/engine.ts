@@ -57,6 +57,13 @@ type Outcome =
 const TERMINAL: RunState[] = ["done", "failed", "cancelled"];
 const applies = (step: Step, kind: "task" | "goal") => !step.when || step.when === "always" || step.when === kind;
 
+/** A step that reviews the run's work: it uses the verification skill or its role is reviewer. */
+const isReviewStep = (step: Step): boolean => isVerifyStep(step) || step.role === "reviewer";
+
+/** Index of the first review step that applies to this run's kind, or -1 when the pipeline has none. */
+export const reviewPoint = (steps: Step[], kind: "task" | "goal"): number =>
+  steps.findIndex((x) => applies(x, kind) && isReviewStep(x));
+
 export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   const store = new RunStore(s.paths.runs);
   const MAX_ACTIVE = opts.maxActivePerProject ?? 2;
@@ -135,6 +142,24 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
 
   async function moveCard(project: string, task: string, status: TaskStatus): Promise<void> {
     try { await s.tasks.patch(project, task, { status }); } catch (e) { console.warn(`[engine] move ${project}/${task} → ${status}:`, (e as Error).message); }
+  }
+
+  /** Move the card unless it is already there; `from` limits which columns it may be moved out of. */
+  async function moveCardIf(project: string, task: string, status: TaskStatus, from?: TaskStatus[]): Promise<void> {
+    let cur: TaskStatus | undefined;
+    try { cur = (await s.tasks.get(project, task))?.status; } catch (e) {
+      console.warn(`[engine] read ${project}/${task}:`, (e as Error).message);
+      return;
+    }
+    if (!cur || cur === status || (from && !from.includes(cur))) return;
+    await moveCard(project, task, status);
+  }
+
+  /** Step entry: the card sits in review from the pipeline's first review step on, in doing before it. */
+  async function syncCard(d: RunDoc, steps: Step[], idx: number): Promise<void> {
+    const rp = reviewPoint(steps, d.kind);
+    if (rp < 0) return;
+    await moveCardIf(d.project, d.task, idx >= rp ? "review" : "doing", ["doing", "review"]);
   }
 
   async function runDir(id: string): Promise<string> {
@@ -406,6 +431,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     }
     const fresh = await mustRead(d.id);
     if (fresh.state !== "running") return;
+    await syncCard(fresh, steps, idx);
     let out: Outcome;
     try { out = await execStep(fresh, ctx, step); } catch (e) {
       await needsYou(fresh, `${step.file}: ${(e as Error).message}`);
@@ -453,7 +479,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     }
     await update(d.id, (x) => { x.state = "needs-you"; x.waiting_on = { human: "approve" }; x.note = `waiting for your approval (${step.file})`; x.active = null; }, `waiting for approval at ${step.file}`);
     await event(d, "step", step.file, `${step.file}: waiting for approve or reject`);
-    await moveCard(d.project, d.task, "review");
+    await moveCardIf(d.project, d.task, "review");
     return { kind: "stop" };
   }
 
@@ -1222,8 +1248,16 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const d = await mustRead(id);
       if (d.state !== "needs-you") throw conflict(`run is ${d.state}, not waiting for you`);
       if (d.waiting_on?.human) {
+        let steps: Step[] = [];
+        try { steps = await s.projects.steps(d.project); } catch (e) {
+          console.warn(`[engine] approve ${id}: cannot read steps, moving the card to doing:`, (e as Error).message);
+        }
+        const idx = d.step ? steps.findIndex((x) => x.file === d.step) : -1;
+        const rp = reviewPoint(steps, d.kind);
+        // Approving a step past the review point: the run is still under review, keep the card there.
+        const stayInReview = rp >= 0 && idx >= rp;
         const out = await wake(id, (x) => { x.approved = x.step; x.note = "approved"; }, `approved${note ? `: ${note}` : ""}`);
-        await moveCard(d.project, d.task, "doing");
+        if (!stayInReview) await moveCard(d.project, d.task, "doing");
         return summarize(out);
       }
       // Approving any other stop means "carry on past this step as if it passed".
@@ -1275,6 +1309,13 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       if (d.state === "done" && !d.worktree) throw conflict("run is done and its worktree is gone");
       const target = await messageTarget(d);
       if (!target) throw conflict("this run has no agent step to send a message to");
+      // The column the card belongs in once the run resumes at `target` (same rule as the step-entry sync).
+      let msgSteps: Step[] = [];
+      try { msgSteps = await s.projects.steps(d.project); } catch (e) {
+        console.warn(`[engine] message ${id}: cannot read steps, moving the card to doing:`, (e as Error).message);
+      }
+      const rp = reviewPoint(msgSteps, d.kind);
+      const resumeCol: TaskStatus = rp >= 0 && msgSteps.findIndex((x) => x.file === target) >= rp ? "review" : "doing";
       const name = await writeFeedback(d, text, "message from you");
       const fresh = await mustRead(id);
       const msg = resumeMessage("feedback", `${text.trim()}\n\n(Saved as ${fresh.worktree ?? ""}/.factory/run/${name}.)`);
@@ -1296,7 +1337,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         if (x.iteration >= x.max_iterations) x.max_iterations = x.iteration + 1;
         x.note = "message from you";
       }, `resuming ${target} with your message`);
-      if (d.state === "done" || d.waiting_on?.human) await moveCard(d.project, d.task, "doing");
+      // Moving to the same column the resumed loop's syncCard targets, so their order doesn't matter.
+      if (d.state === "done" || d.waiting_on?.human) await moveCard(d.project, d.task, resumeCol);
       return summarize(out);
     },
 
