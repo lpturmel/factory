@@ -1,6 +1,7 @@
 // Pure board logic: columns, filter, moves (drag, keyboard) and card progress. No DOM, no Solid.
 import type { RunSummary, Step, Task, TaskStatus } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES, TASK_STATUSES } from "../shared/model.ts";
+import { clip } from "./format.ts";
 
 export type BoardFilter = "all" | "task" | "goal";
 export const BOARD_FILTERS: { key: BoardFilter; label: string }[] = [
@@ -154,3 +155,53 @@ export function cardProgress(t: Task, steps: Step[] | undefined): CardProgress |
   return { mode: "steps", segs, label, count: `${done}/${n}` };
 }
 
+
+// ---------- attention ----------
+
+export const HEADLINE_MAX = 90;
+
+/** A short, actionable line for a run that waits on the user. */
+export interface Attention {
+  headline: string;
+  /** The full engine note, or null when it adds nothing beyond the headline. */
+  detail: string | null;
+  action: "approve" | "secrets" | "resume";
+}
+
+const stepName = (file: string): string => file.replace(/^\d+-/, "").replace(/\.md$/, "");
+
+/** Maps the engine's notes (engine.ts, git.ts) to a short headline. Unknown notes: first clause, clipped. */
+function noteHeadline(note: string): string {
+  let m: RegExpMatchArray | null;
+  if ((m = note.match(/^out of iterations \((\d+\/\d+)\)/))) return `Out of iterations (${m[1]})`;
+  if (/^budget of \$/.test(note)) return "Budget reached";
+  if ((m = note.match(/^merge conflict with (\S+?)(?::|$|\s)/))) return clip(`Merge conflict with ${m[1]}`, HEADLINE_MAX);
+  if (/^push failed|^gh pr\b[^\n]*?failed|auto-merge failed|^PR #\d+ open; [^\n]*failed/.test(note)) return "Couldn't push or open the PR";
+  if (/^interrupted by an app restart/.test(note)) return "Interrupted by an app restart";
+  if ((m = note.match(/^(\S+\.md) said (\S+)\s*$/))) return clip(`${stepName(m[1])} said ${m[2]}`, HEADLINE_MAX);
+  if ((m = note.match(/^secret denied: ([^\n]*)/))) return clip(`Secret denied: ${m[1]}`, HEADLINE_MAX);
+  const first = note.split(/: |\n/)[0] ?? note;
+  const head = clip(first, HEADLINE_MAX);
+  return head ? head.charAt(0).toUpperCase() + head.slice(1) : "Needs you";
+}
+
+export function attention(r: RunSummary | null | undefined): Attention | null {
+  if (!r || (r.state !== "needs-you" && r.state !== "waiting-secrets")) return null;
+  const note = (r.note ?? "").trim();
+  const detailOf = (headline: string): string | null => {
+    if (!note) return null;
+    const norm = (s: string) => s.toLowerCase().replace(/[\s.…]+$/, "");
+    return norm(note) === norm(headline) ? null : note;
+  };
+  if (awaitsApproval(r)) return { headline: "Ready for your approval", detail: null, action: "approve" };
+  const secrets = r.waiting_on?.secrets ?? [];
+  if (r.state === "waiting-secrets" || secrets.length) {
+    const headline = secrets.length
+      ? clip(`Needs ${secrets.length === 1 ? "secret" : "secrets"} ${secrets.join(", ")}`, HEADLINE_MAX)
+      : "Needs secrets";
+    const d = detailOf(headline);
+    return { headline, detail: d && /^waiting for secrets:/.test(d) ? null : d, action: "secrets" };
+  }
+  const headline = note ? noteHeadline(note) : "Needs you";
+  return { headline, detail: detailOf(headline), action: "resume" };
+}

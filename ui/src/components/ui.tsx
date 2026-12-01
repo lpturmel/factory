@@ -1,5 +1,5 @@
 // Small shared pieces: tags, chips, badges, header, modal, markdown, empty and loading states.
-import { For, Show, createMemo, onSettled } from "solid-js";
+import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -140,3 +140,30 @@ export function ErrorNote(props: { error: string; onRetry?: () => void }) {
 }
 
 export const Mono = (props: { children: JSX.Element }) => <span class="mono">{props.children}</span>;
+
+/**
+ * Clamps its content to `lines` lines (CSS line-clamp). A "more"/"less" toggle shows only when the
+ * content actually overflows, measured after mount and on resize.
+ */
+export function Clamp(props: { lines: number; children: JSX.Element; class?: string; title?: string }) {
+  let box!: HTMLDivElement;
+  const [expanded, setExpanded] = createSignal(false);
+  const [overflows, setOverflows] = createSignal(false);
+  const measure = () => { if (box && !expanded()) setOverflows(box.scrollHeight - box.clientHeight > 1); };
+  onSettled(() => {
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(box);
+    return () => ro.disconnect();
+  });
+  return (
+    <div class={["clamp-wrap", props.class]}>
+      <div ref={box} class={["lclamp", { open: expanded() }]} style={{ "--lines": String(props.lines) }} title={props.title}>{props.children}</div>
+      <Show when={overflows() || expanded()}>
+        <button type="button" class="linkish clamp-more" aria-expanded={expanded() ? "true" : "false"}
+          onClick={(e) => { e.stopPropagation(); setExpanded(!expanded()); }}>{expanded() ? "less" : "more"}</button>
+      </Show>
+    </div>
+  );
+}

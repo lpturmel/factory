@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, agoText, duration, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
+import { ago, agoText, clip, duration, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
 import { describeRunner, parseRunner } from "../../src/shared/model.ts";
 import { INBOX_FILTERS, inboxMatches } from "../../src/data/inbox.ts";
 import { withMock } from "../../src/data/mode.ts";
@@ -100,5 +100,21 @@ describe("inbox filter", () => {
     expect(inboxMatches(item({ done: true }), "done")).toBe(true);
     expect(inboxMatches(item({ kind: "ci" }), "ci")).toBe(true);
     expect(INBOX_FILTERS.map((f) => f.key)).toContain("mentions");
+  });
+});
+
+describe("clip", () => {
+  test("short text is untouched, whitespace collapsed", () => {
+    expect(clip("hello  world\n", 20)).toBe("hello world");
+  });
+  test("long text is cut on a word boundary with an ellipsis", () => {
+    const s = clip("the quick brown fox jumps over the lazy dog", 20);
+    expect(s).toBe("the quick brown fox…");
+    expect(s.length).toBeLessThanOrEqual(20);
+  });
+  test("an unbroken token is hard-cut", () => {
+    const s = clip("x".repeat(300), 90);
+    expect(s.length).toBe(90);
+    expect(s.endsWith("…")).toBe(true);
   });
 });

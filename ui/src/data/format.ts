@@ -142,3 +142,13 @@ export function safeUrl(u: string | null | undefined): string | null {
   if (!u) return null;
   try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; }
 }
+
+/** Shortens text to at most `max` characters, cut on a word boundary, ending in "…" when cut. */
+export function clip(text: string, max: number): string {
+  const s = text.replace(/\s+/g, " ").trim();
+  if (s.length <= max) return s;
+  const room = s.slice(0, max - 1);
+  const sp = room.lastIndexOf(" ");
+  const cut = s.charAt(max - 1) === " " ? room : sp > max * 0.5 ? room.slice(0, sp) : room;
+  return `${cut.replace(/[\s,;:.\-–—]+$/, "")}…`;
+}
