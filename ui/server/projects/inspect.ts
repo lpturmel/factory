@@ -115,7 +115,9 @@ export async function inspectRepo(s: Services, host: string, rawPath: string): P
   res.hasFactoryFolder = await conn.exists(pjoin(path, ".factory")).catch(() => false);
   res.suggestedChecks = await suggestChecks((rel) => conn.readFile(pjoin(path, rel)).catch(() => null));
 
-  const tpl = await listTree(templateDir(s));
+  // A repo that already has .factory/project.md owns its pipeline: onboarding copies no template files into it.
+  const owned = await conn.exists(pjoin(path, ".factory", "project.md")).catch(() => false);
+  const tpl = owned ? [] : await listTree(templateDir(s));
   const want = [...new Set([...tpl, "project.md", "checks.md"])].sort();
   for (const rel of want) {
     if (!(await conn.exists(pjoin(path, ".factory", rel)).catch(() => false))) res.willWrite.push(`.factory/${rel}`);

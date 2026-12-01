@@ -156,8 +156,10 @@ export function createProjects(s: Services, opts: { watch?: boolean } = {}): Pro
         const hadChecks = await had("checks.md");
 
         // 1. Template files that aren't there yet (never overwrite what the repo already has).
+        // A repo that already has .factory/project.md owns its pipeline: copy nothing into it,
+        // or template steps with other names would join its own steps.
         const tdir = templateDir(s);
-        for (const rel of await listTree(tdir)) {
+        for (const rel of hadProjectMd ? [] : await listTree(tdir)) {
           const dest = pjoin(dir, rel);
           if (await c.exists(dest)) continue;
           await c.writeFile(dest, await readFile(join(tdir, ...rel.split("/")), "utf8"));

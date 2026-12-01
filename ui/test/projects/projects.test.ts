@@ -150,6 +150,19 @@ describe("onboard", () => {
     expect(git(repo, "status", "--porcelain")).toContain(".factory/");
   });
 
+  it("copies no template files into a repo that already has its own pipeline (.factory/project.md)", async () => {
+    const repo = makeRepo(h.root, "own");
+    mkdirSync(join(repo, ".factory", "steps"), { recursive: true });
+    writeFileSync(join(repo, ".factory", "project.md"), "---\nmerge: pr\n---\nOwn.\n");
+    writeFileSync(join(repo, ".factory", "steps", "03-build.md"), "---\nkind: agent\n---\nOwn build.\n");
+    const ins = await h.projects.inspect("local", repo);
+    expect(ins.willWrite.filter((x) => x.startsWith(".factory/steps/"))).toEqual([]);
+    await h.projects.onboard({ host: "local", path: repo });
+    expect(existsSync(join(repo, ".factory", "steps", "01-plan.md"))).toBe(false);
+    expect(existsSync(join(repo, ".factory", "steps", "02-build.md"))).toBe(false);
+    expect((await h.projects.steps("own")).map((x) => x.file)).toEqual(["03-build.md"]);
+  });
+
   it("keeps a repo's own checks.md and project.md values, refuses duplicates, makes slugs unique", async () => {
     const repo = makeRepo(h.root, "web");
     mkdirSync(join(repo, ".factory"));
