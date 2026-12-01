@@ -26,7 +26,8 @@ Inbox, Secrets, Usage, Add project, Pipeline.
 | **Runner** | `harness / model / effort`, e.g. `claude-code/opus/high`. Project default, overridable per dispatch and per step. |
 | **Step** | One markdown file in `<repo>/.factory/steps/`, run in file-name order. Kind `agent`, `script` or `human`. |
 | **Run** | One dispatch of a task through the steps. State in `$FACTORY_HOME/runs/<project>/<run-id>/`. |
-| **Review** | One agent step in a fresh session (`skill: factory-verification`) that walks the project's `verify.md`, whole, as its instructions: gates plus the review areas the project requires. There are no separate reviewer agents. |
+| **Review** | One agent step (`skill: factory-verification`) that walks the project's `verify.md` in fresh sessions: gates plus the review areas the project requires. There are no separate reviewer agents. |
+| **Review lane** | One `##` section of `verify.md` (plus a goal's `## Done when`), reviewed by its own fresh session, in parallel with the other lanes. The review passes only when every lane does. A `verify.md` with fewer than two sections that hold items is one session. |
 | **Goal loop** | A run of a `goal` task: build ↔ review repeats until every check in `verify.md` and the task's `## Done when` passes (the `factory-verification` skill), or max iterations. |
 
 ## Files
@@ -51,7 +52,7 @@ inbox/<id>.md                  one GitHub notification
 
 ```
 project.md                     defaults: runner, merge, base branch, iterations, preflight
-verify.md                      what a change must pass: gates and review areas as `- [ ] item` lines, with guidance (factory-verification)
+verify.md                      what a change must pass: `- [ ] item` lines with guidance, one review lane per `##` section (factory-verification)
 checks.md                      the project's check commands, in one ```sh block
 steps/NN-name.md               the pipeline
 backlog/<slug>.md              tasks (the board)
@@ -104,6 +105,16 @@ timeout_minutes: 150    # optional: limit for this script step or agent turn (de
 The body is the step's instructions. A `script` step's body holds one ```sh
 block, run in the worktree; exit 0 is PASS. A `human` step waits for the
 Approve / Reject buttons.
+
+`.factory/verify.md` (front matter optional; the body is the checklist)
+```yaml
+reviews:                # settings per review lane, keyed by the `##` heading in lowercase
+  security:
+    runner: codex/default/xhigh        # this lane's harness/model/effort (default: the review step's)
+    paths: ["src/auth/**", "**/*.sql"] # run only when the diff touches one; otherwise its items pass as n/a
+```
+A key that names no lane, an unknown setting or a bad runner stops the run in
+`needs-you` with the reason.
 
 `.factory/backlog/<slug>.md`
 ```yaml
@@ -193,6 +204,17 @@ Body: the comment or review text.
    login shell (sh, bash, zsh, fish).
 4. **Verdicts.** A failing verdict with `on_fail` jumps back and increments
    `iteration`. Out of iterations → `needs-you`.
+   **Review lanes.** A review step whose `verify.md` has lanes starts one
+   harness session per lane at once (env `FACTORY_REVIEW_LANE=<key>`), each
+   writing `<writes>-<lane>.md` (e.g. `review-2-security.md`). A lane passes
+   only with a line for each of its items, all ticked. The engine merges the
+   lanes into `<writes>` (one `## Checks` list, notes grouped by lane), whose
+   verdict is PASS only when every lane passes; the builder reads that file.
+   `run.md` keeps each lane's state and session under `lanes:`, so a pause, a
+   message, a secret wait or a retry keeps the lanes that finished this
+   iteration and resumes (or restarts) the others. Pause, cancel and message
+   stop every lane. `factory check` takes a lock per worktree, so lanes run
+   the suite one at a time.
 5. **Mid-run secret.** An agent that needs a secret runs
    `factory secret need NAME --why "..."` (the `factory-secrets` skill). If it
    isn't granted, the CLI files a request and tells the agent to stop. When

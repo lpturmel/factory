@@ -14,6 +14,11 @@ Walk every item in the checklist in this prompt (the project's `verify.md`
 with its guidance, then the task's `## Done when`), following the
 `factory-verification` skill.
 
+Each `##` section of `verify.md` is a review lane: the factory runs one fresh
+session per lane, at the same time, and merges their outputs into
+`review-<n>.md`. If the prompt names your lane, check only that lane's items
+and write the file the prompt names; the other lanes are someone else's.
+
 Read `spec.md` and the latest
 `build-<n>.md` from the output dir for context, then the diff yourself:
 

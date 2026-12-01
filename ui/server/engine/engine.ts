@@ -18,6 +18,7 @@ import { SLUG } from "../core/paths.ts";
 import type { EngineService, HarnessEvent, HostConn, Proc, Services, TurnSpec } from "../core/services.ts";
 import { addWorktree, commitsAhead, resolveBaseRef, mergeLocal, mergePr, removeWorktree } from "./git.ts";
 import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets } from "./parse.ts";
+import { laneFile, laneFilePattern, laneTouched, planLanes, sectionBody, type Lane } from "./lanes.ts";
 import { buildPrompt, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
 import { insideRun, RunStore, summarize, type RunDoc } from "./store.ts";
 import { runTurn } from "./turn.ts";
@@ -65,7 +66,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   const CANCEL_WAIT = 10_000;
 
   const driving = new Map<string, Promise<void>>();
-  const procs = new Map<string, Proc>();
+  /** Run id → its harness or script processes in flight (several while review lanes run in parallel). */
+  const procs = new Map<string, Set<Proc>>();
   const interrupts = new Map<string, "pause" | "cancel" | "message">();
   const redactors = new Map<string, (t: string) => string>();
   /** Run id → the secret values runEnv actually put in its env. Memory only, never written anywhere:
@@ -317,14 +319,15 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         readOnly: true,
         extraArgs: ctx.harnessArgs[req.runner.harness],
       };
+      let spawned: Proc | null = null;
       try {
         const harness = s.harnesses.get(req.runner.harness);
         const res = await runTurn(ctx.conn, harness, spec, {
           timeoutMs: PREFLIGHT_TIMEOUT,
-          onSpawn: (p) => { if (hooks) track(hooks.runId, p); },
+          onSpawn: (p) => { if (hooks) { spawned = p; track(hooks.runId, p); } },
           onEvent: hooks ? (ev) => onHarnessEvent(hooks.runId, ctx.project.slug, "preflight", req.runner.harness, ev) : undefined,
         });
-        if (hooks) procs.delete(hooks.runId);
+        if (hooks) untrack(hooks.runId, spawned);
         if (res.code !== 0) note = `preflight agent exited ${res.code}${res.stderr.length ? ": " + res.stderr.slice(-3).join(" ").slice(0, 300) : ""}`;
         for (const sl of secretLines(res.texts.join("\n"))) {
           if (entries.some((e) => e.name === sl.name)) continue;
@@ -486,7 +489,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     proc.onStdoutLine(keep);
     proc.onStderrLine(keep);
     const code = await proc.exited;
-    procs.delete(d.id);
+    untrack(d.id, proc);
     if (interrupts.get(d.id)) { interrupts.delete(d.id); return { kind: "retry" }; }
     const redact = forRun(d.id, await refreshRedactor(d.project));
     const allowed = step.verdict.length ? step.verdict.map((v) => v.toUpperCase()) : ["PASS", "FAIL"];
@@ -505,7 +508,12 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     switch (ev.kind) {
       case "session":
         if (ev.sessionId) {
-          await update(id, (x) => { x.sessions[stepLabel] = ev.sessionId!; if (x.active) x.active.session = ev.sessionId!; });
+          await update(id, (x) => {
+            x.sessions[stepLabel] = ev.sessionId!;
+            if (x.active && x.active.step === stepLabel) x.active.session = ev.sessionId!;
+            const lane = x.lanes?.items.find((l) => `${x.lanes!.step}#${l.key}` === stepLabel);
+            if (lane) lane.session = ev.sessionId!;
+          });
           await event(ref, "status", stepLabel, `session ${ev.sessionId}`);
         }
         return;
@@ -526,7 +534,28 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     }
   }
 
+  /** The skills inlined into an agent step's prompt: factory-step, the step's own, factory-secrets. */
+  async function stepSkills(step: Step): Promise<{ name: string; body: string }[]> {
+    const skillNames = ["factory-step", ...step.skills.filter((x) => x !== "factory-step")];
+    const skills: { name: string; body: string }[] = [];
+    for (const n of skillNames) { const b = await loadSkill(s.paths.skills, n); if (b) skills.push({ name: n, body: b }); }
+    if (!skills.some((x) => x.name === "factory-secrets")) { const b = await loadSkill(s.paths.skills, "factory-secrets"); if (b) skills.push({ name: "factory-secrets", body: b }); }
+    return skills;
+  }
+
+  /** Output files an agent may read: not invalid ones, and not single review lanes (their merged review is there). */
+  async function earlierFiles(d: RunDoc, ctx: Ctx): Promise<string[]> {
+    const lanePats = ctx.steps.filter((x) => isVerifyStep(x) && x.writes).map((x) => laneFilePattern(x.writes!));
+    return (await store.files(d.id)).map((f) => f.name).filter((n) => !n.endsWith(".invalid.md") && !lanePats.some((re) => re.test(n)));
+  }
+
   async function agentStep(d: RunDoc, ctx: Ctx, step: Step): Promise<Outcome> {
+    if (isVerifyStep(step)) {
+      const verifyText = await s.projects.readFactoryFile(d.project, "verify.md").catch(() => null);
+      const plan = planLanes(verifyText, ctx.task?.doneWhen ?? []);
+      if (plan && "error" in plan) { await needsYou(d, plan.error); return { kind: "stop" }; }
+      if (plan) return reviewLanes(d, ctx, step, plan.lanes);
+    }
     const writes = resolveWrites(step.writes, d.iteration);
     if (writes && !SAFE_NAME.test(writes)) { await needsYou(d, `${step.file}: bad writes name ${writes}`); return { kind: "stop" }; }
     const wt = d.worktree!;
@@ -538,10 +567,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     try { harness = s.harnesses.get(runner.harness); } catch { await needsYou(d, `unknown harness ${runner.harness}`); return { kind: "stop" }; }
 
     let fullPrompt = async () => {
-      const skillNames = ["factory-step", ...step.skills.filter((x) => x !== "factory-step")];
-      const skills: { name: string; body: string }[] = [];
-      for (const n of skillNames) { const b = await loadSkill(s.paths.skills, n); if (b) skills.push({ name: n, body: b }); }
-      if (!skills.some((x) => x.name === "factory-secrets")) { const b = await loadSkill(s.paths.skills, "factory-secrets"); if (b) skills.push({ name: "factory-secrets", body: b }); }
+      const skills = await stepSkills(step);
       let checklist: string[] | null = null;
       let verifyText: string | null = null;
       if (isVerifyStep(step)) {
@@ -549,7 +575,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         checklist = [...verify, ...(ctx.task?.doneWhen ?? [])];
         verifyText = await s.projects.readFactoryFile(d.project, "verify.md").catch(() => null);
       }
-      const earlier = (await store.files(d.id)).map((f) => f.name).filter((n) => !n.endsWith(".invalid.md"));
+      const earlier = await earlierFiles(d, ctx);
       return buildPrompt({
         step, runId: d.id, project: d.project, kind: d.kind, iteration: d.iteration, maxIterations: d.max_iterations,
         worktree: wt, baseBranch: d.base_ref ?? d.base_branch ?? "main", outDir, writes, taskText: await taskText(ctx, d.task), checklist, verifyText, doneWhen: ctx.task?.doneWhen ?? [], earlier, skills,
@@ -577,15 +603,16 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
     await refreshRedactor(d.project);
     interrupts.delete(d.id);
+    let spawned: Proc | null = null;
     const res = await runTurn(ctx.conn, harness, {
       runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness],
     }, {
       env,
       timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : TURN_TIMEOUT,
-      onSpawn: (p) => track(d.id, p),
+      onSpawn: (p) => { spawned = p; track(d.id, p); },
       onEvent: (ev) => onHarnessEvent(d.id, d.project, step.file, runner.harness, ev),
     });
-    procs.delete(d.id);
+    untrack(d.id, spawned);
     const intr = interrupts.get(d.id);
     interrupts.delete(d.id);
     await update(d.id, (x) => { x.active = null; if (res.session) x.sessions[step.file] = res.session; });
@@ -639,25 +666,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return { kind: "next" };
     }
     let v = parseVerdict(text, step.verdict);
-    if (isVerifyStep(step)) {
-      const items = parseChecks(text);
-      if (items.length) {
-        const passed = items.filter((i) => i.state === "pass").length;
-        await update(d.id, (x) => {
-          x.checks = { passed, total: items.length };
-          x.scores = [...x.scores.filter((sc) => sc.n !== x.iteration), { n: x.iteration, passed, total: items.length }];
-          x.checklist_file = writes;
-        }, `${step.file}: ${passed}/${items.length} checks pass`);
-        // PASS only when every check is ticked, whatever the agent wrote.
-        if (v === step.verdict[0]?.toUpperCase() && passed < items.length) v = (step.verdict[1] ?? "FAIL").toUpperCase();
-      }
-      // ...and only when every checklist item got its own line: a review that skips items is not a PASS.
-      const expected = (await s.projects.verifyChecklist(d.project).catch(() => [] as string[])).length + (ctx.task?.doneWhen?.length ?? 0);
-      if (v === step.verdict[0]?.toUpperCase() && items.length < expected) {
-        v = (step.verdict[1] ?? "FAIL").toUpperCase();
-        await event(d, "status", step.file, `${step.file}: ${items.length} of ${expected} checklist items reviewed; a review must check every item`);
-      }
-    }
+    if (isVerifyStep(step)) v = await scoreReview(d, ctx, step, text, writes, v);
     if (!v) {
       const bad = writes.replace(/\.md$/, "") + ".invalid.md";
       await ctx.conn.writeFile(`${outDir}/${bad}`, text).catch(() => {});
@@ -668,6 +677,230 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return giveUpOrRetry(`${step.file}: no \`Verdict: ${step.verdict.join("|")}\` line in ${writes}`);
     }
     return finishVerdict(d, step, v, writes);
+  }
+
+  /**
+   * A review's `## Checks` decide its verdict: PASS only when every line is ticked and every checklist
+   * item (verify.md plus the task's Done when) got its own line. Records the run's checklist score.
+   */
+  async function scoreReview(d: RunDoc, ctx: Ctx, step: Step, text: string, writes: string, v: string | null): Promise<string | null> {
+    const items = parseChecks(text);
+    if (items.length) {
+      const passed = items.filter((i) => i.state === "pass").length;
+      await update(d.id, (x) => {
+        x.checks = { passed, total: items.length };
+        x.scores = [...x.scores.filter((sc) => sc.n !== x.iteration), { n: x.iteration, passed, total: items.length }];
+        x.checklist_file = writes;
+      }, `${step.file}: ${passed}/${items.length} checks pass`);
+      // PASS only when every check is ticked, whatever the agent wrote.
+      if (v === step.verdict[0]?.toUpperCase() && passed < items.length) v = (step.verdict[1] ?? "FAIL").toUpperCase();
+    }
+    // ...and only when every checklist item got its own line: a review that skips items is not a PASS.
+    const expected = (await s.projects.verifyChecklist(d.project).catch(() => [] as string[])).length + (ctx.task?.doneWhen?.length ?? 0);
+    if (v === step.verdict[0]?.toUpperCase() && items.length < expected) {
+      v = (step.verdict[1] ?? "FAIL").toUpperCase();
+      await event(d, "status", step.file, `${step.file}: ${items.length} of ${expected} checklist items reviewed; a review must check every item`);
+    }
+    return v;
+  }
+
+  type LaneItem = NonNullable<RunDoc["lanes"]>["items"][number];
+  type LaneResult =
+    | { kind: "ok" }
+    | { kind: "interrupted" }
+    | { kind: "missing" | "invalid" | "error"; why: string };
+
+  /**
+   * A review step whose verify.md has lanes: one fresh session per lane, all at once, in the run's
+   * worktree. Each writes `<writes>-<lane>.md`; the engine merges them into `<writes>`, which passes
+   * only when every lane passes. Lanes that finished this iteration are kept across a pause, a
+   * message, a secret wait or a retry; the others start again (or resume their session).
+   */
+  async function reviewLanes(d: RunDoc, ctx: Ctx, step: Step, lanes: Lane[]): Promise<Outcome> {
+    const writes = resolveWrites(step.writes, d.iteration);
+    if (!writes || !SAFE_NAME.test(writes)) { await needsYou(d, `${step.file}: a review with lanes needs a \`writes:\` file name`); return { kind: "stop" }; }
+    if (!step.verdict.length) { await needsYou(d, `${step.file}: a review with lanes needs a \`verdict:\` list`); return { kind: "stop" }; }
+    const PASS = step.verdict[0].toUpperCase();
+    const FAIL = (step.verdict[1] ?? "FAIL").toUpperCase();
+    const wt = d.worktree!;
+    const outDir = `${wt}/.factory/run`;
+    const dir = await runDir(d.id);
+    const pending = d.pending && d.pending.step === step.file ? d.pending : null;
+    const settled = (l: LaneItem) => l.state === "done" || l.state === "failed" || l.state === "skipped";
+
+    // This iteration's lane states (kept across re-entries), reconciled with verify.md as it is now.
+    const prev = d.lanes && d.lanes.step === step.file && d.lanes.iteration === d.iteration ? d.lanes.items : [];
+    const items: LaneItem[] = lanes.map((l) => {
+      const p = prev.find((x) => x.key === l.key);
+      if (p && settled(p)) return { ...p, title: l.title };
+      return { key: l.key, title: l.title, state: "waiting", verdict: null, output: null, passed: 0, total: l.items.length, runner: l.runner, note: null, session: p?.session ?? null };
+    });
+
+    // Lanes whose `paths` the diff doesn't touch are n/a without a session.
+    const unsettled = lanes.filter((_, i) => !settled(items[i]));
+    if (unsettled.some((l) => l.paths.length)) {
+      const r = await ctx.conn.exec(["git", "-C", wt, "diff", "--name-only", `${d.base_ref ?? d.base_branch ?? "main"}...HEAD`], { timeoutMs: 60_000 });
+      const changed = r.code === 0 ? r.stdout.split("\n").map((x) => x.trim()).filter(Boolean) : null;   // unknown diff: run the lane
+      for (const l of unsettled) {
+        if (!l.paths.length || !changed || laneTouched(l, changed)) continue;
+        const why = `n/a: no changed file matches ${l.paths.join(", ")}`;
+        const lw = laneFile(writes, l.key);
+        const text = `## Summary\n\n- Not reviewed: ${why}\n\n## Verdict\n\nVerdict: ${PASS}\n\n## Checks\n\n${l.items.map((i) => `- [x] ${i} — ${why}`).join("\n")}\n`;
+        await ctx.conn.writeFile(`${outDir}/${lw}`, text).catch(() => {});
+        await writeFile(join(dir, lw), text, "utf8");
+        Object.assign(items[lanes.indexOf(l)], { state: "skipped", verdict: PASS, output: lw, passed: l.items.length, total: l.items.length, note: why });
+      }
+    }
+
+    const todo = lanes.map((l, i) => ({ lane: l, i })).filter(({ i }) => items[i].state === "waiting");
+    await update(d.id, (x) => {
+      x.pending = null;
+      x.lanes = { step: step.file, iteration: x.iteration, items };
+      for (const { lane, i } of todo) {
+        items[i].state = "running";
+        const resumed = pending && items[i].session;
+        if (!resumed) x.attempts[`${step.file}#${x.iteration}#${lane.key}`] = (x.attempts[`${step.file}#${x.iteration}#${lane.key}`] ?? 0) + 1;
+      }
+      x.active = todo.length ? { step: step.file, session: null, iteration: x.iteration } : null;
+      x.note = `${step.file}: ${todo.length ? `reviewing ${todo.map((t) => t.lane.key).join(", ")}` : "merging lanes"}${pending ? " (resumed)" : ""}`;
+    }, todo.length ? `${step.file} ${pending ? "resumed" : "started"} ${todo.length} review lane(s): ${todo.map((t) => t.lane.key).join(", ")} (iteration ${d.iteration})` : undefined);
+
+    if (todo.length) {
+      const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
+      await refreshRedactor(d.project);
+      interrupts.delete(d.id);
+      const [skills, task, earlier] = await Promise.all([stepSkills(step), taskText(ctx, d.task), earlierFiles(d, ctx)]);
+      const setLane = (key: string, patch: Partial<LaneItem>) => update(d.id, (x) => {
+        const it = x.lanes?.step === step.file ? x.lanes.items.find((l) => l.key === key) : null;
+        if (it) Object.assign(it, patch);
+      });
+
+      const runLane = async (lane: Lane, item: LaneItem): Promise<LaneResult> => {
+        const label = `${step.file}#${lane.key}`;
+        const runner = lane.runner ?? stepRunner(step, d);
+        let harness;
+        try { harness = s.harnesses.get(runner.harness); } catch { return { kind: "error", why: `${label}: unknown harness ${runner.harness}` }; }
+        const lw = laneFile(writes, lane.key);
+        const resumeSession = pending ? item.session : null;
+        let prompt: string;
+        if (resumeSession) prompt = pending!.message ?? resumeMessage("paused", "");
+        else {
+          prompt = buildPrompt({
+            step, runId: d.id, project: d.project, kind: d.kind, iteration: d.iteration, maxIterations: d.max_iterations,
+            worktree: wt, baseBranch: d.base_ref ?? d.base_branch ?? "main", outDir, writes: lw, taskText: task,
+            checklist: lane.items, verifyText: lane.text, doneWhen: lane.doneWhen ? lane.items : [], earlier, skills,
+            lane: { title: lane.title, index: lanes.indexOf(lane) + 1, total: lanes.length, others: lanes.filter((x) => x !== lane).map((x) => x.title) },
+          });
+          if (pending) prompt += `\n\n## Note\n\n${pending.message ?? resumeMessage("paused", "")}\n`;
+          else await ctx.conn.remove(`${outDir}/${lw}`).catch(() => {});
+        }
+        await event(d, "step", label, `${label}: ${resumeSession ? "resuming" : "starting"} ${formatRunner(runner)}`, { runner: formatRunner(runner), iteration: d.iteration, lane: lane.key });
+        let spawned: Proc | null = null;
+        const res = await runTurn(ctx.conn, harness, {
+          runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness],
+        }, {
+          env: { ...env, FACTORY_REVIEW_LANE: lane.key },
+          timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : TURN_TIMEOUT,
+          onSpawn: (p) => { spawned = p; track(d.id, p); },
+          onEvent: (ev) => onHarnessEvent(d.id, d.project, label, runner.harness, ev),
+        });
+        untrack(d.id, spawned);
+        if (res.session) await setLane(lane.key, { session: res.session });
+        if (interrupts.get(d.id)) { await setLane(lane.key, { state: "waiting" }); return { kind: "interrupted" }; }
+        if (res.code !== 0) await event(d, "error", label, `${harness.versionCommand()[0]} exited ${res.code}${res.stderr.length ? ": " + res.stderr.slice(-5).join("\n") : ""}`);
+
+        const text = await ctx.conn.readFile(`${outDir}/${lw}`);
+        if (text == null) {
+          await setLane(lane.key, { state: "waiting", note: "wrote no output" });
+          const tail = res.stderr.slice(-2).join(" ").slice(0, 200);
+          return { kind: "missing", why: `${label} did not write ${lw}${res.code !== 0 ? ` (exit ${res.code}${tail ? ": " + tail : ""})` : ""}` };
+        }
+        const redact = forRun(d.id, await refreshRedactor(d.project));
+        await writeFile(join(dir, lw), redact(text), "utf8");
+        const v = parseVerdict(text, step.verdict);
+        if (!v) {
+          const bad = lw.replace(/\.md$/, "") + ".invalid.md";
+          await ctx.conn.remove(`${outDir}/${lw}`).catch(() => {});
+          await rename(join(dir, lw), join(dir, bad)).catch(() => {});
+          await setLane(lane.key, { state: "invalid", output: bad, note: "no verdict line" });
+          return { kind: "invalid", why: `${label}: no \`Verdict: ${step.verdict.join("|")}\` line in ${lw}` };
+        }
+        // The same rules as a whole review, per lane: every item gets a line, and PASS needs them all ticked.
+        const checks = parseChecks(text);
+        const passed = checks.filter((c) => c.state === "pass").length;
+        let lv = v;
+        let note: string | null = null;
+        if (lv === PASS && passed < checks.length) { lv = FAIL; note = `${checks.length - passed} item(s) not ticked`; }
+        if (lv === PASS && checks.length < lane.items.length) { lv = FAIL; note = `${checks.length} of ${lane.items.length} items reviewed; a lane must check every item`; }
+        await setLane(lane.key, { state: lv === PASS ? "done" : "failed", verdict: lv, output: lw, passed, total: Math.max(checks.length, lane.items.length), note });
+        await event(d, "verdict", label, `${label}: ${lv}${note ? ` (${note})` : ""}`, { verdict: lv, output: lw, lane: lane.key });
+        return { kind: "ok" };
+      };
+
+      const results = await Promise.all(todo.map(({ lane, i }) => runLane(lane, items[i])));
+      const intr = interrupts.get(d.id);
+      interrupts.delete(d.id);
+      await update(d.id, (x) => { x.active = null; });
+      if (intr || results.some((r) => r.kind === "interrupted")) return { kind: "retry" };   // run.md already says what happens next
+
+      const now = await mustRead(d.id);
+      if (now.state !== "running") return { kind: "stop" };
+
+      // A lane asked for a secret and stopped: wait for it, then resume that lane's session.
+      const open = (await s.secrets.requests("open").catch(() => [])).filter((r) => r.run === d.id);
+      if (open.length) {
+        const names = [...new Set(open.map((r) => r.name))];
+        await update(d.id, (x) => {
+          x.state = "waiting-secrets";
+          x.waiting_on = { secrets: names };
+          x.pending = { step: step.file, session: null, message: null };
+          x.note = `waiting for secrets: ${names.join(", ")}`;
+          for (const n of names) if (!x.secrets.some((y) => y.name === n)) x.secrets.push({ name: n, scope: step.file, when: "mid-run" });
+        }, `${step.file} needs secrets: ${names.join(", ")}`);
+        await event(d, "secret", step.file, `waiting for secrets: ${names.join(", ")}`, { names });
+        return { kind: "stop" };
+      }
+
+      const broken = results.map((r, k) => ({ r, lane: todo[k].lane })).filter((x) => x.r.kind !== "ok");
+      const hard = broken.find((x) => x.r.kind === "error");
+      if (hard) { await needsYou(d, (hard.r as { why: string }).why); return { kind: "stop" }; }
+      if (broken.length) {
+        const why = broken.map((x) => (x.r as { why: string }).why).join("; ");
+        const spent = broken.every((x) => (now.attempts[`${step.file}#${now.iteration}#${x.lane.key}`] ?? 1) >= MAX_ATTEMPTS);
+        if (!spent) {
+          await update(d.id, () => {}, `${why}; trying again`);
+          await event(d, "status", step.file, `${why}; trying again`);
+          return { kind: "retry" };
+        }
+        await needsYou(d, why);
+        return { kind: "stop" };
+      }
+    }
+
+    // Every lane has a verdict: merge them into the review's own output.
+    const fin = (await mustRead(d.id)).lanes!.items;
+    const texts = await Promise.all(fin.map(async (l) => (l.output ? await readFile(join(dir, l.output), "utf8").catch(() => "") : "")));
+    const all = fin.every((l) => l.verdict === PASS);
+    const lines: string[] = ["## Summary", ""];
+    for (const l of fin) lines.push(`- ${l.title}: ${l.state === "skipped" ? `${PASS}, ${l.note}` : `${l.verdict} (${l.passed}/${l.total})${l.note ? `: ${l.note}` : ""}`} — ${l.output}`);
+    lines.push("", "## Verdict", "", `Verdict: ${all ? PASS : FAIL}`, "", "## Checks", "");
+    for (const t of texts) for (const c of sectionBody(t, "Checks").split("\n")) if (/^\s*[-*]\s+\[( |x|X)\]\s+\S/.test(c)) lines.push(c.trim());
+    lines.push("", "## Notes for the builder", "");
+    let notes = 0;
+    fin.forEach((l, k) => {
+      const n = sectionBody(texts[k], "Notes for the builder");
+      if (!n && !(l.note && l.state === "failed")) return;
+      notes++;
+      lines.push(`### ${l.title} (${l.output})`, "");
+      if (l.note && l.state === "failed") lines.push(`- ${l.note}`, "");
+      if (n) lines.push(n, "");
+    });
+    if (!notes) lines.push("None.", "");
+    const merged = lines.join("\n");
+    await writeFile(join(dir, writes), merged, "utf8");
+    await ctx.conn.writeFile(`${outDir}/${writes}`, merged);
+    const v = await scoreReview(d, ctx, step, merged, writes, all ? PASS : FAIL);
+    return finishVerdict(await mustRead(d.id), step, v ?? FAIL, writes);
   }
 
   // ---------- merge ----------
@@ -742,22 +975,34 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
    * to kill (stopProc is a no-op without a `procs` entry), so re-read the run and stop it here.
    */
   function track(id: string, p: Proc): void {
-    procs.set(id, p);
+    let set = procs.get(id);
+    if (!set) procs.set(id, (set = new Set()));
+    set.add(p);
     void store.read(id).then((r) => {
       const st = r?.doc.state;
-      if (st === "running" || procs.get(id) !== p) return;
+      if (st === "running" || !procs.get(id)?.has(p)) return;
       void stopProc(id, st === "cancelled" ? "cancel" : "pause");
     }).catch(() => {});
   }
 
+  function untrack(id: string, p: Proc | null): void {
+    const set = procs.get(id);
+    if (!set) return;
+    if (p) set.delete(p);
+    if (!set.size) procs.delete(id);
+  }
+
+  /** Stops every process of the run (all its review lanes at once). */
   async function stopProc(id: string, why: "pause" | "cancel" | "message"): Promise<void> {
-    const p = procs.get(id);
-    if (!p) return;
+    const set = procs.get(id);
+    if (!set?.size) return;
     interrupts.set(id, why);
-    p.kill("SIGTERM");
-    const killer = setTimeout(() => p.kill("SIGKILL"), 5000);
-    await p.exited.catch(() => 0);
-    clearTimeout(killer);
+    await Promise.all([...set].map(async (p) => {
+      p.kill("SIGTERM");
+      const killer = setTimeout(() => p.kill("SIGKILL"), 5000);
+      await p.exited.catch(() => 0);
+      clearTimeout(killer);
+    }));
   }
 
   /** The agent step a human message goes to: the step in flight, else the current/last agent step. */
@@ -859,7 +1104,9 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         else state = "waiting";
         let summary: string[] = [];
         if (last?.output) { try { summary = summaryBullets(await readFile(join(dir, last.output), "utf8")); } catch { /* missing */ } }
-        return { file, kind, state, verdict: last?.verdict ?? null, iterations: hist.length, output: last?.output ?? null, summary };
+        const row: RunStepStatus = { file, kind, state, verdict: last?.verdict ?? null, iterations: hist.length, output: last?.output ?? null, summary };
+        if (d.lanes?.step === file) row.lanes = d.lanes.items.map(({ session: _s, ...l }) => l);
+        return row;
       };
       for (const st of steps) stepRows.push(await rowFor(st.file, st.kind, st));
       for (const h of d.history) if (!known.has(h.step)) { known.add(h.step); stepRows.push(await rowFor(h.step, "agent", null)); }

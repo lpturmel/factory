@@ -73,7 +73,7 @@ export interface Rig {
   cleanup(): void;
 }
 
-export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<ProjectSettings>; engine?: EngineOptions; verify?: string[] } = {}): Rig {
+export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<ProjectSettings>; engine?: EngineOptions; verify?: string[]; verifyText?: string } = {}): Rig {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "factory-engine-")));
   const home = join(root, "home");
   const repo = join(root, "repo");
@@ -81,7 +81,7 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
   mkdirSync(join(repo, ".factory", "backlog"), { recursive: true });
   for (const [f, text] of Object.entries(o.steps ?? DEFAULT_STEPS)) writeFileSync(join(repo, ".factory", "steps", f), text);
   writeFileSync(join(repo, ".factory", ".gitignore"), "worktrees/\nrun/\n");
-  writeFileSync(join(repo, ".factory", "verify.md"), (o.verify ?? ["Checks pass", "Docs updated"]).map((x) => `- [ ] ${x}`).join("\n") + "\n");
+  writeFileSync(join(repo, ".factory", "verify.md"), o.verifyText ?? (o.verify ?? ["Checks pass", "Docs updated"]).map((x) => `- [ ] ${x}`).join("\n") + "\n");
   writeFileSync(join(repo, "README.md"), "hello\n");
   sh(repo, "git", "init", "-q", "-b", "main");
   sh(repo, "git", "add", "-A");

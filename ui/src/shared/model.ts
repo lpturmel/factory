@@ -190,6 +190,20 @@ export interface RunStepStatus {
   iterations: number;           // how many times it ran
   output: string | null;        // latest output file name
   summary: string[];            // "## Summary" bullets of the latest output
+  /** Review lanes of a review step (one fresh session per `##` section of verify.md), latest iteration. */
+  lanes?: LaneStatus[];
+}
+
+export interface LaneStatus {
+  key: string;                  // "security"
+  title: string;                // "Security"
+  state: "waiting" | "running" | "done" | "failed" | "skipped" | "invalid";
+  verdict: string | null;
+  output: string | null;        // "review-2-security.md"
+  passed: number;
+  total: number;
+  runner: Runner | null;        // the lane's own runner, when verify.md sets one
+  note: string | null;          // why it failed or was skipped
 }
 
 export interface RunDetail {

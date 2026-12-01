@@ -31,6 +31,8 @@ export interface PromptInput {
   verifyText?: string | null;
   doneWhen?: string[];
   earlier: string[];            // file names already in the out dir
+  /** One review lane of a review step: `verifyText` is the lane's text and `checklist` its items. */
+  lane?: { title: string; index: number; total: number; others: string[] } | null;
   skills: { name: string; body: string }[];
 }
 
@@ -59,7 +61,22 @@ export function buildPrompt(p: PromptInput): string {
     "</task>",
     "",
   );
-  if (p.checklist) {
+  if (p.checklist && p.lane) {
+    const { lane } = p;
+    lines.push("## Checklist to verify", "");
+    lines.push(
+      `Review lane: **${lane.title}** (${lane.index} of ${lane.total}).` +
+        (lane.others.length ? ` Other fresh sessions review the other lanes (${lane.others.join(", ")}) at the same time, in this same worktree: check only this lane's items, and leave the rest to them.` : ""),
+      "",
+    );
+    if (p.verifyText && p.verifyText.trim()) {
+      lines.push("The project's `.factory/verify.md`, as it applies to this lane (its guidance tells you how to judge each item):", "");
+      lines.push("<verify-md>", p.verifyText.trim(), "</verify-md>", "");
+    }
+    lines.push("Your items: one `## Checks` line for each, in this order, and no others:", "");
+    for (const c of p.checklist) lines.push(`- [ ] ${c}`);
+    lines.push("");
+  } else if (p.checklist) {
     lines.push("## Checklist to verify", "");
     if (p.verifyText && p.verifyText.trim()) {
       // The whole file, not just its items: the text around them is the project's instructions for judging them.

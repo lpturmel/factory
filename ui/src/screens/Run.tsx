@@ -2,7 +2,7 @@
 // "Done when" checklist with iteration chips, secrets used, and step output files.
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { useParams } from "@solidjs/router";
-import type { RunDetail, RunEvent, RunStepStatus } from "../shared/model.ts";
+import type { LaneStatus, RunDetail, RunEvent, RunStepStatus } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { ApiError, type RunAction, api, errorText } from "../data/api.ts";
@@ -233,16 +233,45 @@ function StepTile(props: { step: RunStepStatus; current: boolean; runState: stri
   };
   const tone = () => (props.step.state === "done" ? (props.step.verdict && /fail|changes/i.test(props.step.verdict) ? "warn" : "ok") : props.step.state === "running" ? "run" : props.step.state === "failed" ? "attn" : props.current ? "warn" : "todo");
   return (
-    <li class={["step-tile", tone(), { current: props.current }]} aria-current={props.current ? "step" : undefined}>
+    <li class={["step-tile", tone(), { current: props.current, "has-lanes": !!props.step.lanes?.length }]} aria-current={props.current ? "step" : undefined}>
       <span class={["step-bar", tone()]} />
       <span class="mono step-file">{props.step.file}</span>
       <span class={["step-state", tone()]}>{label()}</span>
       <Show when={props.step.output}>
         <button type="button" class="linkish small" onClick={() => props.onOpen(props.step.output!)}>{props.step.output}</button>
       </Show>
-      <Show when={props.step.summary.length}>
-        <ul class="step-sum">{<For each={props.step.summary.slice(0, 2)}>{(l) => <li>{l}</li>}</For>}</ul>
+      <Show when={props.step.lanes?.length} fallback={
+        <Show when={props.step.summary.length}>
+          <ul class="step-sum">{<For each={props.step.summary.slice(0, 2)}>{(l) => <li>{l}</li>}</For>}</ul>
+        </Show>
+      }>
+        <ul class="lanes" aria-label="Review lanes">
+          <For each={props.step.lanes!} keyed={(l) => l.key}>{(l) => <LaneRow lane={l()} onOpen={props.onOpen} />}</For>
+        </ul>
       </Show>
+    </li>
+  );
+}
+
+/** One review lane of a review step: a fresh session per `##` section of verify.md. */
+function LaneRow(props: { lane: LaneStatus; onOpen: (f: string) => void }) {
+  const l = () => props.lane;
+  const tone = () => ({ done: "ok", skipped: "ok", running: "run", failed: "warn", invalid: "attn", waiting: "" } as const)[l().state];
+  const label = () => {
+    const x = l();
+    if (x.state === "running") return "reviewing";
+    if (x.state === "waiting") return "waiting";
+    if (x.state === "skipped") return "n/a";
+    if (x.state === "invalid") return "no verdict";
+    return `${(x.verdict ?? x.state).toLowerCase()} ${x.passed}/${x.total}`;
+  };
+  return (
+    <li class="lane" title={[l().note, l().runner ? shortRunner(l().runner!) : null].filter(Boolean).join(" · ") || undefined}>
+      <span class={["dot", tone()]} aria-hidden="true" />
+      <Show when={l().output} fallback={<span class="lane-name">{l().title}</span>}>
+        <button type="button" class="linkish lane-name" onClick={() => props.onOpen(l().output!)}>{l().title}</button>
+      </Show>
+      <span class={["lane-state", tone()]}>{label()}</span>
     </li>
   );
 }

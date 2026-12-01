@@ -1,5 +1,5 @@
 // A fake harness CLI for engine tests. Prints canned Claude-style stream-json and does what the
-// plan says for the current step (env FACTORY_STEP): write the output file, commit, ask for a
+// plan says for the current step (env FACTORY_STEP, or `<step>#<lane>` for a review lane): write the output file, commit, ask for a
 // secret, sleep, or fail. Usage: bun fake-agent.ts <plan.json> [--resume <session>] [--read-only] -- <prompt>
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -35,13 +35,15 @@ const ri = args.indexOf("--resume");
 const resume = ri >= 0 && ri < (dash >= 0 ? dash : args.length) ? args[ri + 1] : null;
 const readOnly = args.includes("--read-only");
 const plan = JSON.parse(readFileSync(planPath, "utf8")) as FakePlan;
-const step = readOnly ? "preflight" : (process.env.FACTORY_STEP ?? "unknown");
+const lane = process.env.FACTORY_REVIEW_LANE;
+const step = readOnly ? "preflight" : `${process.env.FACTORY_STEP ?? "unknown"}${lane ? `#${lane}` : ""}`;
 
-const countsPath = join(dir, "counts.json");
-const counts = existsSync(countsPath) ? JSON.parse(readFileSync(countsPath, "utf8")) as Record<string, number> : {};
-const n = counts[step] ?? 0;
-counts[step] = n + 1;
-writeFileSync(countsPath, JSON.stringify(counts));
+// One state file per step key: review lanes run at the same time and must not race on a shared file.
+const stateDir = join(dir, "state");
+mkdirSync(stateDir, { recursive: true });
+const stateFile = (kind: string) => join(stateDir, `${kind}-${encodeURIComponent(step)}`);
+const n = existsSync(stateFile("count")) ? Number(readFileSync(stateFile("count"), "utf8")) : 0;
+writeFileSync(stateFile("count"), String(n + 1));
 const list = (step === "preflight" ? plan.preflight : plan.steps[step]) ?? [{}];
 const act: FakeAction = list[Math.min(n, list.length - 1)] ?? {};
 
@@ -54,10 +56,9 @@ appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({
 }) + "\n");
 
 // A resumed turn gets only a message; remember each step's Write: path from its first prompt.
-const wpath = join(dir, "writes.json");
-const known = existsSync(wpath) ? JSON.parse(readFileSync(wpath, "utf8")) as Record<string, string> : {};
-const writes = /^Write: (.+)$/m.exec(prompt)?.[1] ?? known[step];
-if (writes) { known[step] = writes; writeFileSync(wpath, JSON.stringify(known)); }
+const known = existsSync(stateFile("writes")) ? readFileSync(stateFile("writes"), "utf8") : undefined;
+const writes = /^Write: (.+)$/m.exec(prompt)?.[1] ?? known;
+if (writes) writeFileSync(stateFile("writes"), writes);
 
 const out = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 const say = (text: string) => out({ type: "assistant", message: { content: [{ type: "text", text }] } });
