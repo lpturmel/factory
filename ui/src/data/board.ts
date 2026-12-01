@@ -1,7 +1,7 @@
 // Pure board logic: columns, filter, moves (drag, keyboard) and card progress. No DOM, no Solid.
-import type { RunSummary, Step, Task, TaskStatus } from "../shared/model.ts";
+import type { ProjectSettings, RunSummary, Step, Task, TaskStatus } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES, TASK_STATUSES } from "../shared/model.ts";
-import { clip } from "./format.ts";
+import { clip, safeUrl } from "./format.ts";
 
 export type BoardFilter = "all" | "task" | "goal";
 export const BOARD_FILTERS: { key: BoardFilter; label: string }[] = [
@@ -204,4 +204,15 @@ export function attention(r: RunSummary | null | undefined): Attention | null {
   }
   const headline = note ? noteHeadline(note) : "Needs you";
   return { headline, detail: detailOf(headline), action: "resume" };
+}
+
+/** What the run page's "Pull request" panel shows: the PR link once the run has one, else a note on when it will. */
+export type PrPanel = { url: string; number: number } | { note: string };
+
+export function prPanel(r: RunSummary, merge: ProjectSettings["merge"] | undefined): PrPanel {
+  const url = safeUrl(r.pr?.url);
+  if (r.pr && url) return { url, number: r.pr.number };
+  if ((merge ?? "pr") === "local") return { note: "This project merges locally; no pull request." };
+  if (r.state === "failed" || r.state === "cancelled") return { note: "No pull request was opened." };
+  return { note: "Opens when the run reaches merge." };
 }
