@@ -65,6 +65,14 @@ Open http://127.0.0.1:4317. `bun run dev` runs the server and a Vite dev
 server with hot reload. Add `?mock` to the URL to explore the UI with fake
 data. To keep it running at login: `bun run login:install`.
 
+Installed that way, it also keeps itself current: about once a minute it
+fetches this checkout's upstream, and after a merge it fast-forwards, rebuilds
+and restarts. It waits for running runs to finish, and leaves the checkout
+alone while you have uncommitted changes or local commits there. A failed
+build rolls back and keeps the running version. Install with
+`FACTORY_AUTO_UPDATE=0` to turn it off. The log is
+`~/Library/Logs/factory-dashboard.log`.
+
 State lives in `~/.factory` (override with `FACTORY_HOME`), all markdown.
 
 ## Layout

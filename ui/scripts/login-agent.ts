@@ -6,7 +6,10 @@
 //
 // The agent runs `bun server/main.ts` from this folder, which serves the built app
 // and the API on http://127.0.0.1:$FACTORY_PORT (default 4317). It restarts
-// if it crashes. Re-run `login:install` after pulling changes, to rebuild and restart.
+// if it crashes. It also keeps itself current: about once a minute it fetches this checkout's
+// upstream and, after a merge, fast-forwards, rebuilds and restarts (server/update/index.ts).
+// It leaves the checkout alone while it has uncommitted changes or local commits, and waits for
+// running runs to finish. Install with FACTORY_AUTO_UPDATE=0 to turn that off.
 // FACTORY_HOME, FACTORY_PORT and FACTORY_AGENT_PORT, if set when you install, are baked into the agent.
 // (Agents reach the server on FACTORY_AGENT_PORT, default FACTORY_PORT + 1.)
 // The working directory is "/" on purpose: under launchd, a process whose cwd is inside
@@ -36,6 +39,7 @@ function plist(): string {
   ].filter((d) => d.startsWith("/"));
   const env: Record<string, string> = {
     FACTORY_PORT: port,
+    FACTORY_AUTO_UPDATE: process.env.FACTORY_AUTO_UPDATE === "0" ? "0" : "1",
     PATH: [...new Set(dirs)].join(":"),
   };
   if (process.env.FACTORY_HOME) env.FACTORY_HOME = process.env.FACTORY_HOME;

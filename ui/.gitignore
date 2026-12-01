@@ -1,3 +1,5 @@
 node_modules/
 dist/
 .demo/
+dist.next/
+dist.old/
