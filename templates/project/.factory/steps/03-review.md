@@ -4,7 +4,7 @@ role: reviewer
 runner: inherit
 writes: review-{iteration}.md
 verdict: [PASS, FAIL]
-on_fail: 03-build.md
+on_fail: 02-build.md
 skill: factory-verification
 ---
 
@@ -14,7 +14,7 @@ Walk every item in the checklist in this prompt (the project's `verify.md`
 with its guidance, then the task's `## Done when`), following the
 `factory-verification` skill.
 
-Read `spec.md` (or `intake.md` and the task for a goal run) and the latest
+Read `spec.md` and the latest
 `build-<n>.md` from the output dir for context, then the diff yourself:
 
 ```sh

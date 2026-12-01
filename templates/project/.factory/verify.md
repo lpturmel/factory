@@ -1,6 +1,6 @@
 # Done when
 
-The review step (`04-review.md`) walks this file on every run, as a fresh
+The review step (`03-review.md`) walks this file on every run, as a fresh
 reviewer, plus a goal task's own `## Done when`. Every `- [ ]` line is one
 item to check with evidence; the text under an item is how to judge it. An
 item that only applies to some changes says when; if it doesn't apply, check
@@ -20,7 +20,7 @@ when it applies and what to look for.
 
 ## Review
 
-- [ ] Scope: the change does what the task (or the accepted scope in `intake.md` and `spec.md`) asks, and nothing outside it
+- [ ] Scope: the change does what the task (as scoped in `spec.md`) asks, and nothing outside it
 - [ ] Code review: no blocking findings on correctness and maintainability
   - logic errors, unhandled errors and edge cases on the changed paths
   - broken contracts between modules (callers, types, formats the change affects)

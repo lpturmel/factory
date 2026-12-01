@@ -31,7 +31,7 @@ to look for.
   and doesn't apply to this one is checked with `n/a` and the changed paths
   that show it, e.g. `- [x] Security (…) — n/a: the diff only touches
   web/src/pricing/*.tsx copy`. Decide from the diff (`git diff --stat`), not
-  from the build file. If `intake.md` or `spec.md` names the area as touched,
+  from the build file. If `spec.md` names the area as touched,
   it applies: no n/a.
 - A review item means reading the changed code critically, point by point
   as its guidance lists. Its evidence names every point you checked and what

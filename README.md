@@ -23,7 +23,7 @@ project, Pipeline).
 - **Board** per project: ideas, backlog, doing, review, done. Drag cards; live
   runs animate on their card.
 - **Steps as markdown.** `.factory/steps/NN-name.md` defines the pipeline
-  (intake, spec, build, review, approve by default). Each step's front
+  (spec, build, review, approve by default). Each step's front
   matter sets its kind, runner, output file, verdicts and where to loop on
   failure; its body is the instruction.
 - **One fresh review, defined per project.** There are no reviewer agents to
