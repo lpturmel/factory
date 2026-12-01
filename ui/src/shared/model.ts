@@ -49,6 +49,8 @@ export interface ProjectSettings {
   goal_max_iterations: number;
   preflight: "agent" | "declared";
   secrets: string[];
+  /** Extra CLI args per harness, appended to every turn's command line. */
+  harness_args?: Partial<Record<HarnessId, string[]>>;
 }
 
 export interface Project {

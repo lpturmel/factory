@@ -1,0 +1,1044 @@
+// EngineService: preflight, a worktree per run, the step loop (verdicts, on_fail loops, goal loop),
+// human steps, mid-run secrets, merge, and run control. Runs live in $FACTORY_HOME/runs (see store.ts).
+//
+// Every run is driven by one async `drive` loop in this process. The loop re-reads run.md before each
+// unit of work, so control calls (pause, cancel, message, approve) only change run.md, kill the harness
+// process if one is running, and let the loop (or the scheduler) pick it up.
+import { randomBytes } from "node:crypto";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type {
+  CheckItem, DispatchRequest, HarnessId, PreflightResult, Project, ProjectSettings, Runner, RunDetail, RunEvent,
+  RunEventKind, RunState, RunStepStatus, RunSummary, Step, Task, TaskStatus,
+} from "../../src/shared/model.ts";
+import { ACTIVE_RUN_STATES, EFFORTS, formatRunner, HARNESS_IDS, parseRunner } from "../../src/shared/model.ts";
+import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
+import { nowIso, parseMd } from "../core/md.ts";
+import type { EngineService, HarnessEvent, HostConn, Proc, Services, TurnSpec } from "../core/services.ts";
+import { addWorktree, commitsAhead, mergeLocal, mergePr, removeWorktree } from "./git.ts";
+import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets } from "./parse.ts";
+import { buildPrompt, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
+import { RunStore, summarize, type RunDoc } from "./store.ts";
+import { runTurn } from "./turn.ts";
+
+export interface EngineOptions {
+  /** Runs in state `running` per project; the rest wait in `queued`. */
+  maxActivePerProject?: number;
+  turnTimeoutMs?: number;
+  preflightTimeoutMs?: number;
+  scriptTimeoutMs?: number;
+  /** Tries per output file before the run goes to needs-you. */
+  maxAttempts?: number;
+}
+
+export interface Engine extends EngineService {
+  /** Resolves once no run is being driven (tests). */
+  idle(): Promise<void>;
+}
+
+interface Ctx {
+  project: Project;
+  settings: ProjectSettings;
+  steps: Step[];
+  task: Task | null;
+  conn: HostConn;
+  harnessArgs: Partial<Record<HarnessId, string[]>>;
+}
+
+type Outcome =
+  | { kind: "next" }
+  | { kind: "goto"; target: string; why: string }
+  | { kind: "retry" }
+  | { kind: "stop" };
+
+const TERMINAL: RunState[] = ["done", "failed", "cancelled"];
+const applies = (step: Step, kind: "task" | "goal") => !step.when || step.when === "always" || step.when === kind;
+
+export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
+  const store = new RunStore(s.paths.runs);
+  const MAX_ACTIVE = opts.maxActivePerProject ?? 2;
+  const TURN_TIMEOUT = opts.turnTimeoutMs ?? 2 * 60 * 60_000;
+  const PREFLIGHT_TIMEOUT = opts.preflightTimeoutMs ?? 5 * 60_000;
+  const SCRIPT_TIMEOUT = opts.scriptTimeoutMs ?? 30 * 60_000;
+  const MAX_ATTEMPTS = opts.maxAttempts ?? 2;
+
+  const driving = new Map<string, Promise<void>>();
+  const procs = new Map<string, Proc>();
+  const interrupts = new Map<string, "pause" | "cancel" | "message">();
+  const redactors = new Map<string, (t: string) => string>();
+  const tokens = new Map<string, string>();   // run token → run id
+
+  // ---------- small helpers ----------
+
+  const emitRun = (d: RunDoc) => s.bus.emit({ type: "run", run: d.id, project: d.project });
+
+  async function update(id: string, fn: (d: RunDoc) => void, log?: string): Promise<RunDoc> {
+    const d = await store.update(id, fn, log);
+    emitRun(d);
+    return d;
+  }
+
+  async function mustRead(id: string): Promise<RunDoc> {
+    const r = await store.read(id);
+    if (!r) throw notFound(`no run ${id}`);
+    if (r.doc.token) tokens.set(r.doc.token, r.doc.id);
+    return r.doc;
+  }
+
+  async function refreshRedactor(project: string): Promise<(t: string) => string> {
+    try {
+      const fn = await s.secrets.redactor(project);
+      redactors.set(project, fn);
+      return fn;
+    } catch { return redactors.get(project) ?? ((t) => t); }
+  }
+
+  function redactDeep(v: unknown, r: (t: string) => string): unknown {
+    if (typeof v === "string") return r(v);
+    if (Array.isArray(v)) return v.map((x) => redactDeep(x, r));
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, r)]));
+    return v;
+  }
+
+  async function event(d: Pick<RunDoc, "id" | "project">, kind: RunEventKind, step: string | null, text: string, data?: Record<string, unknown>): Promise<void> {
+    const r = redactors.get(d.project) ?? await refreshRedactor(d.project);
+    const ev: Omit<RunEvent, "seq"> = { at: nowIso(), kind, step, text: r(text) };
+    if (data) ev.data = redactDeep(data, r) as Record<string, unknown>;
+    try {
+      const full = await store.appendEvent(d.id, ev);
+      s.bus.emit({ type: "run-event", run: d.id, event: full });
+    } catch (e) { console.error(`[engine] ${d.id}: event:`, e); }
+  }
+
+  async function moveCard(project: string, task: string, status: TaskStatus): Promise<void> {
+    try { await s.tasks.patch(project, task, { status }); } catch (e) { console.warn(`[engine] move ${project}/${task} → ${status}:`, (e as Error).message); }
+  }
+
+  async function runDir(id: string): Promise<string> {
+    const d = await store.find(id);
+    if (!d) throw notFound(`no run ${id}`);
+    return d;
+  }
+
+  const newId = (project: string) => {
+    const t = nowIso();
+    return `${project}-${t.slice(0, 10).replace(/-/g, "")}-${t.slice(11, 16).replace(":", "")}-${randomBytes(2).toString("hex")}`;
+  };
+
+  async function harnessArgs(slug: string, settings: ProjectSettings): Promise<Partial<Record<HarnessId, string[]>>> {
+    let raw: unknown = settings.harness_args;
+    if (raw === undefined) {
+      try { raw = parseMd(await s.projects.readFactoryFile(slug, "project.md")).data.harness_args; } catch { raw = undefined; }
+    }
+    const out: Partial<Record<HarnessId, string[]>> = {};
+    if (raw && typeof raw === "object") {
+      for (const id of HARNESS_IDS) {
+        const v = (raw as Record<string, unknown>)[id];
+        if (Array.isArray(v) && v.every((x) => typeof x === "string")) out[id] = v as string[];
+      }
+    }
+    return out;
+  }
+
+  async function loadCtx(project: string, task: string, host?: string): Promise<Ctx> {
+    const p = await s.projects.require(project);
+    const [settings, steps, t] = await Promise.all([s.projects.settings(project), s.projects.steps(project), s.tasks.get(project, task)]);
+    const conn = await s.hosts.connect(host ?? p.host);
+    return { project: p, settings, steps, task: t, conn, harnessArgs: await harnessArgs(project, settings) };
+  }
+
+  async function taskText(ctx: Ctx, slug: string): Promise<string> {
+    try {
+      const raw = await s.projects.readFactoryFile(ctx.project.slug, `backlog/${slug}.md`);
+      if (raw.trim()) return raw;
+    } catch { /* fall back to the card */ }
+    return ctx.task ? `# ${ctx.task.title}\n\n${ctx.task.body}` : `# ${slug}`;
+  }
+
+  function stepRunner(step: Step, d: RunDoc): Runner {
+    if (step.runner !== "inherit" && step.runner) return step.runner;
+    return parseRunner(d.runner) ?? { harness: "claude-code", model: "default", effort: "high" };
+  }
+
+  function declaredSecrets(ctx: Ctx): { name: string; source: "project" | "step" | "task"; why: string }[] {
+    const out: { name: string; source: "project" | "step" | "task"; why: string }[] = [];
+    const seen = new Set<string>();
+    const add = (name: string, source: "project" | "step" | "task", why: string) => {
+      if (seen.has(name)) return;
+      seen.add(name);
+      out.push({ name, source, why });
+    };
+    for (const n of ctx.settings.secrets ?? []) add(n, "project", "declared in .factory/project.md");
+    for (const st of ctx.steps) for (const n of st.secrets ?? []) add(n, "step", `declared by step ${st.file}`);
+    for (const n of ctx.task?.secrets ?? []) add(n, "task", "declared on the task");
+    return out;
+  }
+
+  async function runEnv(d: RunDoc, ctx: Ctx, extra: Record<string, string> = {}): Promise<Record<string, string>> {
+    const granted = (await s.secrets.requests("granted").catch(() => [])).filter((r) => r.run === d.id).map((r) => r.name);
+    const names = [...new Set([...declaredSecrets(ctx).map((x) => x.name), ...d.agent_secrets, ...granted])];
+    const values = names.length ? await s.secrets.resolve(d.project, names, `run:${d.id}`).catch(() => ({})) : {};
+    const env: Record<string, string> = {
+      ...values,
+      FACTORY_URL: ctx.conn.serverUrl(s.port),
+      FACTORY_RUN_TOKEN: d.token,
+      FACTORY_RUN_ID: d.id,
+      FACTORY_PROJECT: d.project,
+      FACTORY_PROJECT_ROOT: ctx.project.path,
+      FACTORY_OUT_DIR: `${d.worktree}/.factory/run`,
+      ...extra,
+    };
+    if (ctx.conn.host.kind === "local") env.PATH = `${dirname(s.paths.cli)}:${process.env.PATH ?? "/usr/bin:/bin"}`;
+    return env;
+  }
+
+  // ---------- scheduling ----------
+
+  let schedChain: Promise<void> = Promise.resolve();
+  function schedule(): Promise<void> {
+    schedChain = schedChain.catch(() => {}).then(doSchedule).catch((e) => console.error("[engine] schedule:", e));
+    return schedChain;
+  }
+
+  async function allDocs(project?: string): Promise<RunDoc[]> {
+    const out: RunDoc[] = [];
+    for (const id of await store.ids(project)) {
+      const r = await store.read(id).catch(() => null);
+      if (r) { out.push(r.doc); if (r.doc.token) tokens.set(r.doc.token, r.doc.id); }
+    }
+    return out;
+  }
+
+  async function doSchedule(): Promise<void> {
+    const docs = await allDocs();
+    const running = new Map<string, number>();
+    for (const d of docs) {
+      if (d.state !== "running") continue;
+      running.set(d.project, (running.get(d.project) ?? 0) + 1);
+      if (!driving.has(d.id)) kick(d.id);   // a run left running without a driver (e.g. woken mid-exit)
+    }
+    const queued = docs.filter((d) => d.state === "queued").sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.id.localeCompare(b.id));
+    for (const d of queued) {
+      const n = running.get(d.project) ?? 0;
+      if (n >= MAX_ACTIVE) continue;
+      running.set(d.project, n + 1);
+      await update(d.id, (x) => { x.state = "running"; x.note = x.note || "running"; });
+      kick(d.id);
+    }
+  }
+
+  function kick(id: string): void {
+    if (driving.has(id)) return;
+    const p = drive(id)
+      .catch(async (e) => {
+        console.error(`[engine] ${id}:`, e);
+        await update(id, (d) => { d.state = "failed"; d.finished_at = nowIso(); d.note = `engine error: ${(e as Error).message}`.slice(0, 300); d.active = null; }, `engine error: ${(e as Error).message}`).catch(() => {});
+      })
+      .finally(() => { driving.delete(id); void schedule(); });
+    driving.set(id, p);
+  }
+
+  /** Make a stopped run want to run again; the scheduler starts it when its project has a free slot. */
+  async function wake(id: string, fn: (d: RunDoc) => void, log: string): Promise<RunDoc> {
+    const d = await update(id, (x) => { fn(x); x.state = "queued"; x.waiting_on = null; x.finished_at = null; }, log);
+    await schedule();
+    return (await store.read(id))?.doc ?? d;
+  }
+
+  // ---------- the drive loop ----------
+
+  async function drive(id: string): Promise<void> {
+    for (;;) {
+      const r = await store.read(id);
+      if (!r || r.doc.state !== "running") return;
+      const d = r.doc;
+      let ctx: Ctx;
+      try { ctx = await loadCtx(d.project, d.task, d.host); } catch (e) {
+        await needsYou(d, `cannot load project: ${(e as Error).message}`);
+        return;
+      }
+      if (d.phase === "preflight") await phasePreflight(d, ctx);
+      else if (d.phase === "steps") await phaseSteps(d, ctx);
+      else if (d.phase === "merge") await phaseMerge(d, ctx);
+      else return;
+    }
+  }
+
+  async function needsYou(d: RunDoc, note: string, fn?: (x: RunDoc) => void): Promise<void> {
+    await update(d.id, (x) => { x.state = "needs-you"; x.note = note.slice(0, 500); x.active = null; fn?.(x); }, `needs you: ${note}`);
+    await event(d, "status", d.step, `needs you: ${note}`);
+  }
+
+  // ---------- preflight ----------
+
+  async function computePreflight(ctx: Ctx, req: { runner: Runner; taskSlug: string }, agent: boolean, hooks?: { runId: string }): Promise<{ result: PreflightResult; agentNames: string[] }> {
+    const entries: PreflightResult["secrets"] = [];
+    for (const x of declaredSecrets(ctx)) entries.push({ name: x.name, why: x.why, source: x.source, status: "missing" });
+    let note: string | null = null;
+    const agentNames: string[] = [];
+    if (agent) {
+      const spec: TurnSpec = {
+        runner: req.runner,
+        prompt: PREFLIGHT_PROMPT(await taskText(ctx, req.taskSlug), entries.map((e) => e.name)),
+        cwd: ctx.project.path,
+        readOnly: true,
+        extraArgs: ctx.harnessArgs[req.runner.harness],
+      };
+      try {
+        const harness = s.harnesses.get(req.runner.harness);
+        const res = await runTurn(ctx.conn, harness, spec, {
+          timeoutMs: PREFLIGHT_TIMEOUT,
+          onSpawn: (p) => { if (hooks) procs.set(hooks.runId, p); },
+          onEvent: hooks ? (ev) => onHarnessEvent(hooks.runId, ctx.project.slug, "preflight", req.runner.harness, ev) : undefined,
+        });
+        if (hooks) procs.delete(hooks.runId);
+        if (res.code !== 0) note = `preflight agent exited ${res.code}${res.stderr.length ? ": " + res.stderr.slice(-3).join(" ").slice(0, 300) : ""}`;
+        for (const sl of secretLines(res.texts.join("\n"))) {
+          if (entries.some((e) => e.name === sl.name)) continue;
+          entries.push({ name: sl.name, why: sl.why || "the preflight agent asked for it", source: "agent", status: "missing" });
+          agentNames.push(sl.name);
+        }
+      } catch (e) {
+        note = `preflight agent failed: ${(e as Error).message}`;
+      }
+    }
+    for (const e of entries) e.status = await s.secrets.status(e.name, ctx.project.slug).catch(() => "missing" as const);
+    return { result: { secrets: entries, ready: entries.every((e) => e.status === "granted"), note }, agentNames };
+  }
+
+  async function phasePreflight(d: RunDoc, ctx: Ctx): Promise<void> {
+    const runner = parseRunner(d.runner)!;
+    const agent = ctx.settings.preflight === "agent" && !d.agent_secrets_checked;
+    if (agent) await event(d, "step", "preflight", "preflight: asking the agent which secrets the task needs");
+    const { result, agentNames } = await computePreflight(ctx, { runner, taskSlug: d.task }, agent, { runId: d.id });
+    const now = await mustRead(d.id);
+    if (now.state !== "running") return;   // paused or cancelled during the agent turn
+    const missing = result.secrets.filter((x) => x.status !== "granted");
+    await update(d.id, (x) => {
+      x.agent_secrets_checked = true;
+      x.agent_secrets = [...new Set([...x.agent_secrets, ...agentNames])];
+      for (const e of result.secrets) if (!x.secrets.some((y) => y.name === e.name)) x.secrets.push({ name: e.name, scope: e.source, when: "preflight" });
+    }, result.note ?? undefined);
+    if (missing.length) {
+      for (const m of missing) {
+        try { await s.secrets.request({ name: m.name, project: d.project, run: d.id, task: d.task, harness: runner.harness, why: m.why }); } catch (e) {
+          console.warn(`[engine] ${d.id}: secret request ${m.name}:`, (e as Error).message);
+        }
+      }
+      const names = missing.map((m) => m.name);
+      await update(d.id, (x) => { x.state = "waiting-secrets"; x.waiting_on = { secrets: names }; x.note = `waiting for secrets: ${names.join(", ")}`; }, `waiting for secrets: ${names.join(", ")}`);
+      await event(d, "secret", "preflight", `waiting for secrets: ${names.join(", ")}`, { names });
+      return;
+    }
+    await update(d.id, (x) => { x.phase = "steps"; x.note = "preflight ok"; }, `preflight ok${result.secrets.length ? ` (${result.secrets.map((e) => e.name).join(", ")})` : ""}`);
+  }
+
+  // ---------- steps ----------
+
+  async function phaseSteps(d: RunDoc, ctx: Ctx): Promise<void> {
+    if (!d.worktree) {
+      const base = d.base_branch ?? ctx.settings.base_branch ?? "main";
+      try {
+        const wt = await addWorktree(ctx.conn, ctx.project.path, d.id, base);
+        await update(d.id, (x) => { x.worktree = wt.worktree; x.branch = wt.branch; x.base_branch = base; }, `worktree ${wt.worktree} on ${wt.branch} from ${base}`);
+        await event(d, "status", null, `worktree ready: ${wt.branch}`);
+      } catch (e) {
+        await needsYou(d, `could not create the worktree: ${(e as Error).message}`);
+      }
+      return;
+    }
+    if (d.budget_usd != null && d.cost_usd >= d.budget_usd) {
+      await needsYou(d, `budget of $${d.budget_usd} reached ($${d.cost_usd.toFixed(2)} spent); resume to continue without a budget`);
+      return;
+    }
+    const steps = ctx.steps;
+    let idx = d.step ? steps.findIndex((x) => x.file === d.step) : 0;
+    if (d.step && idx < 0) { await needsYou(d, `step ${d.step} no longer exists in .factory/steps`); return; }
+    const skipped: string[] = [];
+    while (idx < steps.length && !applies(steps[idx], d.kind)) { skipped.push(steps[idx].file); idx++; }
+    if (idx >= steps.length) {
+      await update(d.id, (x) => { x.phase = "merge"; x.step = null; x.pending = null; }, "all steps done");
+      return;
+    }
+    const step = steps[idx];
+    if (d.step !== step.file) {
+      await update(d.id, (x) => { x.step = step.file; }, skipped.length ? `skipped ${skipped.join(", ")} (${d.kind} run)` : undefined);
+    }
+    const fresh = await mustRead(d.id);
+    if (fresh.state !== "running") return;
+    let out: Outcome;
+    try { out = await execStep(fresh, ctx, step); } catch (e) {
+      await needsYou(fresh, `${step.file}: ${(e as Error).message}`);
+      return;
+    }
+    await applyOutcome(fresh.id, steps, idx, out);
+  }
+
+  async function applyOutcome(id: string, steps: Step[], idx: number, out: Outcome): Promise<void> {
+    if (out.kind === "stop" || out.kind === "retry") return;
+    const d = await mustRead(id);
+    if (d.state !== "running") return;
+    if (out.kind === "next") {
+      const next = steps[idx + 1]?.file ?? null;
+      await update(id, (x) => { x.step = next; if (!next) { x.phase = "merge"; } });
+      return;
+    }
+    // goto: a failing verdict loops back to on_fail with the next iteration.
+    if (!steps.some((x) => x.file === out.target)) { await needsYou(d, `on_fail target ${out.target} does not exist`); return; }
+    if (d.iteration >= d.max_iterations) {
+      await needsYou(d, `out of iterations (${d.iteration}/${d.max_iterations}): ${out.why}`, (x) => { x.step = out.target; });
+      return;
+    }
+    await update(id, (x) => { x.iteration += 1; x.step = out.target; x.note = `iteration ${x.iteration}: ${out.why}`; }, `${out.why} → back to ${out.target}, iteration ${d.iteration + 1}`);
+    await event(d, "status", out.target, `iteration ${d.iteration + 1}: ${out.why}`);
+  }
+
+  async function execStep(d: RunDoc, ctx: Ctx, step: Step): Promise<Outcome> {
+    if (step.kind !== "agent" && d.pending) await update(d.id, (x) => { x.pending = null; });
+    if (step.kind === "human") return humanStep(d, ctx, step);
+    if (step.kind === "script") return scriptStep(d, ctx, step);
+    return agentStep(d, ctx, step);
+  }
+
+  async function humanStep(d: RunDoc, _ctx: Ctx, step: Step): Promise<Outcome> {
+    if (d.approved === step.file) {
+      await update(d.id, (x) => {
+        x.approved = null;
+        x.history.push({ step: step.file, iteration: x.iteration, verdict: "APPROVE", output: null, state: "done", at: nowIso() });
+      });
+      return { kind: "next" };
+    }
+    await update(d.id, (x) => { x.state = "needs-you"; x.waiting_on = { human: "approve" }; x.note = `waiting for your approval (${step.file})`; x.active = null; }, `waiting for approval at ${step.file}`);
+    await event(d, "step", step.file, `${step.file}: waiting for approve or reject`);
+    await moveCard(d.project, d.task, "review");
+    return { kind: "stop" };
+  }
+
+  /** What to do with a verdict from an output file. */
+  function verdictOutcome(step: Step, v: string): Outcome {
+    if (v === step.verdict[0]?.toUpperCase()) return { kind: "next" };
+    if (step.on_fail) return { kind: "goto", target: step.on_fail, why: `${step.file} said ${v}` };
+    return { kind: "goto", target: "", why: `${step.file} said ${v}` };
+  }
+
+  async function finishVerdict(d: RunDoc, step: Step, v: string, output: string): Promise<Outcome> {
+    const pass = v === step.verdict[0]?.toUpperCase();
+    await update(d.id, (x) => {
+      x.history.push({ step: step.file, iteration: x.iteration, verdict: v, output, state: pass ? "done" : "failed", at: nowIso() });
+    }, `${step.file} → ${v}${output ? ` (${output})` : ""}`);
+    await event(d, "verdict", step.file, `${step.file}: ${v}`, { verdict: v, output });
+    const out = verdictOutcome(step, v);
+    if (out.kind === "goto" && !out.target) {
+      await needsYou(d, `${step.file} said ${v}`);
+      return { kind: "stop" };
+    }
+    return out;
+  }
+
+  async function scriptStep(d: RunDoc, ctx: Ctx, step: Step): Promise<Outcome> {
+    const script = shBlock(step.body);
+    if (!script) { await needsYou(d, `${step.file} is a script step without a \`\`\`sh block`); return { kind: "stop" }; }
+    const writes = resolveWrites(step.writes ?? `${step.name}-{iteration}.md`, d.iteration)!;
+    if (!SAFE_NAME.test(writes)) { await needsYou(d, `${step.file}: bad writes name ${writes}`); return { kind: "stop" }; }
+    await event(d, "step", step.file, `${step.file}: running script`);
+    const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
+    const proc = ctx.conn.spawn(["sh", "-c", script], { cwd: d.worktree!, env, timeoutMs: SCRIPT_TIMEOUT });
+    procs.set(d.id, proc);
+    const lines: string[] = [];
+    const keep = (l: string) => { lines.push(l); if (lines.length > 400) lines.shift(); };
+    proc.onStdoutLine(keep);
+    proc.onStderrLine(keep);
+    const code = await proc.exited;
+    procs.delete(d.id);
+    if (interrupts.get(d.id)) { interrupts.delete(d.id); return { kind: "retry" }; }
+    const redact = await refreshRedactor(d.project);
+    const allowed = step.verdict.length ? step.verdict.map((v) => v.toUpperCase()) : ["PASS", "FAIL"];
+    const v = code === 0 ? allowed[0] : (allowed[1] ?? "FAIL");
+    const tail = redact(lines.slice(-200).join("\n"));
+    const text = `## Summary\n\n- ${step.file} exited ${code}\n\n## Verdict\n\nVerdict: ${v}\n\n## Output\n\n\`\`\`\n${tail.replace(/```/g, "ʼʼʼ")}\n\`\`\`\n`;
+    await ctx.conn.writeFile(`${d.worktree}/.factory/run/${writes}`, text);
+    await writeFile(join(await runDir(d.id), writes), text, "utf8");
+    await event(d, "tool-result", step.file, `exit ${code}: ${tail.slice(-1500)}`);
+    const sv: Step = step.verdict.length ? step : { ...step, verdict: allowed };
+    return finishVerdict(d, sv, v, writes);
+  }
+
+  async function onHarnessEvent(id: string, project: string, stepLabel: string, harness: HarnessId, ev: HarnessEvent): Promise<void> {
+    const ref = { id, project };
+    switch (ev.kind) {
+      case "session":
+        if (ev.sessionId) {
+          await update(id, (x) => { x.sessions[stepLabel] = ev.sessionId!; if (x.active) x.active.session = ev.sessionId!; });
+          await event(ref, "status", stepLabel, `session ${ev.sessionId}`);
+        }
+        return;
+      case "text": case "tool": case "tool-result": case "error":
+        if (ev.text) await event(ref, ev.kind, stepLabel, ev.text);
+        return;
+      case "usage": {
+        if (ev.limits?.length) { try { s.usage.observe(harness, ev.limits); } catch { /* usage is best effort */ } }
+        const tok = ev.tokens ? (ev.tokens.input ?? 0) + (ev.tokens.output ?? 0) + (ev.tokens.cacheRead ?? 0) + (ev.tokens.cacheWrite ?? 0) : 0;
+        if (ev.costUsd || tok) {
+          await update(id, (x) => { x.cost_usd = Math.round((x.cost_usd + (ev.costUsd ?? 0)) * 1e6) / 1e6; x.tokens += tok; });
+          await event(ref, "usage", stepLabel, `${ev.costUsd != null ? `$${ev.costUsd.toFixed(4)} · ` : ""}${tok} tokens`, { costUsd: ev.costUsd ?? null, tokens: ev.tokens ?? null });
+        }
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  async function agentStep(d: RunDoc, ctx: Ctx, step: Step): Promise<Outcome> {
+    const writes = resolveWrites(step.writes, d.iteration);
+    if (writes && !SAFE_NAME.test(writes)) { await needsYou(d, `${step.file}: bad writes name ${writes}`); return { kind: "stop" }; }
+    const wt = d.worktree!;
+    const outDir = `${wt}/.factory/run`;
+    const pending = d.pending && d.pending.step === step.file ? d.pending : null;
+    const key = `${step.file}#${d.iteration}`;
+    const runner = stepRunner(step, d);
+    let harness;
+    try { harness = s.harnesses.get(runner.harness); } catch { await needsYou(d, `unknown harness ${runner.harness}`); return { kind: "stop" }; }
+
+    let fullPrompt = async () => {
+      const skillNames = ["factory-step", ...step.skills.filter((x) => x !== "factory-step")];
+      const skills: { name: string; body: string }[] = [];
+      for (const n of skillNames) { const b = await loadSkill(s.paths.skills, n); if (b) skills.push({ name: n, body: b }); }
+      if (!skills.some((x) => x.name === "factory-secrets")) { const b = await loadSkill(s.paths.skills, "factory-secrets"); if (b) skills.push({ name: "factory-secrets", body: b }); }
+      let checklist: string[] | null = null;
+      if (isVerifyStep(step)) {
+        const verify = await s.projects.verifyChecklist(d.project).catch(() => [] as string[]);
+        checklist = [...verify, ...(ctx.task?.doneWhen ?? [])];
+      }
+      const earlier = (await store.files(d.id)).map((f) => f.name).filter((n) => !n.endsWith(".invalid.md"));
+      return buildPrompt({
+        step, runId: d.id, project: d.project, kind: d.kind, iteration: d.iteration, maxIterations: d.max_iterations,
+        worktree: wt, outDir, writes, taskText: await taskText(ctx, d.task), checklist, earlier, skills,
+      });
+    };
+
+    let prompt: string;
+    let resumeSession: string | null = null;
+    if (pending) {
+      const msg = pending.message ?? resumeMessage("paused", "");
+      resumeSession = pending.session;
+      prompt = resumeSession ? msg : `${await fullPrompt()}\n\n## Note\n\n${msg}\n`;
+    } else {
+      prompt = await fullPrompt();
+      if (writes) await ctx.conn.remove(`${outDir}/${writes}`).catch(() => {});
+    }
+    await update(d.id, (x) => {
+      x.pending = null;
+      if (!pending) x.attempts[key] = (x.attempts[key] ?? 0) + 1;
+      x.active = { step: step.file, session: resumeSession, iteration: x.iteration };
+      x.note = `${step.file}${pending ? " (resumed)" : ""}`;
+    }, `${step.file} ${pending ? "resumed" : "started"} (${formatRunner(runner)}, iteration ${d.iteration})`);
+    await event(d, "step", step.file, `${step.file}: ${pending ? "resuming" : "starting"} ${formatRunner(runner)}`, { runner: formatRunner(runner), iteration: d.iteration });
+
+    const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
+    await refreshRedactor(d.project);
+    const res = await runTurn(ctx.conn, harness, {
+      runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness],
+    }, {
+      env,
+      timeoutMs: TURN_TIMEOUT,
+      onSpawn: (p) => procs.set(d.id, p),
+      onEvent: (ev) => onHarnessEvent(d.id, d.project, step.file, runner.harness, ev),
+    });
+    procs.delete(d.id);
+    const intr = interrupts.get(d.id);
+    interrupts.delete(d.id);
+    await update(d.id, (x) => { x.active = null; if (res.session) x.sessions[step.file] = res.session; });
+    if (intr) return { kind: "retry" };   // pause / cancel / message: run.md already says what happens next
+    if (res.code !== 0) await event(d, "error", step.file, `${harness.versionCommand()[0]} exited ${res.code}${res.stderr.length ? ": " + res.stderr.slice(-5).join("\n") : ""}`);
+
+    const now = await mustRead(d.id);
+    if (now.state !== "running") return { kind: "stop" };
+
+    // Mid-run secret: the agent filed a request and stopped. Wait for it, then resume this session.
+    const open = (await s.secrets.requests("open").catch(() => [])).filter((r) => r.run === d.id);
+    if (open.length) {
+      const names = [...new Set(open.map((r) => r.name))];
+      await update(d.id, (x) => {
+        x.state = "waiting-secrets";
+        x.waiting_on = { secrets: names };
+        x.pending = { step: step.file, session: res.session, message: null };
+        x.note = `waiting for secrets: ${names.join(", ")}`;
+        for (const n of names) if (!x.secrets.some((y) => y.name === n)) x.secrets.push({ name: n, scope: step.file, when: "mid-run" });
+      }, `${step.file} needs secrets: ${names.join(", ")}`);
+      await event(d, "secret", step.file, `waiting for secrets: ${names.join(", ")}`, { names });
+      return { kind: "stop" };
+    }
+
+    const attempts = now.attempts[key] ?? 1;
+    const giveUpOrRetry = async (why: string): Promise<Outcome> => {
+      if (attempts < MAX_ATTEMPTS) {
+        await update(d.id, () => {}, `${why}; trying again`);
+        await event(d, "status", step.file, `${why}; trying again`);
+        return { kind: "retry" };
+      }
+      await needsYou(d, why);
+      return { kind: "stop" };
+    };
+
+    if (!writes) {
+      if (res.code !== 0) return giveUpOrRetry(`${step.file}: harness exited ${res.code}`);
+      await update(d.id, (x) => { x.history.push({ step: step.file, iteration: x.iteration, verdict: null, output: null, state: "done", at: nowIso() }); }, `${step.file} done`);
+      return { kind: "next" };
+    }
+    const text = await ctx.conn.readFile(`${outDir}/${writes}`);
+    if (text == null) {
+      const tail = res.stderr.slice(-2).join(" ").slice(0, 200);
+      return giveUpOrRetry(`${step.file} did not write ${writes}${res.code !== 0 ? ` (exit ${res.code}${tail ? ": " + tail : ""})` : ""}`);
+    }
+    const redact = await refreshRedactor(d.project);
+    await writeFile(join(await runDir(d.id), writes), redact(text), "utf8");
+
+    if (!step.verdict.length) {
+      await update(d.id, (x) => { x.history.push({ step: step.file, iteration: x.iteration, verdict: null, output: writes, state: "done", at: nowIso() }); }, `${step.file} wrote ${writes}`);
+      return { kind: "next" };
+    }
+    let v = parseVerdict(text, step.verdict);
+    if (isVerifyStep(step)) {
+      const items = parseChecks(text);
+      if (items.length) {
+        const passed = items.filter((i) => i.state === "pass").length;
+        await update(d.id, (x) => {
+          x.checks = { passed, total: items.length };
+          x.scores = [...x.scores.filter((sc) => sc.n !== x.iteration), { n: x.iteration, passed, total: items.length }];
+          x.checklist_file = writes;
+        }, `${step.file}: ${passed}/${items.length} checks pass`);
+        // PASS only when every check is ticked, whatever the agent wrote.
+        if (v === step.verdict[0]?.toUpperCase() && passed < items.length) v = (step.verdict[1] ?? "FAIL").toUpperCase();
+      }
+    }
+    if (!v) {
+      const bad = writes.replace(/\.md$/, "") + ".invalid.md";
+      await ctx.conn.writeFile(`${outDir}/${bad}`, text).catch(() => {});
+      await ctx.conn.remove(`${outDir}/${writes}`).catch(() => {});
+      const dir = await runDir(d.id);
+      await rename(join(dir, writes), join(dir, bad)).catch(() => {});
+      await update(d.id, (x) => { x.history.push({ step: step.file, iteration: x.iteration, verdict: null, output: bad, state: "invalid", at: nowIso() }); });
+      return giveUpOrRetry(`${step.file}: no \`Verdict: ${step.verdict.join("|")}\` line in ${writes}`);
+    }
+    return finishVerdict(d, step, v, writes);
+  }
+
+  // ---------- merge ----------
+
+  async function phaseMerge(d: RunDoc, ctx: Ctx): Promise<void> {
+    const wt = d.worktree;
+    const base = d.base_branch ?? ctx.settings.base_branch ?? "main";
+    if (!wt || !(await ctx.conn.exists(wt))) { await needsYou(d, "the run's worktree is gone; cannot merge"); return; }
+    const dirty = await ctx.conn.exec(["git", "-C", wt, "status", "--porcelain"], { timeoutMs: 60_000 });
+    if (dirty.code === 0 && dirty.stdout.trim()) {
+      await needsYou(d, `the worktree has uncommitted changes: ${dirty.stdout.trim().split("\n").slice(0, 5).join(", ")}`);
+      return;
+    }
+    const ahead = await commitsAhead(ctx.conn, wt, base);
+    if (ahead === 0 && !d.pr) {
+      await finish(d, "finished with no commits to merge", ctx, true);
+      await moveCard(d.project, d.task, "done");
+      return;
+    }
+    const mode = ctx.settings.merge ?? "pr";
+    await event(d, "status", null, `merging (${mode}): ${ahead} commit(s) on ${d.branch}`);
+    if (mode === "local") {
+      const r = await mergeLocal(ctx.conn, ctx.project.path, wt, { base, branch: d.branch! });
+      if (!r.ok) { await needsYou(d, r.note); return; }
+      await finish(d, r.note, ctx, true);
+      await moveCard(d.project, d.task, "done");
+      return;
+    }
+    const body = await prBody(d);
+    const r = await mergePr(ctx.conn, wt, { base, branch: d.branch!, title: d.title, body, existing: d.pr, auto: mode === "pr-auto" });
+    if (!r.ok) { await needsYou(d, r.note); return; }
+    await update(d.id, (x) => { if (r.pr) x.pr = r.pr; });
+    await finish(d, r.note, ctx, false);
+    await moveCard(d.project, d.task, "review");
+  }
+
+  async function prBody(d: RunDoc): Promise<string> {
+    const dir = await runDir(d.id);
+    const lines = [`Factory run \`${d.id}\` for task \`${d.task}\` (${d.kind}, ${d.iteration} iteration(s)).`, ""];
+    const seen = new Set<string>();
+    for (const h of [...d.history].reverse()) {
+      if (!h.output || seen.has(h.step) || h.state === "invalid") continue;
+      seen.add(h.step);
+      try {
+        const b = summaryBullets(await readFile(join(dir, h.output), "utf8"));
+        if (b.length) lines.unshift(...[`### ${h.step}`, ...b.map((x) => `- ${x}`), ""]);
+      } catch { /* output gone */ }
+    }
+    if (d.checks) lines.push(`Checks: ${d.checks.passed}/${d.checks.total}`);
+    return lines.join("\n");
+  }
+
+  async function finish(d: RunDoc, note: string, ctx: Ctx, removeWt: boolean): Promise<void> {
+    await update(d.id, (x) => { x.state = "done"; x.phase = "finished"; x.finished_at = nowIso(); x.waiting_on = null; x.active = null; x.pending = null; x.step = null; x.note = note; }, `done: ${note}`);
+    await event(d, "status", null, `done: ${note}`);
+    if (removeWt && d.worktree) {
+      await removeWorktree(ctx.conn, ctx.project.path, d.worktree).catch(() => {});
+      await update(d.id, (x) => { x.worktree = null; });
+    }
+  }
+
+  // ---------- control ----------
+
+  async function stopProc(id: string, why: "pause" | "cancel" | "message"): Promise<void> {
+    const p = procs.get(id);
+    if (!p) return;
+    interrupts.set(id, why);
+    p.kill("SIGTERM");
+    const killer = setTimeout(() => p.kill("SIGKILL"), 5000);
+    await p.exited.catch(() => 0);
+    clearTimeout(killer);
+  }
+
+  /** The agent step a human message goes to: the step in flight, else the current/last agent step. */
+  async function messageTarget(d: RunDoc): Promise<string | null> {
+    if (d.active && d.active.step !== "preflight") return d.active.step;
+    let steps: Step[] = [];
+    try { steps = await s.projects.steps(d.project); } catch { /* fall back to history */ }
+    const kindOf = (f: string) => steps.find((x) => x.file === f)?.kind;
+    if (d.step && kindOf(d.step) === "agent") return d.step;
+    if (d.step && kindOf(d.step) === "human") {
+      const h = steps.find((x) => x.file === d.step);
+      if (h?.on_fail) return h.on_fail;
+    }
+    for (const h of [...d.history].reverse()) if (kindOf(h.step) === "agent") return h.step;
+    return steps.find((x) => x.kind === "agent" && applies(x, d.kind))?.file ?? null;
+  }
+
+  async function writeFeedback(d: RunDoc, text: string, title: string): Promise<string> {
+    const k = d.feedback + 1;
+    const name = `feedback-${k}.md`;
+    const body = `## Summary\n\n- ${title}\n\n## Feedback\n\n${text.trim()}\n`;
+    await writeFile(join(await runDir(d.id), name), body, "utf8");
+    if (d.worktree) {
+      try { const conn = await s.hosts.connect(d.host); await conn.writeFile(`${d.worktree}/.factory/run/${name}`, body); } catch { /* the run folder copy is enough to show it */ }
+    }
+    await update(d.id, (x) => { x.feedback = k; }, `${title} (${name})`);
+    await event(d, "status", d.step, `${title}: ${name}`);
+    return name;
+  }
+
+  const engine: Engine = {
+    async preflight(project, req) {
+      validateDispatch(req);
+      const ctx = await loadCtx(project, req.task, req.host);
+      if (!ctx.task) throw notFound(`no task ${req.task} in ${project}`);
+      const runner = req.runner ?? ctx.task.runner ?? ctx.settings.runner;
+      const { result } = await computePreflight(ctx, { runner, taskSlug: req.task }, ctx.settings.preflight === "agent");
+      return result;
+    },
+
+    async dispatch(project, req) {
+      validateDispatch(req);
+      const p = await s.projects.require(project);
+      const task = await s.tasks.get(project, req.task);
+      if (!task) throw notFound(`no task ${req.task} in ${project}`);
+      const settings = await s.projects.settings(project);
+      const host = req.host ?? p.host;
+      if (!(await s.hosts.get(host))) throw badRequest(`no host ${host}`);
+      const live = (await allDocs(project)).find((d) => d.task === task.slug && ACTIVE_RUN_STATES.includes(d.state));
+      if (live) throw conflict(`task ${task.slug} already has an active run (${live.id})`);
+      const kind = req.kind ?? task.kind ?? "task";
+      const runner = req.runner ?? task.runner ?? settings.runner;
+      const max = req.maxIterations ?? (kind === "goal" ? settings.goal_max_iterations : settings.max_iterations) ?? 4;
+      const id = newId(project);
+      const now = nowIso();
+      const doc: RunDoc = {
+        id, project, task: task.slug, title: task.title, kind, state: "queued",
+        runner: formatRunner(runner), runner_override: req.runner ? formatRunner(req.runner) : null, host,
+        step: null, iteration: 1, max_iterations: max, checks: null, branch: null, worktree: null,
+        base_branch: settings.base_branch ?? "main", sessions: {}, waiting_on: null, pr: null,
+        started_at: now, updated_at: now, finished_at: null, note: "queued",
+        token: randomBytes(24).toString("hex"), phase: "preflight", history: [], scores: [], secrets: [],
+        agent_secrets: [], agent_secrets_checked: false, pending: null, active: null, attempts: {}, feedback: 0,
+        cost_usd: 0, tokens: 0, budget_usd: req.budgetUsd ?? null, approved: null, checklist_file: null,
+      };
+      await store.create(doc, `dispatched "${task.title}" (${kind}, ${formatRunner(runner)}, max ${max} iterations)`);
+      tokens.set(doc.token, id);
+      try { await s.tasks.setRun(project, task.slug, id); } catch (e) { console.warn(`[engine] setRun:`, (e as Error).message); }
+      await moveCard(project, task.slug, "doing");
+      emitRun(doc);
+      await schedule();
+      return summarize((await store.read(id))?.doc ?? doc);
+    },
+
+    async list(filter = {}) {
+      const docs = await allDocs(filter.project);
+      return docs
+        .filter((d) => !filter.active || ACTIVE_RUN_STATES.includes(d.state))
+        .map(summarize)
+        .sort((a, b) => b.started_at.localeCompare(a.started_at));
+    },
+
+    async get(id) {
+      const r = await store.read(id);
+      if (!r) return null;
+      const d = r.doc;
+      const dir = await runDir(id);
+      let steps: Step[] = [];
+      try { steps = await s.projects.steps(d.project); } catch { /* project gone: history only */ }
+      const known = new Set(steps.map((x) => x.file));
+      const stepRows: RunStepStatus[] = [];
+      const rowFor = async (file: string, kind: Step["kind"], st: Step | null): Promise<RunStepStatus> => {
+        const hist = d.history.filter((h) => h.step === file && h.state !== "invalid");
+        const last = hist.at(-1) ?? null;
+        let state: RunStepStatus["state"];
+        if (st && !applies(st, d.kind)) state = "skipped";
+        else if (d.step === file && d.phase === "steps" && !TERMINAL.includes(d.state)) state = d.state === "running" ? "running" : "waiting";
+        else if (last) state = last.state === "failed" ? "failed" : "done";
+        else state = "waiting";
+        let summary: string[] = [];
+        if (last?.output) { try { summary = summaryBullets(await readFile(join(dir, last.output), "utf8")); } catch { /* missing */ } }
+        return { file, kind, state, verdict: last?.verdict ?? null, iterations: hist.length, output: last?.output ?? null, summary };
+      };
+      for (const st of steps) stepRows.push(await rowFor(st.file, st.kind, st));
+      for (const h of d.history) if (!known.has(h.step)) { known.add(h.step); stepRows.push(await rowFor(h.step, "agent", null)); }
+      let log: string[] = r.body.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
+      if (log.length > 500) log = log.slice(-500);
+      return {
+        run: summarize(d),
+        steps: stepRows,
+        checklist: await engine.checklist(id),
+        iterations: d.scores,
+        secrets: d.secrets,
+        files: await store.files(id),
+        log,
+        branch: d.branch,
+        worktree: d.worktree,
+        cost: { usd: d.cost_usd || null, tokens: d.tokens || null },
+      } satisfies RunDetail;
+    },
+
+    events: (id, after = 0) => store.events(id, after),
+
+    async readOutput(id, name) {
+      if (!SAFE_NAME.test(name)) throw badRequest("bad file name");
+      const dir = await runDir(id);
+      try { return await readFile(join(dir, name), "utf8"); } catch { throw notFound(`no file ${name} in run ${id}`); }
+    },
+
+    async pause(id) {
+      const d = await mustRead(id);
+      if (d.state === "paused") return summarize(d);
+      if (TERMINAL.includes(d.state)) throw conflict(`run is ${d.state}`);
+      await update(id, (x) => {
+        x.state = "paused";
+        x.note = "paused";
+        if (x.active && x.active.step !== "preflight") x.pending = { step: x.active.step, session: x.active.session, message: null };
+      }, "paused");
+      await stopProc(id, "pause");
+      return summarize(await mustRead(id));
+    },
+
+    async resume(id) {
+      const d = await mustRead(id);
+      if (d.state === "running" || d.state === "queued") return summarize(d);
+      if (TERMINAL.includes(d.state)) throw conflict(`run is ${d.state}`);
+      if (d.state === "needs-you" && d.waiting_on?.human) throw conflict("this run waits for approve or reject");
+      if (d.state === "waiting-secrets") {
+        await engine.onSecretsChanged();
+        return summarize(await mustRead(id));
+      }
+      const out = await wake(id, (x) => {
+        if (x.iteration >= x.max_iterations && x.state === "needs-you") x.max_iterations = x.iteration + 1;
+        if (x.budget_usd != null && x.cost_usd >= x.budget_usd) x.budget_usd = null;
+      }, "resumed");
+      return summarize(out);
+    },
+
+    async cancel(id) {
+      const d = await mustRead(id);
+      if (TERMINAL.includes(d.state) && d.state !== "done") return summarize(d);
+      if (d.state === "done" && !d.pr) return summarize(d);
+      await update(id, (x) => { x.state = "cancelled"; x.finished_at = nowIso(); x.waiting_on = null; x.pending = null; x.note = "cancelled"; }, "cancelled");
+      await stopProc(id, "cancel");
+      await driving.get(id)?.catch(() => {});
+      await event(d, "status", null, "cancelled");
+      if (d.state !== "done") await moveCard(d.project, d.task, "backlog");
+      if (d.worktree) {
+        try {
+          const p = await s.projects.require(d.project);
+          const conn = await s.hosts.connect(d.host);
+          await removeWorktree(conn, p.path, d.worktree);
+          await update(id, (x) => { x.worktree = null; }, "worktree removed (the branch is kept)");
+        } catch (e) { console.warn(`[engine] ${id}: remove worktree:`, (e as Error).message); }
+      }
+      return summarize(await mustRead(id));
+    },
+
+    async approve(id, note) {
+      const d = await mustRead(id);
+      if (d.state !== "needs-you") throw conflict(`run is ${d.state}, not waiting for you`);
+      if (d.waiting_on?.human) {
+        const out = await wake(id, (x) => { x.approved = x.step; x.note = "approved"; }, `approved${note ? `: ${note}` : ""}`);
+        await moveCard(d.project, d.task, "doing");
+        return summarize(out);
+      }
+      // Approving any other stop means "carry on past this step as if it passed".
+      let steps: Step[] = [];
+      try { steps = await s.projects.steps(d.project); } catch { /* none */ }
+      const idx = d.step ? steps.findIndex((x) => x.file === d.step) : -1;
+      const out = await wake(id, (x) => {
+        if (x.phase === "steps" && idx >= 0) {
+          x.history.push({ step: steps[idx].file, iteration: x.iteration, verdict: "APPROVE", output: null, state: "done", at: nowIso() });
+          x.step = steps[idx + 1]?.file ?? null;
+          if (!x.step) x.phase = "merge";
+        }
+        x.note = "approved by you";
+      }, `approved past ${d.step ?? d.phase}${note ? `: ${note}` : ""}`);
+      return summarize(out);
+    },
+
+    async reject(id, why) {
+      const d = await mustRead(id);
+      if (d.state !== "needs-you") throw conflict(`run is ${d.state}, not waiting for you`);
+      let steps: Step[] = [];
+      try { steps = await s.projects.steps(d.project); } catch { /* none */ }
+      const st = steps.find((x) => x.file === d.step);
+      if (d.waiting_on?.human && st?.on_fail) {
+        await writeFeedback(d, why || "Rejected without a reason.", `rejected at ${st.file}`);
+        const target = st.on_fail;
+        const out = await wake(id, (x) => {
+          x.history.push({ step: st.file, iteration: x.iteration, verdict: "REJECT", output: null, state: "failed", at: nowIso() });
+          x.iteration += 1;
+          if (x.iteration > x.max_iterations) x.max_iterations = x.iteration;
+          x.step = target;
+          x.note = `rejected: ${why}`.slice(0, 300);
+        }, `rejected → back to ${target}`);
+        await moveCard(d.project, d.task, "doing");
+        return summarize(out);
+      }
+      await update(id, (x) => { x.note = `rejected: ${why}`.slice(0, 300); }, `rejected: ${why}`);
+      await writeFeedback(d, why || "Rejected without a reason.", "rejected");
+      const out = await engine.cancel(id);
+      await update(id, (x) => { x.note = `rejected: ${why}`.slice(0, 300); });
+      return { ...out, note: `rejected: ${why}`.slice(0, 300) };
+    },
+
+    async message(id, text) {
+      if (!text || !text.trim()) throw badRequest("message text is empty");
+      const d = await mustRead(id);
+      if (d.state === "failed" || d.state === "cancelled" || (d.state === "done" && !d.pr)) throw conflict(`run is ${d.state}`);
+      if (d.state === "done" && !d.worktree) throw conflict("run is done and its worktree is gone");
+      const target = await messageTarget(d);
+      if (!target) throw conflict("this run has no agent step to send a message to");
+      const name = await writeFeedback(d, text, "message from you");
+      const fresh = await mustRead(id);
+      const msg = resumeMessage("feedback", `${text.trim()}\n\n(Saved as ${fresh.worktree ?? ""}/.factory/run/${name}.)`);
+      const pending = { step: target, session: fresh.active?.step === target ? fresh.active.session : (fresh.sessions[target] ?? null), message: msg };
+      if (fresh.state === "running") {
+        await update(id, (x) => { x.pending = pending; x.step = target; if (x.phase !== "steps") x.phase = "steps"; });
+        await stopProc(id, "message");
+        return summarize(await mustRead(id));
+      }
+      if (fresh.state === "waiting-secrets") {
+        await update(id, (x) => { if (x.pending) x.pending.message = [x.pending.message, msg].filter(Boolean).join("\n\n"); else x.pending = pending; });
+        return summarize(await mustRead(id));
+      }
+      const out = await wake(id, (x) => {
+        x.pending = pending;
+        x.step = target;
+        x.phase = "steps";
+        x.approved = null;
+        if (x.iteration >= x.max_iterations) x.max_iterations = x.iteration + 1;
+        x.note = "message from you";
+      }, `resuming ${target} with your message`);
+      if (d.state === "done" || d.waiting_on?.human) await moveCard(d.project, d.task, "doing");
+      return summarize(out);
+    },
+
+    async onSecretsChanged() {
+      const docs = (await allDocs()).filter((d) => d.state === "waiting-secrets");
+      if (!docs.length) return;
+      const all = await s.secrets.requests().catch(() => []);
+      for (const d of docs) {
+        redactors.delete(d.project);
+        const mine = all.filter((r) => r.run === d.id);
+        const names = d.waiting_on?.secrets ?? [];
+        if (mine.some((r) => r.state === "open" && names.includes(r.name))) continue;
+        const statuses = await Promise.all(names.map(async (n) => [n, await s.secrets.status(n, d.project).catch(() => "missing")] as const));
+        const denied = names.filter((n) => mine.some((r) => r.name === n && r.state === "denied") && !statuses.some(([m, st]) => m === n && st === "granted"));
+        const notReady = statuses.filter(([, st]) => st !== "granted").map(([n]) => n);
+        if (d.phase === "preflight") {
+          if (denied.length) { await needsYou(d, `secret denied: ${denied.join(", ")}`, (x) => { x.waiting_on = null; }); continue; }
+          if (notReady.length) continue;
+          await wake(d.id, () => {}, `secrets available: ${names.join(", ")}`);
+          continue;
+        }
+        const ok = names.filter((n) => !notReady.includes(n));
+        const parts: string[] = [];
+        if (ok.length) parts.push(`${ok.map((n) => `\`${n}\``).join(", ")} ${ok.length > 1 ? "are" : "is"} now available as environment variable${ok.length > 1 ? "s" : ""} (${ok.map((n) => "$" + n).join(", ")}).`);
+        if (notReady.length) parts.push(`${notReady.map((n) => `\`${n}\``).join(", ")} ${notReady.length > 1 ? "were" : "was"} not granted. Finish without ${notReady.length > 1 ? "them" : "it"} if you can, and say in your output what could not be done.`);
+        const msg = resumeMessage("secrets", parts.join(" "));
+        await wake(d.id, (x) => {
+          if (x.pending) x.pending.message = [msg, x.pending.message].filter(Boolean).join("\n\n");
+        }, ok.length ? `secrets granted: ${ok.join(", ")}` : `secrets not granted: ${notReady.join(", ")}`);
+        await event(d, "secret", d.step, parts.join(" "));
+      }
+    },
+
+    async start() {
+      for (const d of await allDocs()) {
+        if (d.state !== "running") continue;
+        await update(d.id, (x) => {
+          x.state = "paused";
+          x.note = "interrupted by an app restart; resume to continue";
+          if (x.active && x.active.step !== "preflight") x.pending = { step: x.active.step, session: x.active.session, message: null };
+          x.active = null;
+        }, "interrupted by an app restart");
+      }
+      await schedule();
+    },
+
+    async checklist(id) {
+      const r = await store.read(id);
+      if (!r) return [];
+      const d = r.doc;
+      if (d.checklist_file) {
+        try { return parseChecks(await readFile(join(await runDir(id), d.checklist_file), "utf8")); } catch { /* fall through */ }
+      }
+      if (d.kind !== "goal") return [];
+      const verify = await s.projects.verifyChecklist(d.project).catch(() => [] as string[]);
+      const task = await s.tasks.get(d.project, d.task).catch(() => null);
+      return [...verify, ...(task?.doneWhen ?? [])].map((text): CheckItem => ({ text, state: "pending", note: null }));
+    },
+
+    async runForToken(token) {
+      if (!token) return null;
+      let id = tokens.get(token);
+      if (!id) { await allDocs(); id = tokens.get(token); }
+      if (!id) return null;
+      const r = await store.read(id);
+      return r && r.doc.token === token ? summarize(r.doc) : null;
+    },
+
+    async idle() {
+      for (;;) {
+        await schedChain;
+        const live = [...driving.values()];
+        if (!live.length) return;
+        await Promise.allSettled(live);
+      }
+    },
+  };
+  return engine;
+}
+
+export function validateDispatch(req: DispatchRequest): void {
+  if (!req || typeof req.task !== "string" || !req.task) throw badRequest("dispatch needs a task slug");
+  if (req.kind !== undefined && req.kind !== "task" && req.kind !== "goal") throw badRequest("kind must be task or goal");
+  if (req.runner !== undefined) {
+    const r = req.runner;
+    if (!r || !HARNESS_IDS.includes(r.harness) || typeof r.model !== "string" || !r.model || !EFFORTS.includes(r.effort)) throw badRequest("bad runner");
+  }
+  if (req.maxIterations !== undefined && !(Number.isInteger(req.maxIterations) && req.maxIterations >= 1 && req.maxIterations <= 100)) throw badRequest("maxIterations must be 1..100");
+  if (req.budgetUsd != null && !(typeof req.budgetUsd === "number" && req.budgetUsd > 0)) throw badRequest("budgetUsd must be positive");
+  if (req.host !== undefined && typeof req.host !== "string") throw badRequest("bad host");
+}
+
+export { HttpError };
