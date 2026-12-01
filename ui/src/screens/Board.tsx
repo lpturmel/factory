@@ -179,6 +179,7 @@ function BoardView(props: { project: Project }) {
     document.body.classList.remove("is-dragging");
     if (!d) return;
     d.ghost.remove();
+    if (commit) hitTest();
     const o = over();
     setDrag(null);
     setOver(null);
@@ -207,9 +208,12 @@ function BoardView(props: { project: Project }) {
         if (dist > 5) { const pd = pending; pending = null; startDrag(pd.el, pd.slug, e.clientX, e.clientY); }
         return;
       }
-      if (drag()) { e.preventDefault(); placeGhost(); }
+      // Hit-test on every move too, not only per animation frame: a quick flick can be
+      // released before the next frame, and frames don't run in a background tab.
+      if (drag()) { e.preventDefault(); placeGhost(); hitTest(); }
     };
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      pointer = { x: e.clientX, y: e.clientY };
       if (pending) { clearTimeout(pending.timer); pending = null; }
       if (drag()) endDrag(true);
     };

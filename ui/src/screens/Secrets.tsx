@@ -101,10 +101,10 @@ export default function Secrets() {
         <section class="panel" aria-labelledby="how-h">
           <h2 id="how-h">How agents ask</h2>
           <pre class="pre">{`factory secret need OPENAI_ADMIN_KEY --why "read org usage"
-# → granted: exports into the step's env, prints nothing
-# → missing: the run pauses, you get a request here,
-#   and the run resumes on grant
-factory secret env SENTRY_AUTH_TOKEN -- bun run verify`}</pre>
+# exit 0: already in the env as $OPENAI_ADMIN_KEY
+# exit 75: you get a request here; the agent stops,
+#          and its session resumes with the env set once granted
+factory secret has SENTRY_AUTH_TOKEN   # exit 0 or 1, prints no value`}</pre>
         </section>
         <section class="panel" aria-labelledby="audit-h">
           <h2 id="audit-h">Recent reads</h2>
