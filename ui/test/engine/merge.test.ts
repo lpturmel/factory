@@ -71,6 +71,34 @@ describe("engine: merge modes", () => {
     });
   }, 30_000);
 
+  it("PR modes branch from a freshly fetched origin/<base>, not a stale local base", async () => {
+    rig = makeRig({ settings: { merge: "pr" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    const r = rig;
+    const origin = join(r.root, "origin.git");
+    sh(r.root, "git", "init", "-q", "--bare", origin);
+    sh(r.repo, "git", "remote", "add", "origin", origin);
+    sh(r.repo, "git", "push", "-q", "origin", "main");
+    // Someone else lands a commit on GitHub's main; the local main never hears of it.
+    const other = join(r.root, "other");
+    sh(r.root, "git", "clone", "-q", origin, other);
+    writeFileSync(join(other, "upstream.txt"), "new on origin\n");
+    sh(other, "git", "add", "-A");
+    sh(other, "git", "-c", "user.email=o@x", "-c", "user.name=o", "commit", "-qm", "upstream");
+    sh(other, "git", "push", "-q", "origin", "main");
+    const upstream = sh(other, "git", "rev-parse", "HEAD").trim();
+    r.addTask("fresh");
+    r.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- made f.txt\n", commit: "f.txt", sleepMs: 200 }] } });
+    await withFakeGh(r, async () => {
+      const run = await r.engine.dispatch("demo", { task: "fresh" });
+      while (!(await r.engine.get(run.id))?.worktree) await Bun.sleep(20);
+      const wt = (await r.engine.get(run.id))!.worktree!;
+      expect(existsSync(join(wt, "upstream.txt"))).toBe(true);
+      await r.waitFor(run.id, (s) => s === "done");
+      expect(sh(r.repo, "git", "rev-parse", "main").trim()).not.toBe(upstream);   // local main untouched
+      expect(readFileSync(join(r.home, "runs", "demo", run.id, "run.md"), "utf8")).toContain("base_ref: origin/main");
+    });
+  }, 30_000);
+
   it("reuses a draft PR a step already opened: marks it ready instead of creating one", async () => {
     rig = makeRig({ settings: { merge: "pr-auto" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
     const r = rig;

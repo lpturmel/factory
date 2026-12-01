@@ -14,7 +14,7 @@ You verify the branch against the checklist in this prompt (the project's
 the output dir for context, then look at the diff yourself:
 
 ```sh
-git diff "$FACTORY_BASE_BRANCH"...HEAD
+git diff "$FACTORY_BASE_REF"...HEAD
 ```
 
 Run `factory check` once. Don't edit or commit anything: you verify, the

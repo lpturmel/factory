@@ -16,6 +16,18 @@ async function gitOk(conn: HostConn, cwd: string, args: string[]): Promise<strin
 export const worktreePath = (repo: string, runId: string) => `${repo}/.factory/worktrees/${runId}`;
 export const branchName = (runId: string) => `factory/${runId}`;
 
+/**
+ * The ref a run branches from. With `fetch` (PR merge modes) it fetches `origin/<base>` and uses it, so a run
+ * starts from what is on GitHub, not from a local branch that may be days old; it never moves local branches.
+ * Falls back to the local `<base>` when there is no origin or the fetch fails.
+ */
+export async function resolveBaseRef(conn: HostConn, repo: string, base: string, fetch: boolean): Promise<string> {
+  if (!fetch) return base;
+  await git(conn, repo, ["fetch", "-q", "origin", base], { timeoutMs: 180_000 }).catch(() => null);
+  const r = await git(conn, repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`]);
+  return r.code === 0 ? `origin/${base}` : base;
+}
+
 /** `git worktree add -b factory/<id> .factory/worktrees/<id> <base>`; reuses an existing one. */
 export async function addWorktree(conn: HostConn, repo: string, runId: string, base: string): Promise<{ worktree: string; branch: string }> {
   const wt = worktreePath(repo, runId);
