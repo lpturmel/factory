@@ -101,6 +101,8 @@ export interface Step {
   secrets: string[];
   when: "always" | "task" | "goal";
   body: string;
+  /** Set when the file is broken (bad YAML or an invalid field); the other fields are best effort. */
+  error?: string | null;
 }
 
 // ---------- tasks (board cards) ----------
@@ -122,6 +124,8 @@ export interface Task {
   doneWhen: string[];           // goal checks from "## Done when"
   run: RunSummary | null;       // latest run, if any
   updated_at: string;
+  /** Set when the card's file can't be parsed; such a card is shown but not moved or edited by the app. */
+  error?: string | null;
 }
 
 export interface TaskPatch {
