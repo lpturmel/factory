@@ -9,7 +9,7 @@ const task = (slug: string, status: TaskStatus, order: number, extra: Partial<Ta
 
 const run = (o: Partial<RunSummary> = {}): RunSummary => ({
   id: "r1", project: "p", task: "a", title: "A", kind: "task", state: "running", runner: { harness: "codex", model: "default", effort: "high" },
-  host: "local", step: "03-build.md", iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
+  host: "local", step: "02-build.md", iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
   started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", finished_at: null, note: "Building", ...o,
 });
 
@@ -111,7 +111,7 @@ describe("keyboardMove", () => {
 });
 
 describe("card state", () => {
-  const steps = [step("01-intake.md", "task"), step("02-spec.md"), step("03-build.md"), step("04-review.md"), step("05-approve.md", "always", "human")];
+  const steps = [step("01-spec.md"), step("02-build.md"), step("03-review.md"), step("04-approve.md", "always", "human")];
   test("tone follows the run", () => {
     expect(cardTone(task("a", "doing", 0, { run: run() }))).toBe("running");
     expect(cardTone(task("a", "doing", 0, { run: run({ state: "waiting-secrets", waiting_on: { secrets: ["X"] } }) }))).toBe("blocked");
@@ -121,15 +121,15 @@ describe("card state", () => {
     expect(cardTone(task("a", "backlog", 0))).toBe("idle");
   });
   test("stage pips for a task run", () => {
-    const p = cardProgress(task("a", "doing", 0, { run: run({ step: "03-build.md" }) }), steps)!;
+    const p = cardProgress(task("a", "doing", 0, { run: run({ step: "02-build.md" }) }), steps)!;
     expect(p.mode).toBe("steps");
-    expect(p.segs).toEqual(["done", "done", "live", "todo", "todo"]);
+    expect(p.segs).toEqual(["done", "live", "todo", "todo"]);
     expect(p.label).toBe("build");
-    expect(p.count).toBe("2/5");
+    expect(p.count).toBe("1/4");
   });
   test("a blocked run marks its current pip", () => {
-    const p = cardProgress(task("a", "doing", 0, { run: run({ step: "02-spec.md", state: "waiting-secrets", waiting_on: { secrets: ["X"] } }) }), steps)!;
-    expect(p.segs.slice(0, 2)).toEqual(["done", "blocked"]);
+    const p = cardProgress(task("a", "doing", 0, { run: run({ step: "01-spec.md", state: "waiting-secrets", waiting_on: { secrets: ["X"] } }) }), steps)!;
+    expect(p.segs.slice(0, 2)).toEqual(["blocked", "todo"]);
   });
   test("goal loops show checks, skipping task-only steps", () => {
     const t = task("g", "doing", 0, { kind: "goal", doneWhen: ["a", "b", "c"], run: run({ kind: "goal", checks: { passed: 7, total: 10 }, iteration: 3 }) });

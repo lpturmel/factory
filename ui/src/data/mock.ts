@@ -63,11 +63,10 @@ export function stepFromFile(file: string, text: string): Step {
 // ---------- templates ----------
 
 const STEP_TEMPLATES: Record<string, string> = {
-  "01-intake.md": "---\nkind: agent\nrole: intake\nrunner: claude-code/sonnet/medium\nwrites: intake.md\nverdict: [ACCEPT, NEEDS-INFO, REJECT]\nwhen: task\n---\n\nDecide whether this backlog item is worth building.\nRescope it if the ask is too wide. Rate risk low, medium or high.\n\nVerdict: ACCEPT, NEEDS-INFO or REJECT on its own line.\n",
-  "02-spec.md": "---\nkind: agent\nrole: spec-writer\nwrites: spec.md\n---\n\nTurn the accepted item into spec.md: what changes,\nwhere, and how we will know it works.\n",
-  "03-build.md": "---\nkind: agent\nrole: builder\nrunner: inherit          # dispatch runner wins\nwrites: build-{iteration}.md\nsecrets: [GITHUB_TOKEN]\n---\n\nImplement spec.md in the worktree and commit.\nRead every feedback-*.md newer than your last build file.\nRun `factory check` before you stop.\n",
-  "04-review.md": "---\nkind: agent\nrole: reviewer\nskill: factory-verification\nwrites: review-{iteration}.md\nverdict: [PASS, FAIL]\non_fail: 03-build.md\n---\n\nYou are a fresh reviewer. Walk every item in verify.md with evidence:\nthe gates, then the review areas that apply to this change.\n",
-  "05-approve.md": "---\nkind: human\nrole: you\n---\n\nShows the PR and the review.\nApprove to merge, or reject with a reason.\n",
+  "01-spec.md": "---\nkind: agent\nrole: spec-writer\nwrites: spec.md\nverdict: [READY, NEEDS-INFO]\n---\n\nScope the task to its smallest valuable slice and write spec.md:\nwhat changes, where, and how we will know it works.\n",
+  "02-build.md": "---\nkind: agent\nrole: builder\nrunner: inherit          # dispatch runner wins\nwrites: build-{iteration}.md\nsecrets: [GITHUB_TOKEN]\n---\n\nImplement spec.md in the worktree and commit.\nRead every feedback-*.md newer than your last build file.\nRun `factory check` before you stop.\n",
+  "03-review.md": "---\nkind: agent\nrole: reviewer\nskill: factory-verification\nwrites: review-{iteration}.md\nverdict: [PASS, FAIL]\non_fail: 02-build.md\n---\n\nYou are a fresh reviewer. Walk every item in verify.md with evidence:\nthe gates, then the review areas that apply to this change.\n",
+  "04-approve.md": "---\nkind: human\nrole: you\n---\n\nShows the PR and the review.\nApprove to merge, or reject with a reason.\n",
 };
 
 const VERIFY_MD = "# Done when\n\n- [ ] `factory check` passes (tests, typecheck, build)\n- [ ] No secret values in logs or step outputs\n- [ ] New behaviour has a test\n- [ ] README mentions anything a user must do differently\n";
@@ -274,7 +273,7 @@ export class MockBackend {
 
   private seedRuns(at: (m: number) => string) {
     const now = this.now();
-    const vault = this.makeRun("factory", "secrets-vault", { kind: "goal", state: "running", runner: "claude-code/opus/high", step: "03-build.md", iteration: 3, checks: [7, 10], started: 41, note: "Iteration 3 · verifying: 7 of 10 checks pass" }, at);
+    const vault = this.makeRun("factory", "secrets-vault", { kind: "goal", state: "running", runner: "claude-code/opus/high", step: "02-build.md", iteration: 3, checks: [7, 10], started: 41, note: "Iteration 3 · verifying: 7 of 10 checks pass" }, at);
     vault.checklist = [
       ["Secrets stored encrypted, never written to job files", "pass"], ["Grant scopes: one project, several, all", "pass"],
       ["Agent asks through the factory-secrets skill", "pass"], ["Preflight lists needed secrets before dispatch", "pass"],
@@ -285,13 +284,13 @@ export class MockBackend {
     vault.iterations = [{ n: 1, passed: 3, total: 10 }, { n: 2, passed: 6, total: 10 }, { n: 3, passed: 7, total: 10 }];
     vault.secrets = [{ name: "GITHUB_TOKEN", scope: "all projects", when: "preflight" }, { name: "VAULT_TEST_KEY", scope: "factory", when: "preflight" }, { name: "STRIPE_TEST_KEY", scope: "factory", when: "mid-run" }];
     vault.cost = { usd: 4.12, tokens: 1_900_000 };
-    for (const f of ["intake.md", "spec.md", "build-1.md", "review-1.md", "build-2.md", "review-2.md"]) {
+    for (const f of ["spec.md", "build-1.md", "review-1.md", "build-2.md", "review-2.md"]) {
       vault.outputs.set(f, `# ${f.replace(".md", "")}\n\n## Summary\n\n- ${f.startsWith("verify") ? "6 of 10 checks pass" : "Changes committed on the run branch"}\n- Next: grant scopes, resume after grant, audit log\n\n## Details\n\nSee the worktree at \`.factory/worktrees/${vault.sum.id}\`.\n\n\`\`\`sh\nbun test test/secrets.test.ts\n\`\`\`\n\nVerdict: ${f.startsWith("verify") ? "FAIL" : "PASS"}\n`);
     }
-    vault.steps.forEach((s) => { if (s.state === "done") { s.output = s.file === "01-intake.md" ? "intake.md" : s.file === "02-spec.md" ? "spec.md" : s.output; s.summary = s.file === "02-spec.md" ? ["Store values in the Keychain, metadata in markdown", "Grants: project slugs or *"] : ["Accepted · risk medium"]; } });
-    const vb = vault.steps.find((s) => s.file === "03-build.md");
+    vault.steps.forEach((s) => { if (s.state === "done") { s.output = s.file === "01-spec.md" ? "spec.md" : s.output; s.summary = s.file === "01-spec.md" ? ["Store values in the Keychain, metadata in markdown", "Grants: project slugs or *"] : ["Accepted · risk medium"]; } });
+    const vb = vault.steps.find((s) => s.file === "02-build.md");
     if (vb) { vb.iterations = 3; vb.output = "build-2.md"; vb.summary = ["Resume after grant", "Audit log of reads"]; }
-    const vv = vault.steps.find((s) => s.file === "04-review.md");
+    const vv = vault.steps.find((s) => s.file === "03-review.md");
     if (vv) { vv.iterations = 2; vv.output = "review-2.md"; vv.verdict = "FAIL"; vv.summary = ["6 of 10 checks pass"]; }
     const L: [number, RunEventKind, string][] = [
       [41, "step", "iteration 2 verified: 6/10 · next: grant scopes, resume after grant, audit log"], [40, "status", "iteration 3 started from verify-2.md feedback"],
@@ -303,40 +302,40 @@ export class MockBackend {
     for (const [m, k, text] of L) this.ev(vault, k, text, now - m * MIN);
     vault.log = L.map(([m, , text]) => `- ${new Date(now - m * MIN).toISOString().slice(11, 19)} ${text}`);
 
-    const dnd = this.makeRun("factory", "kanban-dnd", { kind: "task", state: "running", runner: "codex/default/high", step: "03-build.md", started: 12, note: "Building · 14 files changed" }, at);
+    const dnd = this.makeRun("factory", "kanban-dnd", { kind: "task", state: "running", runner: "codex/default/high", step: "02-build.md", started: 12, note: "Building · 14 files changed" }, at);
     for (const [m, k, text] of [[12, "status", "dispatched · worktree factory/kanban-dnd"], [11, "step", "02-spec.md passed"], [9, "tool", "edit src/screens/Board.tsx  +120 −40"], [5, "tool", "edit src/data/board.ts  +88"], [2, "tool-result", "bun test: 9 pass"]] as [number, RunEventKind, string][]) this.ev(dnd, k, text, now - m * MIN);
     dnd.cost = { usd: 0.84, tokens: 410_000 };
     dnd.secrets = [{ name: "GITHUB_TOKEN", scope: "all projects", when: "preflight" }];
-    dnd.outputs.set("intake.md", "# Intake\n\n## Summary\n\n- Worth building: the board is the main screen\n- Risk: low\n\nVerdict: ACCEPT\n");
+    dnd.outputs.set("spec.md", "# Spec\n\n## Summary\n\n- Smallest slice: pointer drag between columns, keyboard moves next\n- Risk: low\n\nDecision: READY\n");
     dnd.outputs.set("spec.md", "# Spec\n\n## Summary\n\n- Pointer-event drag with a floating card\n- Optimistic PATCH, rollback on error\n\n## Steps\n\n1. `board.ts`: pure move logic\n2. `Board.tsx`: drag layer\n");
 
     const meters = this.makeRun("factory", "usage-meters", { kind: "task", state: "waiting-secrets", runner: "codex/default/medium", step: null, started: 18, note: "Paused before start: waiting on OPENAI_ADMIN_KEY", waiting_on: { secrets: ["OPENAI_ADMIN_KEY"] } }, at);
     this.ev(meters, "secret", "preflight: OPENAI_ADMIN_KEY is missing → asked you", now - 18 * MIN);
 
-    const ag = this.makeRun("factory", "antigravity-adapter", { kind: "task", state: "needs-you", runner: "antigravity/default/high", step: "05-approve.md", started: 95, note: "All steps passed · ready to approve", waiting_on: { human: "approve" }, pr: 44 }, at);
-    ag.steps.forEach((s) => { if (s.file !== "05-approve.md") { s.state = "done"; s.verdict = s.kind === "agent" ? "PASS" : null; } });
+    const ag = this.makeRun("factory", "antigravity-adapter", { kind: "task", state: "needs-you", runner: "antigravity/default/high", step: "04-approve.md", started: 95, note: "All steps passed · ready to approve", waiting_on: { human: "approve" }, pr: 44 }, at);
+    ag.steps.forEach((s) => { if (s.file !== "04-approve.md") { s.state = "done"; s.verdict = s.kind === "agent" ? "PASS" : null; } });
     ag.outputs.set("review-1.md", "# Review\n\n## Summary\n\n- Adapter matches the harness interface\n- Usage parser handles both quota windows\n\nVerdict: PASS\n");
     ag.cost = { usd: 2.3, tokens: 1_100_000 };
     this.ev(ag, "verdict", "04-review.md: PASS", now - 9 * MIN);
     this.ev(ag, "status", "waiting for your approval · PR #44", now - 9 * MIN);
 
-    this.makeRun("factory", "onboard-projects", { kind: "task", state: "done", runner: "claude-code/opus/high", step: "05-approve.md", started: 300, finished: 120, note: "Merged · PR #41", pr: 41 }, at);
-    const ms = this.makeRun("factory", "markdown-steps", { kind: "goal", state: "done", runner: "claude-code/sonnet/high", step: "04-review.md", iteration: 2, checks: [8, 8], started: 60 * 28, finished: 60 * 26, note: "All 8 checks pass · merged", pr: 39 }, at);
+    this.makeRun("factory", "onboard-projects", { kind: "task", state: "done", runner: "claude-code/opus/high", step: "04-approve.md", started: 300, finished: 120, note: "Merged · PR #41", pr: 41 }, at);
+    const ms = this.makeRun("factory", "markdown-steps", { kind: "goal", state: "done", runner: "claude-code/sonnet/high", step: "03-review.md", iteration: 2, checks: [8, 8], started: 60 * 28, finished: 60 * 26, note: "All 8 checks pass · merged", pr: 39 }, at);
     ms.iterations = [{ n: 1, passed: 5, total: 8 }, { n: 2, passed: 8, total: 8 }];
 
-    const rl = this.makeRun("api-server", "rate-limit", { kind: "task", state: "running", runner: "codex/default/high", step: "02-spec.md", started: 6, note: "Writing the spec" }, at);
+    const rl = this.makeRun("api-server", "rate-limit", { kind: "task", state: "running", runner: "codex/default/high", step: "01-spec.md", started: 6, note: "Writing the spec" }, at);
     this.ev(rl, "status", "dispatched · worktree factory/rate-limit", now - 6 * MIN);
-    this.ev(rl, "step", "01-intake.md: ACCEPT · risk low", now - 4 * MIN);
+    this.ev(rl, "step", "01-spec.md: READY · risk low", now - 4 * MIN);
 
-    const oc = this.makeRun("mobile-app", "offline-crash", { kind: "goal", state: "running", runner: "antigravity/default/high", host: "devbox", step: "03-build.md", iteration: 1, checks: [2, 5], started: 22, note: "Iteration 1 · 2 of 5 checks pass" }, at);
+    const oc = this.makeRun("mobile-app", "offline-crash", { kind: "goal", state: "running", runner: "antigravity/default/high", host: "devbox", step: "02-build.md", iteration: 1, checks: [2, 5], started: 22, note: "Iteration 1 · 2 of 5 checks pass" }, at);
     const t = this.projects.get("mobile-app")!.tasks.find((x) => x.slug === "offline-crash")!;
     oc.checklist = t.doneWhen.map((text, i) => ({ text, state: i < 2 ? "pass" : i === 2 ? "running" : "pending", note: null }));
     oc.iterations = [{ n: 1, passed: 2, total: 5 }];
     this.ev(oc, "status", "dispatched on devbox · ssh", now - 22 * MIN);
     this.ev(oc, "tool", "edit src/links/open.ts  +22 −3", now - 15 * MIN);
 
-    const pc = this.makeRun("marketing-site", "pricing-page-copy", { kind: "task", state: "needs-you", runner: "claude-code/sonnet/medium", step: "05-approve.md", started: 200, note: "Review comment from ana-l · changes requested", waiting_on: { human: "approve" }, pr: 9 }, at);
-    pc.steps.forEach((s) => { if (s.file !== "05-approve.md") s.state = "done"; });
+    const pc = this.makeRun("marketing-site", "pricing-page-copy", { kind: "task", state: "needs-you", runner: "claude-code/sonnet/medium", step: "04-approve.md", started: 200, note: "Review comment from ana-l · changes requested", waiting_on: { human: "approve" }, pr: 9 }, at);
+    pc.steps.forEach((s) => { if (s.file !== "04-approve.md") s.state = "done"; });
   }
 
   private seedSecrets(at: (m: number) => string) {

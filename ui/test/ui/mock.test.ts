@@ -27,13 +27,13 @@ describe("fixtures", () => {
   });
   test("steps come from the markdown files", () => {
     const steps = fresh().handle("GET", "/api/projects/factory/steps") as Step[];
-    expect(steps.map((s) => s.file)).toEqual(["01-intake.md", "02-spec.md", "03-build.md", "04-review.md", "05-approve.md"]);
-    const review = steps[3];
-    expect(review.on_fail).toBe("03-build.md");
+    expect(steps.map((s) => s.file)).toEqual(["01-spec.md", "02-build.md", "03-review.md", "04-approve.md"]);
+    const review = steps[2];
+    expect(review.on_fail).toBe("02-build.md");
     expect(review.skills).toEqual(["factory-verification"]);
-    expect(steps[0].runner).toEqual({ harness: "claude-code", model: "sonnet", effort: "medium" });
-    expect(steps[2].runner).toBe("inherit");
-    expect(steps[4].kind).toBe("human");
+    expect(steps[0].verdict).toEqual(["READY", "NEEDS-INFO"]);
+    expect(steps[1].runner).toBe("inherit");
+    expect(steps[3].kind).toBe("human");
   });
   test("front matter parser", () => {
     const { data, body } = frontMatter("---\nkind: agent\nsecrets: [A, B]   # two\nn: 3\n---\n\nHello\n");
@@ -103,7 +103,7 @@ describe("dispatch and secrets", () => {
     m.handle("POST", `/api/secrets/requests/${req.id}/grant`, { value: "s3cret", grants: ["api-server"] });
     const after = m.handle("GET", `/api/runs/${run.id}`) as RunDetail;
     expect(after.run.state).toBe("running");
-    expect(after.run.step).toBe("01-intake.md");
+    expect(after.run.step).toBe("01-spec.md");
     expect(m.requests.find((r) => r.id === req.id)?.state).toBe("granted");
   });
   test("granting the seeded request resumes the waiting run", () => {
@@ -189,7 +189,7 @@ describe("projects", () => {
     expect(bad.problems.length).toBeGreaterThan(0);
     const p = m.handle("POST", "/api/projects", { host: "devbox", path: "~/src/billing", settings: { merge: "local" } }) as { slug: string; host: string; settings: { merge: string } };
     expect(p).toMatchObject({ slug: "billing", host: "devbox", settings: { merge: "local" } });
-    expect((m.handle("GET", "/api/projects/billing/steps") as Step[]).length).toBe(5);
+    expect((m.handle("GET", "/api/projects/billing/steps") as Step[]).length).toBe(4);
   });
   test("unknown routes 404", () => {
     expect(() => fresh().handle("GET", "/api/nope")).toThrow("Not found");

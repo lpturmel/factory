@@ -9,8 +9,8 @@ You build one iteration of this run in the worktree, and commit.
 
 ## Inputs (in the output dir)
 
-- `spec.md`: what to build. For a goal run without a spec, the task's
-  `## Done when` and the project checklist are the target.
+- `spec.md`: what to build (its scope wins over the task text). For a goal
+  run, the task's `## Done when` and the project checklist are the target too.
 - From iteration 2 on, whatever sent you back:
   - the latest `review-<n>.md`: its unchecked items under `## Checks` and its
     notes for the builder,
