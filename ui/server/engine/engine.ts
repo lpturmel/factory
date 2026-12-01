@@ -690,10 +690,12 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return;
     }
     const body = await prBody(d);
-    const r = await mergePr(ctx.conn, wt, { base, branch: d.branch!, title: d.title, body, existing: d.pr, auto: mode === "pr-auto" });
+    const how = mode === "pr-auto" ? "auto" : mode === "pr-merge" ? "now" : "open";
+    const r = await mergePr(ctx.conn, wt, { base, branch: d.branch!, title: d.title, body, existing: d.pr, how });
     if (!r.ok) { await needsYou(d, r.note); return; }
     await update(d.id, (x) => { if (r.pr) x.pr = r.pr; });
-    await finish(d, r.note, ctx, false, "review");
+    if (r.merged) await finish(d, r.note, ctx, true, "done");
+    else await finish(d, r.note, ctx, false, "review");
   }
 
   async function prBody(d: RunDoc): Promise<string> {

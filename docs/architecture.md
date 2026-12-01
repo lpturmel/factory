@@ -79,7 +79,7 @@ added_at: 2026-12-01T15:00:00Z
 `.factory/project.md`
 ```yaml
 runner: claude-code/opus/high
-merge: pr               # pr | pr-auto | local
+merge: pr               # pr | pr-auto | pr-merge | local
 base_branch: main
 max_iterations: 4       # task runs
 goal_max_iterations: 8  # goal loops

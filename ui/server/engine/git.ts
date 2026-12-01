@@ -47,8 +47,8 @@ export type MergeResult =
   | { ok: true; note: string; pr?: { number: number; url: string }; merged: boolean }
   | { ok: false; note: string };
 
-/** Push the branch and open (or reuse) a PR; `auto` also turns on auto-merge (squash). */
-export async function mergePr(conn: HostConn, wt: string, o: { base: string; branch: string; title: string; body: string; existing: { number: number; url: string } | null; auto: boolean }): Promise<MergeResult> {
+/** Push the branch and open (or reuse) a PR; `auto` turns on auto-merge, `now` squash-merges it at once. */
+export async function mergePr(conn: HostConn, wt: string, o: { base: string; branch: string; title: string; body: string; existing: { number: number; url: string } | null; how: "open" | "auto" | "now" }): Promise<MergeResult> {
   const push = await git(conn, wt, ["push", "--force-with-lease", "-u", "origin", o.branch], { timeoutMs: 300_000 });
   if (push.code !== 0) return { ok: false, note: `push failed: ${(push.stderr || push.stdout).trim().slice(-300)}` };
   let pr = o.existing;
@@ -72,7 +72,12 @@ export async function mergePr(conn: HostConn, wt: string, o: { base: string; bra
     if (r.code !== 0 || !m) return { ok: false, note: `gh pr create failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
     pr = { number: Number(m[1]), url };
   }
-  if (o.auto) {
+  if (o.how === "now") {
+    const r = await conn.exec(["gh", "pr", "merge", String(pr.number), "--squash"], { cwd: wt, timeoutMs: 300_000 });
+    if (r.code !== 0) return { ok: false, note: `PR #${pr.number} open; gh pr merge --squash failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
+    return { ok: true, pr, merged: true, note: `merged PR #${pr.number} (squash)` };
+  }
+  if (o.how === "auto") {
     const r = await conn.exec(["gh", "pr", "merge", String(pr.number), "--auto", "--squash"], { cwd: wt, timeoutMs: 120_000 });
     if (r.code !== 0) return { ok: true, pr, merged: false, note: `PR #${pr.number} open; auto-merge failed: ${(r.stderr || r.stdout).trim().slice(-200)}` };
     return { ok: true, pr, merged: false, note: `PR #${pr.number} open with auto-merge (squash)` };

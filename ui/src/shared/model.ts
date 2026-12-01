@@ -43,7 +43,7 @@ export interface HarnessInfo {
 
 export interface ProjectSettings {
   runner: Runner;
-  merge: "pr" | "pr-auto" | "local";
+  merge: "pr" | "pr-auto" | "pr-merge" | "local";
   base_branch: string;
   max_iterations: number;
   goal_max_iterations: number;

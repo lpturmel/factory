@@ -16,6 +16,7 @@ The factory app reads the front matter above. Change it here or in the app
 - `runner`: default `harness/model/effort` for every step whose runner is
   `inherit`. A task's `runner:` and a dispatch override win over it.
 - `merge`: `pr` (push and open a PR), `pr-auto` (also turn on auto-merge),
+  `pr-merge` (open the PR and squash-merge it right away, for repos without auto-merge),
   `local` (fast-forward `base_branch`).
 - `max_iterations` / `goal_max_iterations`: how many times a failing verdict
   may send a task / goal run back to its `on_fail` step before it needs you.
