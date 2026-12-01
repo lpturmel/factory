@@ -2,7 +2,7 @@
 // Mutations send `content-type: application/json` (the server refuses them otherwise).
 // In mock mode the same calls go to the in-memory backend in data/mock.ts (loaded on demand).
 import type {
-  ApiErrorBody, AppState, BusEvent, DispatchRequest, Host, InboxItem, InspectResult, OnboardRequest, PreflightResult, Project,
+  ApiErrorBody, AppState, BacklogSyncStatus, BusEvent, DispatchRequest, Host, InboxItem, InspectResult, OnboardRequest, PreflightResult, Project,
   ProjectSettings, RunDetail, RunEvent, RunState, RunSummary, SecretAuditLine, SecretMeta, SecretRequest, Step, Task, TaskKind,
   TaskPatch, TaskStatus, UsageReport,
 } from "../shared/model.ts";
@@ -133,6 +133,8 @@ export const api = {
   file: async (p: string, path: string, s?: AbortSignal) => asText(await call<unknown>("GET", `/api/projects/${e(p)}/files${qs({ path })}`, undefined, s)),
   saveFile: (p: string, path: string, text: string) => call<unknown>("PUT", `/api/projects/${e(p)}/files${qs({ path })}`, { path, text }),
   steps: (p: string, s?: AbortSignal) => call<Step[]>("GET", `/api/projects/${e(p)}/steps`, undefined, s),
+  backlog: (p: string, s?: AbortSignal) => call<BacklogSyncStatus>("GET", `/api/projects/${e(p)}/backlog`, undefined, s),
+  syncBacklog: (p: string) => call<BacklogSyncStatus>("POST", `/api/projects/${e(p)}/backlog/sync`, {}),
 
   tasks: (p: string, s?: AbortSignal) => call<Task[]>("GET", `/api/projects/${e(p)}/tasks`, undefined, s),
   createTask: (p: string, t: NewTask) => call<Task>("POST", `/api/projects/${e(p)}/tasks`, t),

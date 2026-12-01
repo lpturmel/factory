@@ -2,8 +2,8 @@
 // onboarding writes into the repo (only a .factory/ folder of markdown).
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { useNavigate } from "@solidjs/router";
-import type { Effort, HarnessId, InspectResult, ProjectSettings } from "../shared/model.ts";
-import { EFFORTS, HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
+import type { BacklogSource, Effort, HarnessId, InspectResult, ProjectSettings } from "../shared/model.ts";
+import { DEFAULT_BACKLOG_LABEL, EFFORTS, HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { canSubmit, isCurrent, type Inspected } from "../data/onboard.ts";
@@ -52,6 +52,11 @@ export default function Onboard() {
   const [model, setModel] = createSignal("");
   const [effort, setEffort] = createSignal<Effort>("high");
   const [checks, setChecks] = createSignal<string | null>(null);
+  const [backlog, setBacklog] = createSignal<BacklogSource>("local");
+  const [label, setLabel] = createSignal(DEFAULT_BACKLOG_LABEL);
+  /** GitHub issues need a GitHub remote; before inspection we don't know yet, so allow the choice. */
+  const canGithub = () => !ins() || !!ins()!.repo;
+  const chosenBacklog = (): BacklogSource => (backlog() === "github" && canGithub() ? "github" : "local");
   const [busy, setBusy] = createSignal(false);
   const [err, setErr] = createSignal<string | null>(null);
   const [addingHost, setAddingHost] = createSignal(false);
@@ -92,11 +97,14 @@ export default function Onboard() {
     try {
       const proj = await api.onboard({
         host: host(), path: path().trim(), name: name().trim() || undefined,
-        settings: { merge: merge(), base_branch: base().trim() || ins()?.defaultBranch || "main", runner: { harness: h(), model: chosenModel(), effort: effort() } },
+        settings: {
+          merge: merge(), base_branch: base().trim() || ins()?.defaultBranch || "main", runner: { harness: h(), model: chosenModel(), effort: effort() },
+          backlog: chosenBacklog(), ...(chosenBacklog() === "github" ? { backlog_label: label().trim() || DEFAULT_BACKLOG_LABEL } : {}),
+        },
         checks: (checks() ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean),
       });
       live.refreshState();
-      toasts.show(`Added ${proj.name}. Review its steps.`);
+      toasts.show(chosenBacklog() === "github" ? `Added ${proj.name}. Its “${label().trim() || DEFAULT_BACKLOG_LABEL}” issues are syncing to the board.` : `Added ${proj.name}. Review its steps.`);
       navigate(href(`/p/${encodeURIComponent(proj.slug)}/pipeline`));
     } catch (e2) {
       setErr(errorText(e2));
@@ -182,7 +190,29 @@ export default function Onboard() {
                 <input type="text" class="mono" value={base()} placeholder={ins()?.defaultBranch ?? "main"} onInput={(e) => setBase(e.currentTarget.value)} />
               </label>
             </div>
-            <p class="muted small">Backlog: one markdown file per card in <span class="mono">.factory/backlog/</span>. GitHub issues arrive through the Inbox, where “Make a task” turns one into a card.</p>
+            <div class="field">
+              <span class="field-label" id="backlog-h">Backlog</span>
+              <div class="host-pick" role="radiogroup" aria-labelledby="backlog-h">
+                <button type="button" role="radio" aria-checked={chosenBacklog() === "local" ? "true" : "false"} class={["kind-opt", { on: chosenBacklog() === "local" }]} onClick={() => setBacklog("local")}>
+                  <span class="kind-opt-t"><Icon name="file" size={14} />Local files</span>
+                  <span class="kind-opt-d">one markdown file per card</span>
+                </button>
+                <button type="button" role="radio" aria-checked={chosenBacklog() === "github" ? "true" : "false"} class={["kind-opt", { on: chosenBacklog() === "github" }]}
+                  disabled={!canGithub()} title={canGithub() ? undefined : "This repo has no GitHub remote"} onClick={() => setBacklog("github")}>
+                  <span class="kind-opt-t"><Icon name="github" size={14} />GitHub issues</span>
+                  <span class="kind-opt-d">{canGithub() ? (ins()?.repo ? `issues of ${ins()!.repo}, synced every minute` : "synced every minute") : "needs a GitHub remote"}</span>
+                </button>
+              </div>
+            </div>
+            <Show when={chosenBacklog() === "github"} fallback={
+              <p class="muted small">Cards live in <span class="mono">.factory/backlog/</span>. GitHub issues can still come in through the Inbox (“Make a task”).</p>
+            }>
+              <label class="field">
+                <span class="field-label">Issue label</span>
+                <input type="text" class="mono" value={label()} placeholder={DEFAULT_BACKLOG_LABEL} maxlength={50} spellcheck={false} onInput={(e) => setLabel(e.currentTarget.value)} />
+              </label>
+              <p class="muted small">Open issues with this label become cards in Backlog. Cards you add here open an issue with the label. Closing an issue moves its card to Done, and a card that finishes closes its issue. The label is created if the repo doesn't have it.</p>
+            </Show>
             <label class="field">
               <span class="field-label">Check commands, one per line (written to checks.md)</span>
               <textarea rows="3" class="mono" value={checks() ?? ""} placeholder="npm test" onInput={(e) => setChecks(e.currentTarget.value)} />

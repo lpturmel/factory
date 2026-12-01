@@ -87,6 +87,8 @@ max_iterations: 4       # task runs
 goal_max_iterations: 8  # goal loops
 preflight: agent        # agent | declared
 secrets: []             # names every run of this project needs
+backlog: local          # local | github (sync the repo's GitHub issues with the board)
+backlog_label: factory  # backlog: github — open issues with this label are cards
 ```
 
 `.factory/steps/NN-name.md`
@@ -231,6 +233,35 @@ Body: the comment or review text.
 6. **Board.** The engine moves the card: `doing` on dispatch, `review` on a
    human step or a finished run awaiting merge, `done` on merge.
 
+## GitHub issues backlog
+
+A project with `backlog: github` (chosen at onboarding, or set in
+`project.md`) keeps its cards in step with the repo's issues
+(`projects/backlog.ts`). Onboarding (and turning it on later) checks that `gh`
+can see the repo, that issues are on, and creates the label if it's missing.
+The app syncs every project like this about once a minute (`settings.md`
+`backlog.poll_seconds`, default 60; `0` turns polling off) and on the board's
+Sync button:
+
+- An open issue with the label and no card gets a card in Backlog
+  (`source: gh#N`, `source_url`, `author`). When the issue changes on GitHub,
+  its title and body are copied to the card. A local edit to the card stays
+  until the issue changes again.
+- A card whose issue closes moves to Done, unless a run is working on it.
+- A card that reaches Done closes its issue once, with a comment naming the
+  run and its PR. If the issue is reopened, the card goes back to Backlog.
+  A PR made for an issue's card says `Closes #N`, so merging it on GitHub
+  closes the issue, and the next sync moves the card to Done.
+- A card made in the app (`POST /api/projects/:p/tasks`) opens an issue with
+  the label. If that fails, the card is marked `issue_pending: true` and the
+  next sync tries again.
+
+Only cards whose `source_url` is an issue of this repo are linked. An inbox
+card that points at a PR or at another repo is left alone. The sync keeps its
+bookkeeping in the card's front matter (`issue_updated_at`,
+`issue_closed_at`). `gh` runs on this Mac, so ssh-hosted projects sync the
+same way.
+
 ## Trust model
 
 On the `local` host, agents run as the same OS user as the factory: they can
@@ -249,7 +280,7 @@ machine) or in a sandboxed harness.
 | `hosts/` | `HostService`: hosts registry + `exec`/`spawn`/file ops over local or ssh. |
 | `harness/` | One adapter per harness: command line, stream parser, resume. |
 | `engine/` | `EngineService`: preflight, worktrees, step loop, verdicts, goal loop, runs. |
-| `projects/` | `ProjectService` + `TaskService`: registry, onboarding, `.factory` files, backlog CRUD. |
+| `projects/` | `ProjectService` + `TaskService` + `BacklogService`: registry, onboarding, `.factory` files, backlog CRUD, GitHub issues sync. |
 | `secrets/` | `SecretService`: keychain values, grants, requests, audit, redaction. |
 | `inbox/` | `InboxService`: GitHub notifications via `gh`. |
 | `usage/` | `UsageService`: per-harness limits. |
@@ -306,6 +337,8 @@ POST   /api/projects/inspect                        {host, path} → what onboar
 GET    /api/projects/:p/settings  PUT …              .factory/project.md front matter
 GET    /api/projects/:p/files?path=…  PUT …          read/write a .factory/*.md file
 GET    /api/projects/:p/steps
+GET    /api/projects/:p/backlog                    BacklogSyncStatus (GitHub issues sync)
+POST   /api/projects/:p/backlog/sync               sync now → BacklogSyncStatus
 GET    /api/projects/:p/tasks  POST …
 PATCH  /api/projects/:p/tasks/:t                    {status?, order?, title?, ...}; moves cards
 DELETE /api/projects/:p/tasks/:t

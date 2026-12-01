@@ -36,7 +36,17 @@ export const register: Register = (r, s) => {
   r.get("/api/projects/:p/checks", (c) => s.projects.checks(c.params.p));
 
   r.get("/api/projects/:p/tasks", (c) => s.tasks.list(c.params.p));
-  r.post("/api/projects/:p/tasks", async (c) => s.tasks.create(c.params.p, await c.json()));
+  r.post("/api/projects/:p/tasks", async (c) => {
+    const b = await c.json<Record<string, unknown>>();
+    const { meta: _meta, ...t } = b ?? {};   // front-matter metadata is server-side only
+    const task = await s.tasks.create(c.params.p, t as unknown as Parameters<typeof s.tasks.create>[1]);
+    return s.backlog ? s.backlog.afterCreate(c.params.p, task) : task;
+  });
+  r.get("/api/projects/:p/backlog", (c) => s.backlog.status(c.params.p));
+  r.post("/api/projects/:p/backlog/sync", async (c) => {
+    await s.projects.require(c.params.p);
+    return (await s.backlog.sync(c.params.p))[0];
+  });
   r.get("/api/projects/:p/tasks/:t", async (c) => {
     const t = await s.tasks.get(c.params.p, c.params.t);
     if (!t) throw notFound(`Task "${c.params.t}" not found in ${c.params.p}`);

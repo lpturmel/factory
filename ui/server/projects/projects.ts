@@ -112,6 +112,18 @@ export function createProjects(s: Services, opts: { watch?: boolean } = {}): Pro
     return slug;
   }
 
+  /** `backlog: github` needs a GitHub remote, gh access to the repo with issues on, and the label. 400 otherwise. */
+  async function prepareGithub(repo: string | null, label: string): Promise<void> {
+    if (!repo) throw badRequest("backlog: GitHub issues need a GitHub remote (origin) on the repo. Add one, or keep the local backlog.");
+    if (!s.backlog) return;
+    try { await s.backlog.prepare(repo, label); } catch (err) {
+      throw badRequest(`backlog: can't use GitHub issues of ${repo}: ${errMsg(err)}`);
+    }
+  }
+  const kickSync = (slug: string) => {
+    s.backlog?.sync(slug).catch((err) => console.warn(`[backlog] ${slug}: ${errMsg(err)}`));
+  };
+
   const svc: ProjectServiceImpl = {
     async list() {
       const out = await Promise.all((await listEntries(s.paths)).map(build));
@@ -148,6 +160,7 @@ export function createProjects(s: Services, opts: { watch?: boolean } = {}): Pro
         const dup = ins.problems.find((x) => x.startsWith("Already added"));
         if (dup) throw conflict(dup);
         if (ins.problems.length) throw badRequest(ins.problems.join(" "));
+        if (patch.backlog === "github") await prepareGithub(ins.repo, patch.backlog_label ?? DEFAULT_SETTINGS.backlog_label);
         const c = await s.hosts.connect(host);
         const repo = ins.path;
         const dir = pjoin(repo, ".factory");
@@ -193,6 +206,7 @@ export function createProjects(s: Services, opts: { watch?: boolean } = {}): Pro
         await writeEntry(s.paths, { slug, name, host, path: repo, repo: ins.repo, added_at: nowIso() });
         emit(slug);
         resync();
+        if (settings.backlog === "github") kickSync(slug);
         return build((await readEntry(s.paths, slug))!);
       });
     },
@@ -228,13 +242,19 @@ export function createProjects(s: Services, opts: { watch?: boolean } = {}): Pro
     async saveSettings(slug, p) {
       const patch = validatePatch(p as Record<string, unknown>);
       const { e, c } = await usable(slug);
+      let turnedOn = false;
       const out = await lock(`settings:${slug}`, async () => {
         const doc = (await readProjectMd(c, e)) ?? { data: {}, body: PROJECT_MD_BODY };
+        let before: ProjectSettings | null = null;
+        try { before = parseSettings(doc.data); } catch { /* a broken project.md is what this save fixes */ }
         const settings: ProjectSettings = parseSettings({ ...doc.data, ...patch });
+        turnedOn = settings.backlog === "github" && (before?.backlog !== "github" || before.backlog_label !== settings.backlog_label);
+        if (turnedOn) await prepareGithub(e.repo, settings.backlog_label);
         await c.writeFile(pjoin(fdir(e), "project.md"), renderMd(settingsToData(doc.data, settings), doc.body));
         return settings;
       });
       emit(slug);
+      if (turnedOn) kickSync(slug);
       return out;
     },
 

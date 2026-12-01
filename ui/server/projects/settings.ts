@@ -1,6 +1,6 @@
 // `.factory/project.md` front matter <-> ProjectSettings, with validation that names the bad field.
 import type { ProjectSettings } from "../../src/shared/model.ts";
-import { formatRunner } from "../../src/shared/model.ts";
+import { BACKLOG_SOURCES, DEFAULT_BACKLOG_LABEL, formatRunner } from "../../src/shared/model.ts";
 import { badRequest } from "../core/http.ts";
 import { coerceRunner, coerceSecretNames } from "./util.ts";
 
@@ -12,6 +12,8 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   goal_max_iterations: 8,
   preflight: "agent",
   secrets: [],
+  backlog: "local",
+  backlog_label: DEFAULT_BACKLOG_LABEL,
 };
 
 const MERGES: ProjectSettings["merge"][] = ["pr", "pr-auto", "pr-merge", "local"];
@@ -41,6 +43,13 @@ export function validateField<K extends keyof ProjectSettings>(key: K, v: unknow
     case "max_iterations":
     case "goal_max_iterations": return posInt(v, f) as ProjectSettings[K];
     case "secrets": return coerceSecretNames(v, "secrets") as ProjectSettings[K];
+    case "backlog": return oneOf(v, BACKLOG_SOURCES, "backlog") as ProjectSettings[K];
+    case "backlog_label": {
+      // GitHub's label filter splits on commas; keep names short and printable.
+      const t = typeof v === "string" ? v.trim() : "";
+      if (!t || t.length > 50 || /[,\n\r]/.test(t)) throw badRequest(`backlog_label: ${JSON.stringify(v)} is not a label name (1-50 characters, no commas)`);
+      return t as ProjectSettings[K];
+    }
     case "base_branch": {
       if (typeof v !== "string" || !BRANCH.test(v.trim())) throw badRequest(`base_branch: ${JSON.stringify(v)} is not a branch name`);
       return v.trim() as ProjectSettings[K];
@@ -81,5 +90,7 @@ export function settingsToData(data: Record<string, unknown>, s: ProjectSettings
     goal_max_iterations: s.goal_max_iterations,
     preflight: s.preflight,
     secrets: s.secrets,
+    backlog: s.backlog,
+    backlog_label: s.backlog_label,
   };
 }

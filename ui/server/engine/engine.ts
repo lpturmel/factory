@@ -11,7 +11,7 @@ import type {
   CheckItem, DispatchRequest, HarnessId, PreflightResult, Project, ProjectSettings, Runner, RunDetail, RunEvent,
   RunEventKind, RunState, RunStepStatus, RunSummary, Step, Task, TaskStatus,
 } from "../../src/shared/model.ts";
-import { ACTIVE_RUN_STATES, EFFORTS, formatRunner, HARNESS_IDS, parseRunner } from "../../src/shared/model.ts";
+import { ACTIVE_RUN_STATES, EFFORTS, formatRunner, HARNESS_IDS, linkedIssue, parseRunner } from "../../src/shared/model.ts";
 import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { nowIso, parseMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
@@ -968,7 +968,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       git(["log", "--oneline", "--no-decorate", "-n", "500", `${base}..HEAD`]),
     ]);
     const checklist = await engine.checklist(d.id).catch(() => [] as CheckItem[]);
-    const body = buildPrBody({ id: d.id, task: d.task, kind: d.kind, iteration: d.iteration, checks: d.checks, status, outputs, checklist, diffStat, commits });
+    const issue = ctx.task ? linkedIssue(ctx.task, ctx.project.repo) : null;
+    const body = buildPrBody({ id: d.id, task: d.task, kind: d.kind, iteration: d.iteration, checks: d.checks, status, outputs, checklist, diffStat, commits, issue });
     return forRun(d.id, await refreshRedactor(d.project))(body);
   }
 

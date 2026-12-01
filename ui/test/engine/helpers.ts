@@ -92,7 +92,7 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
 
   const settings: ProjectSettings = {
     runner: { harness: "claude-code", model: "opus", effort: "high" },
-    merge: "local", base_branch: "main", max_iterations: 3, goal_max_iterations: 4, preflight: "declared", secrets: [],
+    merge: "local", base_branch: "main", max_iterations: 3, goal_max_iterations: 4, preflight: "declared", secrets: [], backlog: "local", backlog_label: "factory",
     ...o.settings,
   };
   const tasks = new Map<string, Task>();
@@ -136,6 +136,7 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
     list: async () => [...tasks.values()],
     get: async (_p, slug) => tasks.get(slug) ?? null,
     create: async () => { throw new Error("n/a"); },
+    setMeta: async () => {},
     patch: async (_p, slug, p: TaskPatch) => {
       const t = tasks.get(slug);
       if (!t) throw notFound(slug);

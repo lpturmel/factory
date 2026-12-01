@@ -183,7 +183,7 @@ export class MockBackend {
   private seedProjects(at: (m: number) => string) {
     const R = (s: string) => parseRunner(s)!;
     const base = (runner: string, extra: Partial<ProjectSettings> = {}): ProjectSettings => ({
-      runner: R(runner), merge: "pr", base_branch: "main", max_iterations: 4, goal_max_iterations: 8, preflight: "agent", secrets: ["GITHUB_TOKEN"], ...extra,
+      runner: R(runner), merge: "pr", base_branch: "main", max_iterations: 4, goal_max_iterations: 8, preflight: "agent", secrets: ["GITHUB_TOKEN"], backlog: "local", backlog_label: "factory", ...extra,
     });
     this.addProject("factory", "factory", "local", "~/dev2/factory", "acme/factory", base("claude-code/opus/high"), at(60 * 24 * 30), ["bun test", "bunx tsc --noEmit", "bun --bun vite build"]);
     this.addProject("api-server", "api-server", "local", "~/dev/api-server", "acme/api-server", base("codex/default/high", { merge: "pr-auto" }), at(60 * 24 * 12), ["npm test", "npm run lint"]);
@@ -894,6 +894,13 @@ export class MockBackend {
         }
       }
       if (y === "steps" && is("GET", 4)) return this.stepsOf(x);
+      if (y === "backlog" && (is("GET", 4) || (is("POST", 5) && z === "sync"))) {
+        const synced = M === "POST" || p.settings.backlog === "github";
+        return {
+          project: x, source: p.settings.backlog, repo: p.meta.repo, label: p.settings.backlog_label, syncing: false,
+          last_sync_at: synced ? this.iso() : null, last: synced ? { added: 0, updated: 0, closed: 0, published: 0 } : null, error: null,
+        };
+      }
       if (y === "tasks") {
         if (is("GET", 4)) return p.tasks.map((t) => this.taskView(x, t));
         if (is("POST", 4)) return this.createTask(x, b);
@@ -1020,6 +1027,7 @@ export class MockBackend {
     for (let i = 2; this.projects.has(slug); i++) slug = `${slugify(name)}-${i}`;
     const settings: ProjectSettings = {
       runner: parseRunner("claude-code/opus/high")!, merge: "pr", base_branch: ins.defaultBranch ?? "main", max_iterations: 4, goal_max_iterations: 8, preflight: "agent", secrets: [],
+      backlog: "local", backlog_label: "factory",
       ...req.settings,
     };
     this.addProject(slug, name, req.host, req.path, ins.repo, settings, this.iso(), req.checks?.length ? req.checks : ins.suggestedChecks);
