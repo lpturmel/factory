@@ -228,8 +228,12 @@ Body: the comment or review text.
    the harness exits, the engine sees the open request, sets
    `waiting-secrets`, and on grant **resumes the same harness session** with
    the new env.
-6. **Board.** The engine moves the card: `doing` on dispatch, `review` on a
-   human step or a finished run awaiting merge, `done` on merge.
+6. **Board.** The engine moves the card: `doing` on dispatch and while
+   building, `review` from the pipeline's first review step on (a step using
+   `factory-verification` or with `role: reviewer`), on a human step, or when a
+   finished run awaits merge; back to `doing` when a failed review sends the
+   run back to an earlier step; `done` on merge. Step-entry moves only touch a
+   card that is in `doing` or `review`, so a card you parked elsewhere stays.
 
 ## Trust model
 

@@ -70,7 +70,8 @@ describe("engine: task runs", () => {
     expect(d.worktree).toBeNull();
     expect(existsSync(join(rig.repo, "feature.txt"))).toBe(true);   // main checkout fast-forwarded
     expect(sh(rig.repo, "git", "log", "--oneline", "-1")).toContain("fake: feature.txt");
-    expect(rig.moves.map((m) => m.status)).toEqual(["doing", "review", "doing", "done"]);
+    // The card stays in review through the approval: no bounce back to doing.
+    expect(rig.moves.map((m) => m.status)).toEqual(["doing", "review", "done"]);
     const evs = await rig.engine.events(run.id);
     expect(evs.map((e) => e.seq)).toEqual(evs.map((_, i) => i + 1));
     expect(evs.some((e) => e.kind === "verdict" && e.text.includes("ACCEPT"))).toBe(true);
@@ -97,6 +98,44 @@ describe("engine: task runs", () => {
     expect(d.steps.find((x) => x.file === "01-build.md")!.iterations).toBe(2);
     expect(rig.calls().map((c) => `${c.step}@${c.iteration}`)).toEqual(["01-build.md@1", "02-review.md@1", "01-build.md@2", "02-review.md@2"]);
     expect(existsSync(join(rig.repo, "b.txt"))).toBe(true);
+    // No review step (no verification skill, no reviewer role): the card only goes doing → done.
+    expect(rig.moves.map((m) => m.status)).toEqual(["doing", "done"]);
+  }, 30_000);
+
+  it("moves the card to review when the review step starts, and back to doing when the review fails", async () => {
+    rig = makeRig({ steps: {
+      "01-build.md": STEP({ kind: "agent", role: "builder", writes: "build-{iteration}.md" }),
+      "02-review.md": STEP({ kind: "agent", role: "reviewer", writes: "review-{iteration}.md", verdict: ["PASS", "CHANGES"], on_fail: "01-build.md" }),
+    } });
+    rig.addTask("cols");
+    rig.plan({ steps: {
+      "01-build.md": [{ write: "## Summary\n\n- b\n", commit: "a.txt" }, { write: "## Summary\n\n- b2\n", commit: "b.txt" }],
+      "02-review.md": [{ verdict: "CHANGES" }, { verdict: "PASS" }],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "cols" });
+    await rig.waitFor(run.id, (s) => s === "done");
+    expect(rig.moves.map((m) => m.status)).toEqual(["doing", "review", "doing", "review", "done"]);
+  }, 30_000);
+
+  it("leaves a card the human moved out of doing/review alone at step entry", async () => {
+    rig = makeRig({ steps: {
+      "01-build.md": STEP({ kind: "agent", role: "builder", writes: "build-{iteration}.md" }),
+      "02-verify.md": STEP({ kind: "agent", role: "verifier", writes: "verify-{iteration}.md", verdict: ["PASS", "FAIL"], on_fail: "01-build.md", skill: "factory-verification" }),
+      "03-approve.md": STEP({ kind: "human", role: "approver" }, "Approve it."),
+    } });
+    rig.addTask("manual");
+    rig.plan({ steps: {
+      "01-build.md": [{ write: "## Summary\n\n- b\n", commit: "a.txt" }],
+      "02-verify.md": [{ verdict: "PASS", extra: CHECKS([["Checks pass", true], ["Docs updated", true]]) }],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "manual" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    expect(rig.moves.map((m) => m.status)).toEqual(["doing", "review"]);
+    rig.tasks.get("manual")!.status = "backlog";   // the human parks the card meanwhile
+    rig.moves.length = 0;
+    await rig.engine.approve(run.id);
+    await rig.waitFor(run.id, (s) => s === "done");
+    expect(rig.moves.map((m) => m.status)).toEqual(["done"]);
   }, 30_000);
 
   it("stops in needs-you when out of iterations, and a message resumes the session", async () => {
