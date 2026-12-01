@@ -16,7 +16,8 @@ import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { nowIso, parseMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
 import type { EngineService, HarnessEvent, HostConn, Proc, Services, TurnSpec } from "../core/services.ts";
-import { addWorktree, commitsAhead, resolveBaseRef, mergeLocal, mergePr, removeWorktree } from "./git.ts";
+import { addWorktree, commitsAhead, editPrBody, resolveBaseRef, mergeLocal, mergePr, removeWorktree } from "./git.ts";
+import { buildPrBody, type PrStatus } from "./prbody.ts";
 import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets } from "./parse.ts";
 import { laneFile, laneFilePattern, laneTouched, planLanes, sectionBody, type Lane } from "./lanes.ts";
 import { buildPrompt, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
@@ -411,6 +412,9 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return;
     }
     await applyOutcome(fresh.id, steps, idx, out);
+    // A new verdict landed and the run already has a PR: keep its description current.
+    const after = await mustRead(fresh.id);
+    if (after.pr && after.worktree && after.history.length > fresh.history.length) await refreshPr(fresh.id, ctx);
   }
 
   async function applyOutcome(id: string, steps: Step[], idx: number, out: Outcome): Promise<void> {
@@ -932,7 +936,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       await finish(d, r.note, ctx, true, "done");
       return;
     }
-    const body = await prBody(d);
+    const body = await prBody(d, ctx, { phase: "ready" });
     const how = mode === "pr-auto" ? "auto" : mode === "pr-merge" ? "now" : "open";
     const r = await mergePr(ctx.conn, wt, { base, branch: d.branch!, title: d.title, body, existing: d.pr, how });
     if (!r.ok) { await needsYou(d, r.note); return; }
@@ -941,20 +945,45 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     else await finish(d, r.note, ctx, false, "review");
   }
 
-  async function prBody(d: RunDoc): Promise<string> {
+  /** The PR description (see prbody.ts), redacted for this run: it is published to GitHub. */
+  async function prBody(d: RunDoc, ctx: Ctx, status: PrStatus): Promise<string> {
     const dir = await runDir(d.id);
-    const lines = [`Factory run \`${d.id}\` for task \`${d.task}\` (${d.kind}, ${d.iteration} iteration(s)).`, ""];
+    const outputs: { step: string; text: string }[] = [];
     const seen = new Set<string>();
     for (const h of [...d.history].reverse()) {
       if (!h.output || seen.has(h.step) || h.state === "invalid") continue;
       seen.add(h.step);
-      try {
-        const b = summaryBullets(await readFile(join(dir, h.output), "utf8"));
-        if (b.length) lines.unshift(...[`### ${h.step}`, ...b.map((x) => `- ${x}`), ""]);
-      } catch { /* output gone */ }
+      try { outputs.unshift({ step: h.step, text: await readFile(join(dir, h.output), "utf8") }); } catch { /* output gone */ }
     }
-    if (d.checks) lines.push(`Checks: ${d.checks.passed}/${d.checks.total}`);
-    return lines.join("\n");
+    const base = d.base_ref ?? d.base_branch ?? ctx.settings.base_branch ?? "main";
+    const git = async (args: string[]): Promise<string | null> => {
+      if (!d.worktree) return null;
+      try {
+        const r = await ctx.conn.exec(["git", "-C", d.worktree, ...args], { timeoutMs: 60_000 });
+        return r.code === 0 ? r.stdout : null;
+      } catch { return null; }
+    };
+    const [diffStat, commits] = await Promise.all([
+      git(["diff", "--stat=200", `${base}...HEAD`]),
+      git(["log", "--oneline", "--no-decorate", "-n", "500", `${base}..HEAD`]),
+    ]);
+    const checklist = await engine.checklist(d.id).catch(() => [] as CheckItem[]);
+    const body = buildPrBody({ id: d.id, task: d.task, kind: d.kind, iteration: d.iteration, checks: d.checks, status, outputs, checklist, diffStat, commits });
+    return forRun(d.id, await refreshRedactor(d.project))(body);
+  }
+
+  /** After a step verdict, rewrite the description of the run's open PR. Best effort: never changes the run. */
+  async function refreshPr(id: string, ctx: Ctx): Promise<void> {
+    try {
+      const d = await mustRead(id);
+      if (!d.pr || !d.worktree) return;
+      const body = await prBody(d, ctx, { phase: "updating", step: d.step, iteration: d.iteration });
+      const r = await editPrBody(ctx.conn, d.worktree, d.pr.number, body);
+      if (r.ok) await event(d, "status", null, `PR #${d.pr.number} description refreshed`);
+      else await event(d, "status", null, `PR #${d.pr.number} description not refreshed: ${r.error}`);
+    } catch (e) {
+      try { const d = await mustRead(id); await event(d, "status", null, `PR description not refreshed: ${(e as Error).message}`); } catch { /* run gone */ }
+    }
   }
 
   /** Worktree cleanup and the card move happen before the state flips, so `done` is final when seen. */

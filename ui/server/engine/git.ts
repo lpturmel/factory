@@ -73,6 +73,12 @@ export async function mergePr(conn: HostConn, wt: string, o: { base: string; bra
       if (j.state === "OPEN") { pr = { number: j.number, url: j.url }; draft = j.isDraft; }
     } catch { /* not JSON: treat as no PR */ }
   }
+  let editNote = "";
+  if (pr) {
+    // A reused PR keeps its old description unless it is rewritten; a failure here never stops the merge.
+    const e = await editPrBody(conn, wt, pr.number, o.body);
+    if (!e.ok) editNote = `; description not updated: ${e.error}`;
+  }
   if (draft && pr) {
     const r = await conn.exec(["gh", "pr", "ready", String(pr.number)], { cwd: wt, timeoutMs: 60_000 });
     if (r.code !== 0) return { ok: false, note: `gh pr ready #${pr.number} failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
@@ -86,15 +92,26 @@ export async function mergePr(conn: HostConn, wt: string, o: { base: string; bra
   }
   if (o.how === "now") {
     const r = await conn.exec(["gh", "pr", "merge", String(pr.number), "--squash"], { cwd: wt, timeoutMs: 300_000 });
-    if (r.code !== 0) return { ok: false, note: `PR #${pr.number} open; gh pr merge --squash failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
-    return { ok: true, pr, merged: true, note: `merged PR #${pr.number} (squash)` };
+    if (r.code !== 0) return { ok: false, note: `PR #${pr.number} open; gh pr merge --squash failed: ${(r.stderr || r.stdout).trim().slice(-300)}${editNote}` };
+    return { ok: true, pr, merged: true, note: `merged PR #${pr.number} (squash)${editNote}` };
   }
   if (o.how === "auto") {
     const r = await conn.exec(["gh", "pr", "merge", String(pr.number), "--auto", "--squash"], { cwd: wt, timeoutMs: 120_000 });
-    if (r.code !== 0) return { ok: true, pr, merged: false, note: `PR #${pr.number} open; auto-merge failed: ${(r.stderr || r.stdout).trim().slice(-200)}` };
-    return { ok: true, pr, merged: false, note: `PR #${pr.number} open with auto-merge (squash)` };
+    if (r.code !== 0) return { ok: true, pr, merged: false, note: `PR #${pr.number} open; auto-merge failed: ${(r.stderr || r.stdout).trim().slice(-200)}${editNote}` };
+    return { ok: true, pr, merged: false, note: `PR #${pr.number} open with auto-merge (squash)${editNote}` };
   }
-  return { ok: true, pr, merged: false, note: `PR #${pr.number} open, awaiting merge` };
+  return { ok: true, pr, merged: false, note: `PR #${pr.number} open, awaiting merge${editNote}` };
+}
+
+/** `gh pr edit <n> --body-file -`: rewrites a PR's description. Never throws. */
+export async function editPrBody(conn: HostConn, wt: string, number: number, body: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const r = await conn.exec(["gh", "pr", "edit", String(number), "--body-file", "-"], { cwd: wt, stdin: body, timeoutMs: 60_000 });
+    if (r.code !== 0) return { ok: false, error: `gh pr edit #${number} failed: ${(r.stderr || r.stdout).trim().slice(-200)}` };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: `gh pr edit #${number} failed: ${(e as Error).message}` };
+  }
 }
 
 /** Merge the base into the branch, then fast-forward the base to the branch. */
