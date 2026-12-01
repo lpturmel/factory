@@ -1,10 +1,14 @@
 // Run state on disk: $FACTORY_HOME/runs/<project>/<run-id>/{run.md, events.jsonl, <outputs>}.
 // run.md front matter is the run (RunDoc); its body is the human log, one `- HH:MM:SS text` line per event.
 import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { RunEvent, RunState, RunSummary, TaskKind } from "../../src/shared/model.ts";
 import { parseRunner } from "../../src/shared/model.ts";
 import { nowIso, readMdOrNull, updateMd, writeMd } from "../core/md.ts";
+import { SLUG } from "../core/paths.ts";
+
+/** A run id is a single path segment: never `.`, `..`, a dot-folder or a separator. */
+export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export interface HistoryEntry {
   step: string;
@@ -73,15 +77,16 @@ export class RunStore {
   constructor(private root: string) {}
 
   dir(project: string, id: string): string {
+    if (!SLUG.test(project) || !RUN_ID.test(id)) throw new Error(`bad run path ${project}/${id}`);
     const d = join(this.root, project, id);
     this.dirs.set(id, d);
     return d;
   }
 
   async find(id: string): Promise<string | null> {
+    if (!RUN_ID.test(id)) return null;   // before the cache: nothing outside the runs root is ever served
     const known = this.dirs.get(id);
     if (known) return known;
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) return null;
     for (const p of await this.projects()) {
       const d = join(this.root, p, id);
       try { if ((await stat(join(d, "run.md"))).isFile()) { this.dirs.set(id, d); return d; } } catch { /* not here */ }
@@ -90,14 +95,16 @@ export class RunStore {
   }
 
   async projects(): Promise<string[]> {
-    try { return (await readdir(this.root, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { return []; }
+    try { return (await readdir(this.root, { withFileTypes: true })).filter((d) => d.isDirectory() && SLUG.test(d.name)).map((d) => d.name).sort(); } catch { return []; }
   }
 
+  /** Run ids of one project (a slug; anything else has no runs) or of all of them. */
   async ids(project?: string): Promise<string[]> {
+    if (project !== undefined && !SLUG.test(project)) return [];
     const out: string[] = [];
     for (const p of project ? [project] : await this.projects()) {
       let names: string[] = [];
-      try { names = (await readdir(join(this.root, p), { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name); } catch { continue; }
+      try { names = (await readdir(join(this.root, p), { withFileTypes: true })).filter((d) => d.isDirectory() && RUN_ID.test(d.name)).map((d) => d.name); } catch { continue; }
       for (const n of names) { this.dirs.set(n, join(this.root, p, n)); out.push(n); }
     }
     return out;
@@ -179,6 +186,12 @@ export class RunStore {
     }
     return out;
   }
+}
+
+/** `name` inside run folder `dir`, or null when it would land anywhere else. */
+export function insideRun(dir: string, name: string): string | null {
+  const full = resolve(dir, name);
+  return full.startsWith(resolve(dir) + sep) && !full.slice(resolve(dir).length + 1).includes(sep) ? full : null;
 }
 
 function logLine(text: string): string {

@@ -1,5 +1,8 @@
 // Factory app server: JSON API + SSE + the built UI, bound to 127.0.0.1 (docs/architecture.md).
-// Run: bun server/main.ts     Env: FACTORY_HOME (default ~/.factory), FACTORY_PORT (default 4317)
+// Two listeners: the main port (UI + /api/*, never /api/agent/*) and the agent port (only /api/agent/*,
+// run token required), so agents and ssh tunnels never reach the UI API.
+// Run: bun server/main.ts     Env: FACTORY_HOME (default ~/.factory), FACTORY_PORT (default 4317),
+//                             FACTORY_AGENT_PORT (default FACTORY_PORT + 1)
 import { existsSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { makeBus } from "./core/bus.ts";
@@ -17,8 +20,9 @@ import * as inbox from "./inbox/index.ts";
 import * as usage from "./usage/index.ts";
 
 /** Builds every service against one late-bound Services object (modules only touch each other at call time). */
-export function createServices(opts: { home?: string; port?: number } = {}): Services {
-  const s = { paths: makePaths(opts.home), bus: makeBus(), port: opts.port ?? 4317 } as Services;
+export function createServices(opts: { home?: string; port?: number; agentPort?: number } = {}): Services {
+  const port = opts.port ?? 4317;
+  const s = { paths: makePaths(opts.home), bus: makeBus(), port, agentPort: opts.agentPort ?? port + 1 } as Services;
   s.hosts = hosts.createHosts(s);
   s.harnesses = harness.createHarnesses(s);
   s.projects = projects.createProjects(s);
@@ -86,26 +90,35 @@ async function serveStatic(pathname: string): Promise<Response> {
   return new Response(file, { headers: { "content-type": TYPES[extname(file.name ?? "")] ?? "application/octet-stream" } });
 }
 
-export async function startServer(opts: { home?: string; port?: number } = {}) {
+export async function startServer(opts: { home?: string; port?: number; agentPort?: number } = {}) {
   const port = opts.port ?? Number(process.env.FACTORY_PORT ?? 4317);
-  const s = createServices({ ...opts, port });
+  const agentPort = opts.agentPort ?? Number(process.env.FACTORY_AGENT_PORT ?? port + 1);
+  if (agentPort === port) throw new Error(`FACTORY_AGENT_PORT must differ from FACTORY_PORT (${port})`);
+  const s = createServices({ ...opts, port, agentPort });
   const router = createRouter(s);
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
     idleTimeout: 0,
     async fetch(req) {
-      const api = await handleApi(router, req);
+      const api = await handleApi(router, req, { scope: "ui" });
       if (api) return api;
       if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
       return serveStatic(new URL(req.url).pathname);
     },
   });
+  const agentServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: agentPort,
+    async fetch(req) {
+      return (await handleApi(router, req, { scope: "agent" })) ?? new Response(null, { status: 404 });
+    },
+  });
   await s.engine.start();
   s.inbox.start();
   s.usage.start();
-  console.log(`factory: http://127.0.0.1:${server.port}  (home ${s.paths.home})`);
-  return { server, services: s };
+  console.log(`factory: http://127.0.0.1:${server.port}  agents: http://127.0.0.1:${agentServer.port}  (home ${s.paths.home})`);
+  return { server, agentServer, services: s };
 }
 
 if (import.meta.main) await startServer();

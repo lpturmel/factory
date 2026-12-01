@@ -35,9 +35,12 @@ export async function removeWorktree(conn: HostConn, repo: string, wt: string): 
   await git(conn, repo, ["worktree", "prune"]);
 }
 
+/** Commits on HEAD that `base` lacks. Throws GitError when git fails (never reads a failure as 0). */
 export async function commitsAhead(conn: HostConn, wt: string, base: string): Promise<number> {
-  const r = await git(conn, wt, ["rev-list", "--count", `${base}..HEAD`]);
-  return r.code === 0 ? Number(r.stdout.trim()) || 0 : 0;
+  const out = await gitOk(conn, wt, ["rev-list", "--count", `${base}..HEAD`]);
+  const n = Number(out);
+  if (!/^\d+$/.test(out) || !Number.isFinite(n)) throw new GitError(`git rev-list --count ${base}..HEAD: unexpected output ${JSON.stringify(out.slice(0, 80))}`);
+  return n;
 }
 
 export type MergeResult =

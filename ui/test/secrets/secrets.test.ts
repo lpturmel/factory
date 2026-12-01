@@ -316,7 +316,7 @@ describe("routes", () => {
       headers: { host: "127.0.0.1:4317", ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    const res = (await handleApi(router, req))!;
+    const res = (await handleApi(router, req, { scope: path.startsWith("/api/agent/") ? "agent" : "ui" }))!;
     const text = await res.text();
     expect(text).not.toContain(VALUE);
     return { status: res.status, body: text ? JSON.parse(text) : null };
@@ -364,6 +364,23 @@ describe("routes", () => {
     await secrets.resolve("api-server", ["GH_TOKEN"], "run api-20261201-ab12");
     expect((await call("GET", "/api/secrets/audit")).body[0]).toMatchObject({ name: "GH_TOKEN" });
     await assertNoPlaintext();
+  });
+
+  it("agent routes live only on the agent listener, and the UI API never does", async () => {
+    const hit = async (scope: "ui" | "agent", method: string, path: string, headers: Record<string, string> = {}) =>
+      (await handleApi(router, new Request(`http://127.0.0.1:4318${path}`, {
+        method, headers: { host: "127.0.0.1:4318", "content-type": "application/json", ...headers }, body: method === "GET" ? undefined : "{}",
+      }), { scope }))!.status;
+    const tok = { "x-factory-run-token": "tok-1" };
+    expect(await hit("ui", "POST", "/api/agent/secrets/need", tok)).toBe(404);
+    expect(await hit("agent", "POST", "/api/agent/secrets/need")).toBe(401);
+    expect(await hit("agent", "GET", "/api/agent/secrets/need")).toBe(401);
+    expect(await hit("agent", "GET", "/api/secrets", tok)).toBe(404);
+    expect(await hit("agent", "GET", "/api/secrets/requests", tok)).toBe(404);
+    expect(await hit("agent", "POST", "/api/secrets/requests/x/grant", tok)).toBe(404);
+    expect(await hit("ui", "GET", "/api/secrets")).toBe(200);
+    expect(await handleApi(router, new Request("http://127.0.0.1:4318/api/agent/secrets/need", { method: "POST" }))).not.toBeNull();   // default scope is ui
+    expect((await handleApi(router, new Request("http://127.0.0.1:4318/api/agent/secrets/need", { method: "POST", headers: { host: "127.0.0.1" } })))!.status).toBe(404);
   });
 
   it("deny route and unknown request ids", async () => {

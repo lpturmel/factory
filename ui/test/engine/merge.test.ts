@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeRig, type Rig, sh, STEP } from "./helpers.ts";
 
@@ -47,6 +47,23 @@ describe("engine: merge modes", () => {
       });
     }, 30_000);
   }
+
+  it("a git failure while counting commits needs you and keeps the worktree (never 'no commits')", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    const r = rig;
+    r.addTask("gitfail");
+    r.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- nothing to commit\n", sleepMs: 300 }] } });
+    const run = await r.engine.dispatch("demo", { task: "gitfail" });
+    while (r.calls().length === 0) await Bun.sleep(20);
+    sh(r.repo, "git", "branch", "-m", "main", "renamed");   // `git rev-list main..HEAD` now fails at merge
+    await r.waitFor(run.id, (s) => s === "needs-you");
+    const d = (await r.engine.get(run.id))!;
+    expect(d.run.note).toContain("could not count the commits");
+    expect(d.run.note).toContain("worktree is kept");
+    expect(d.worktree).not.toBeNull();
+    expect(existsSync(d.worktree!)).toBe(true);
+    expect(r.moves.map((m) => m.status)).not.toContain("done");
+  }, 30_000);
 
   it("local: a merge conflict with the base needs you", async () => {
     rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });

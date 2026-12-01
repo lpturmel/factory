@@ -1,6 +1,7 @@
 // Engine module: EngineService (engine.ts) plus the dispatch, preflight and /api/runs routes.
 import type { DispatchRequest, RunState } from "../../src/shared/model.ts";
 import { badRequest, notFound } from "../core/http.ts";
+import { SLUG } from "../core/paths.ts";
 import type { Register, Services } from "../core/services.ts";
 import { createEngine as create, type Engine, type EngineOptions } from "./engine.ts";
 
@@ -18,6 +19,7 @@ export const register: Register = (r, s) => {
 
   r.get("/api/runs", async (c) => {
     const project = c.url.searchParams.get("project") || undefined;
+    if (project !== undefined && !SLUG.test(project)) throw badRequest("project: not a project slug");
     const state = c.url.searchParams.get("state");
     const active = c.url.searchParams.get("active");
     let runs = await s.engine.list({ project, active: active === "1" || active === "true" });

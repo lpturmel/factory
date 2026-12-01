@@ -5,7 +5,7 @@ import type { OnboardRequest, Project, ProjectSettings, RunSummary, Step, TaskSt
 import { TASK_STATUSES } from "../../src/shared/model.ts";
 import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { checklist, nowIso, parseMd, renderMd } from "../core/md.ts";
-import { slugify, tilde } from "../core/paths.ts";
+import { SLUG, slugify, tilde } from "../core/paths.ts";
 import type { HostConn, ProjectService, Services } from "../core/services.ts";
 import { factoryPath, parseStep, shBlock, STEP_FILE } from "./files.ts";
 import { inspectRepo, listTree, templateDir } from "./inspect.ts";
@@ -134,6 +134,7 @@ export function createProjects(s: Services, opts: { watch?: boolean } = {}): Pro
 
     async onboard(req: OnboardRequest) {
       if (!req || typeof req !== "object") throw badRequest("Expected a JSON object");
+      if (req.host !== undefined && req.host !== null && req.host !== "" && (typeof req.host !== "string" || !SLUG.test(req.host))) throw badRequest("host: not a host name");
       const host = typeof req.host === "string" && req.host ? req.host : "local";
       if (typeof req.path !== "string" || !req.path.trim()) throw badRequest("path: required");
       if (req.name !== undefined && (typeof req.name !== "string")) throw badRequest("name: expected text");

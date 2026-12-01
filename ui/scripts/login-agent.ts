@@ -7,7 +7,8 @@
 // The agent runs `bun server/main.ts` from this folder, which serves the built app
 // and the read-only API on http://127.0.0.1:$FACTORY_PORT (default 4317). It restarts
 // if it crashes. Re-run `login:install` after pulling changes, to rebuild and restart.
-// FACTORY_HOME and FACTORY_PORT, if set when you install, are baked into the agent.
+// FACTORY_HOME, FACTORY_PORT and FACTORY_AGENT_PORT, if set when you install, are baked into the agent.
+// (Agents reach the server on FACTORY_AGENT_PORT, default FACTORY_PORT + 1.)
 // The working directory is "/" on purpose: under launchd, a process whose cwd is inside
 // the project folder blocked forever in getcwd() at startup. The reader uses absolute paths.
 
@@ -31,6 +32,7 @@ function plist(): string {
     PATH: `${join(homedir(), ".bun", "bin")}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`,
   };
   if (process.env.FACTORY_HOME) env.FACTORY_HOME = process.env.FACTORY_HOME;
+  if (process.env.FACTORY_AGENT_PORT) env.FACTORY_AGENT_PORT = process.env.FACTORY_AGENT_PORT;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

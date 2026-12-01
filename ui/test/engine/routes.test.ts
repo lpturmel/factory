@@ -1,10 +1,32 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { handleApi, Router } from "../../server/core/http.ts";
 import { register } from "../../server/engine/index.ts";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { insideRun, RunStore } from "../../server/engine/store.ts";
 import { makeRig, type Rig, STEP } from "./helpers.ts";
 
 let rig: Rig | null = null;
 afterEach(async () => { if (rig) { await rig.engine.idle(); rig.cleanup(); rig = null; } });
+
+describe("run store", () => {
+  it("never caches or finds a folder outside the runs root", async () => {
+    rig = makeRig();
+    const store = new RunStore(rig.s.paths.runs);
+    mkdirSync(join(rig.s.paths.runs, "demo", "demo-1"), { recursive: true });
+    // $FACTORY_HOME/runs/../.. is the rig root, whose subfolders (home, repo, plan) must stay unreachable.
+    expect(await store.ids("../..")).toEqual([]);
+    expect(await store.ids("..")).toEqual([]);
+    expect(await store.find("plan")).toBeNull();
+    expect(await store.find("..")).toBeNull();
+    expect(await store.find(".ssh")).toBeNull();
+    expect(await store.ids("demo")).toEqual(["demo-1"]);
+    expect(() => store.dir("..", "x")).toThrow("bad run path");
+    expect(insideRun("/r/a", "x.md")).toBe("/r/a/x.md");
+    expect(insideRun("/r/a", "../b.md")).toBeNull();
+    expect(insideRun("/r/a", "sub/x.md")).toBeNull();
+  });
+});
 
 describe("engine routes", () => {
   it("dispatches, lists, shows, serves files and approves over HTTP", async () => {
@@ -46,6 +68,14 @@ describe("engine routes", () => {
     expect((await call("GET", "/api/runs/nope")).status).toBe(404);
     expect((await call("POST", `/api/runs/${id}/message`, {})).status).toBe(400);
     expect((await call("POST", `/api/runs/${id}/resume`, {})).status).toBe(409);
+
+    // A project that isn't a slug never reaches the run store, so nothing outside the runs root is served.
+    expect((await call("GET", "/api/runs?project=../..")).status).toBe(400);
+    expect((await call("GET", "/api/runs?project=..%2F..")).status).toBe(400);
+    expect((await call("GET", "/api/runs/plan/files/plan.json")).status).toBe(404);
+    expect((await call("GET", `/api/runs/${id}/files/run.md`)).status).toBe(400);   // holds the run token
+    expect((await call("GET", `/api/runs/${id}/files/events.jsonl`)).status).toBe(400);
+    expect((await call("POST", "/api/projects/demo/dispatch", { task: "api", host: "../x" })).status).toBe(400);
 
     expect((await call("POST", `/api/runs/${id}/approve`, { note: "lgtm" })).status).toBe(200);
     await r.waitFor(id, (s) => s === "done");

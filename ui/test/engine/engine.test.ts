@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeRig, type Rig, sh, STEP } from "./helpers.ts";
 
@@ -55,7 +55,7 @@ describe("engine: task runs", () => {
     expect(await rig.engine.runForToken("nope")).toBeNull();
     expect(calls[0].env.FACTORY_OUT_DIR).toBe(`${d.worktree}/.factory/run`);
     expect(calls[0].env.FACTORY_PROJECT_ROOT).toBe(rig.repo);
-    expect(calls[0].env.FACTORY_URL).toBe("http://127.0.0.1:4999");
+    expect(calls[0].env.FACTORY_URL).toBe("http://127.0.0.1:5000");   // the agent port, never the UI port
     expect(calls[0].cwd).toBe(d.worktree!);
     expect(calls[0].prompt).toContain("## Skill: factory-step");
     expect(calls[0].prompt).toContain("Make it so.");
@@ -76,6 +76,7 @@ describe("engine: task runs", () => {
     expect(evs.some((e) => e.kind === "verdict" && e.text.includes("ACCEPT"))).toBe(true);
     expect((await rig.engine.events(run.id, evs.length - 2)).length).toBe(2);
     expect(await rig.engine.readOutput(run.id, "intake.md")).toContain("Verdict: ACCEPT");
+    expect(await rig.engine.runForToken(tok)).toBeNull();   // the token died with the run
   }, 30_000);
 
   it("loops back on a failing verdict and records iterations", async () => {
@@ -269,6 +270,26 @@ describe("engine: secrets", () => {
     expect(evText).not.toContain("sk-live-supersecret");
   }, 30_000);
 
+  it("keeps redacting a value revoked mid-turn: it is still in the agent's env", async () => {
+    rig = makeRig({ settings: { secrets: ["API_KEY"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    const r = rig;
+    r.addTask("revoke");
+    const value = "sk-live-revoked-mid-turn";
+    r.plan({ steps: { "01-build.md": [{ sleepMs: 500, say: `using ${value}`, write: `## Summary\n\n- used ${value}\n` }] } });
+    const run = await r.engine.dispatch("demo", { task: "revoke" });
+    await r.waitFor(run.id, (s) => s === "waiting-secrets");
+    await r.s.secrets.grant(r.requests[0].id, { value, grants: ["demo"] });
+    await r.engine.onSecretsChanged();
+    while (r.calls().length === 0) await Bun.sleep(20);
+    r.secretValues.delete("API_KEY");   // revoked while the turn runs: the project redactor forgets it
+    await r.waitFor(run.id, (s) => s === "done");
+    const out = await r.engine.readOutput(run.id, "build.md");
+    expect(out).not.toContain(value);
+    expect(out).toContain("‹API_KEY›");
+    expect(JSON.stringify(await r.engine.events(run.id))).not.toContain(value);
+    expect(readFileSync(join(r.home, "runs", "demo", run.id, "run.md"), "utf8")).not.toContain(value);
+  }, 30_000);
+
   it("a denied preflight secret needs you", async () => {
     rig = makeRig({ settings: { secrets: ["NOPE_KEY"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
     rig.addTask("deny");
@@ -361,6 +382,45 @@ describe("engine: control", () => {
     expect(calls.length).toBe(2);
     expect(calls[1].resume).toBe(calls[0].session);
   }, 30_000);
+
+  /** Plays a pause/cancel that finished in the gap before the harness spawned (no proc to kill yet). */
+  function stateFlipsAtSpawn(r: Rig, state: "paused" | "cancelled"): { spawned: number } {
+    const seen = { spawned: 0 };
+    const real = r.s.hosts.connect.bind(r.s.hosts);
+    r.s.hosts.connect = async (name) => {
+      const c = await real(name);
+      return {
+        ...c,
+        spawn(argv, opts) {
+          const id = opts?.env?.FACTORY_RUN_ID;
+          if (id) {
+            seen.spawned++;
+            const f = join(r.home, "runs", "demo", id, "run.md");
+            writeFileSync(f, readFileSync(f, "utf8").replace(/^state: running$/m, `state: ${state}`));
+          }
+          return c.spawn(argv, opts);
+        },
+      };
+    };
+    return seen;
+  }
+
+  for (const state of ["paused", "cancelled"] as const) {
+    it(`a ${state === "paused" ? "pause" : "cancel"} that lands just before the spawn still stops the turn`, async () => {
+      rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+      rig.addTask("gap");
+      rig.plan({ steps: { "01-build.md": [{ sleepMs: 20_000, write: "## Summary\n\n- should never be written\n" }] } });
+      const seen = stateFlipsAtSpawn(rig, state);
+      const t0 = Date.now();
+      const run = await rig.engine.dispatch("demo", { task: "gap" });
+      await rig.engine.idle();
+      expect(seen.spawned).toBe(1);
+      expect(Date.now() - t0).toBeLessThan(8000);   // the 20 s turn was killed, not waited out
+      const d = (await rig.engine.get(run.id))!;
+      expect(d.run.state).toBe(state);
+      expect(d.files.map((f) => f.name)).toEqual([]);
+    }, 30_000);
+  }
 
   it("runs at most two runs per project at once", async () => {
     rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });

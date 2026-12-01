@@ -31,8 +31,8 @@ export function localConn(host: Host): HostConn {
 export const REMOTE_PATH = "$HOME/.factory-cli:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH";
 export const REMOTE_CLI_DIR = "~/.factory-cli";
 
-/** The one command string ssh hands to the remote shell. PATH in `env` is ignored: REMOTE_PATH wins. */
-export function remoteCommand(argv: string[], opts: ExecOptions = {}): string {
+/** The POSIX script that runs argv on the remote host. PATH in `env` is ignored: REMOTE_PATH wins. */
+export function remoteScript(argv: string[], opts: ExecOptions = {}): string {
   const parts: string[] = [`export PATH="${REMOTE_PATH}"`];
   for (const [k, v] of Object.entries(opts.env ?? {})) {
     if (k === "PATH" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) continue;
@@ -40,7 +40,28 @@ export function remoteCommand(argv: string[], opts: ExecOptions = {}): string {
   }
   if (opts.cwd) parts.push(`cd ${shq(opts.cwd)}`);
   parts.push(`exec ${argv.map(shq).join(" ")}`);
-  return parts.join(" && ");
+  return parts.join(" && ") + "\n";
+}
+
+/**
+ * What ssh is given: the remote command string and what goes on its stdin.
+ *
+ * ssh hands the command string to the user's login shell, which may be fish, zsh, csh…, so the string
+ * holds only characters that mean the same in all of them (no quotes inside quotes, no backslashes):
+ * - no env: `sh -c '…'` that decodes the base64 of the POSIX script and evals it. Stdin stays free.
+ * - env: `sh -s`, with the script (exports included) on stdin, so values never reach any argv
+ *   (local or remote `ps`). A caller can't also pass stdin then.
+ */
+export function remoteInvocation(argv: string[], opts: ExecOptions = {}): { cmd: string; stdin: string | undefined } {
+  const script = remoteScript(argv, opts);
+  if (Object.keys(opts.env ?? {}).length) {
+    if (opts.stdin !== undefined) throw new Error("ssh exec: env and stdin can't be combined (the env travels on stdin)");
+    return { cmd: "sh -s", stdin: script.replace(/\n$/, " </dev/null\n") };
+  }
+  const b64 = Buffer.from(script, "utf8").toString("base64");
+  // `base64 -d` on GNU/busybox/recent macOS; `-D` on older macOS.
+  const cmd = `sh -c 'b=${b64}; s=$(echo "$b" | base64 -d 2>/dev/null || echo "$b" | base64 -D) || exit 127; eval "$s"'`;
+  return { cmd, stdin: opts.stdin };
 }
 
 /** A target ssh will not mistake for an option (no leading dash, no whitespace or quotes). */
@@ -52,18 +73,23 @@ export function sshArgs(host: Host, cmd: string, extra: string[] = []): string[]
   return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", ...(host.port ? ["-p", String(host.port)] : []), ...extra, target, "--", cmd];
 }
 
-export function sshConn(host: Host, port: () => number): HostConn {
-  const exec = (argv: string[], opts: ExecOptions = {}): Promise<ExecResult> =>
-    runProc(sshArgs(host, remoteCommand(argv, opts)), { stdin: opts.stdin, timeoutMs: opts.timeoutMs });
+/** `agentPort` is the server's agent port: the reverse tunnel and serverUrl use it. */
+export function sshConn(host: Host, agentPort: () => number): HostConn {
+  const exec = (argv: string[], opts: ExecOptions = {}): Promise<ExecResult> => {
+    const inv = remoteInvocation(argv, opts);
+    return runProc(sshArgs(host, inv.cmd), { stdin: inv.stdin, timeoutMs: opts.timeoutMs });
+  };
   const sh = (script: string, args: string[], opts: ExecOptions = {}) => exec(["sh", "-c", script, "sh", ...args], opts);
   return {
     host,
     exec,
     spawn(argv, opts = {}): Proc {
-      const p = port();
+      const p = agentPort();
+      const inv = remoteInvocation(argv, opts);
+      // The tunnel forwards the agent port only (never the UI API).
       // ExitOnForwardFailure=no: a second run on the same host reuses the first run's tunnel.
-      return spawnProc(sshArgs(host, remoteCommand(argv, opts), ["-o", "ExitOnForwardFailure=no", "-R", `${p}:127.0.0.1:${p}`]), {
-        stdin: opts.stdin, timeoutMs: opts.timeoutMs,
+      return spawnProc(sshArgs(host, inv.cmd, ["-o", "ExitOnForwardFailure=no", "-R", `${p}:127.0.0.1:${p}`]), {
+        stdin: inv.stdin, timeoutMs: opts.timeoutMs,
       });
     },
     async readFile(path) {

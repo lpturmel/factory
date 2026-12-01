@@ -176,7 +176,17 @@ Body: the comment or review text.
    step's runner with a prompt assembled from: the step body, the inlined
    skills (`factory-step` always, plus the step's `skill`), the task file, and
    the paths of earlier outputs. Secrets granted to the project are injected as
-   env vars of the harness process and redacted from every log.
+   env vars of the harness process and redacted from every log; a value
+   injected into a run stays redacted for that run even if it is revoked or
+   expires mid-turn. The run env also carries `FACTORY_URL` (the agent port),
+   `FACTORY_RUN_TOKEN`, `FACTORY_RUN_ID`, `FACTORY_PROJECT`,
+   `FACTORY_PROJECT_ROOT`, `FACTORY_OUT_DIR`, `FACTORY_BASE_BRANCH`,
+   `FACTORY_STEP` and `FACTORY_ITERATION`. Spawned processes never inherit
+   the server's own `FACTORY_VAULT_KEY`, `FACTORY_SECRETS_BACKEND`,
+   `FACTORY_HOME`, `FACTORY_PORT` or `FACTORY_AGENT_PORT`. On ssh hosts the
+   env travels on ssh's stdin (`sh -s`), never in a command line; without
+   env the remote command is base64-encoded, so it means the same in any
+   login shell (sh, bash, zsh, fish).
 4. **Verdicts.** A failing verdict with `on_fail` jumps back and increments
    `iteration`. Out of iterations → `needs-you`.
 5. **Mid-run secret.** An agent that needs a secret runs
@@ -187,6 +197,15 @@ Body: the comment or review text.
    the new env.
 6. **Board.** The engine moves the card: `doing` on dispatch, `review` on a
    human step or a finished run awaiting merge, `done` on merge.
+
+## Trust model
+
+On the `local` host, agents run as the same OS user as the factory: they can
+read `$FACTORY_HOME`, the other repos and (with the keychain unlocked) ask
+for anything that user can. Secret grants, the agent-port split and run
+tokens are policy that keeps well-behaved agents in their lane, not
+isolation. For real isolation run agents on an ssh host (another user or
+machine) or in a sandboxed harness.
 
 ## Server layout (`ui/server/`)
 
@@ -209,10 +228,21 @@ is what onboarding writes into a repo.
 
 ## HTTP API
 
-Bound to 127.0.0.1. Host header must be `127.0.0.1` or `localhost`.
-Mutations need `content-type: application/json` (forces a CORS preflight a
-foreign page can't pass). Agent endpoints under `/api/agent/` need the run's
-`x-factory-run-token` instead.
+Two listeners, both bound to 127.0.0.1 (`main.ts`, `handleApi(…, {scope})`):
+
+- **Main port** (`FACTORY_PORT`, default 4317): the UI and every `/api/*`
+  route below except `/api/agent/*`, which is a 404 there.
+- **Agent port** (`FACTORY_AGENT_PORT`, default main + 1): only
+  `/api/agent/*`, and every request needs the run's `x-factory-run-token`
+  (401 without one). Everything else is a 404. `FACTORY_URL`, the ssh
+  reverse tunnel (`-R p:127.0.0.1:p`) and `HostConn.serverUrl()` all use
+  this port, so neither agents nor other users of an ssh host can reach
+  the UI API through them.
+
+Host header must be `127.0.0.1` or `localhost`. Mutations on the main port
+need `content-type: application/json` (forces a CORS preflight a foreign
+page can't pass). A run token stops working once its run is done, failed
+or cancelled.
 
 ```
 GET    /api/state                                   projects, hosts, harnesses, counts
@@ -238,7 +268,7 @@ POST   /api/runs/:id/{pause,resume,cancel,approve,reject,message}
 GET    /api/secrets          POST /api/secrets       PATCH/DELETE /api/secrets/:name
 GET    /api/secrets/requests
 POST   /api/secrets/requests/:id/grant {value?, grants}   POST …/deny
-POST   /api/agent/secrets/need {name, why}          → {status: granted|pending|denied, request?}
+POST   /api/agent/secrets/need {name, why}          → {status: granted|pending|denied, request?}   (agent port only)
 GET    /api/inbox            POST /api/inbox/sync
 POST   /api/inbox/:id/{read,done,task,send}
 GET    /api/usage            POST /api/usage/refresh

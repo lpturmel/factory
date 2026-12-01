@@ -10,7 +10,7 @@ import { SLUG } from "../core/paths.ts";
 import type { HostConn, HostService, Register, Services } from "../core/services.ts";
 import { localConn, REMOTE_CLI_DIR, SSH_TARGET, sshConn } from "./conn.ts";
 
-export { localConn, sshConn, remoteCommand, sshArgs } from "./conn.ts";
+export { localConn, sshConn, remoteInvocation, remoteScript, sshArgs } from "./conn.ts";
 export { runProc, spawnProc, shq } from "./proc.ts";
 
 const LOCAL: Host = { name: "local", kind: "local", label: "this Mac", status: "ok" };
@@ -41,7 +41,11 @@ function validate(h: Partial<Host> & { name: string }): void {
 }
 
 export function createHosts(s: Services): HostService {
-  const file = (name: string) => join(s.paths.hosts, `${name}.md`);
+  /** Every host name that becomes a path goes through here. */
+  const file = (name: string) => {
+    if (typeof name !== "string" || !SLUG.test(name)) throw badRequest("host name must be lower-case letters, digits and dashes");
+    return join(s.paths.hosts, `${name}.md`);
+  };
 
   async function read(name: string): Promise<Host | null> {
     const doc = await readMdOrNull(file(name));
@@ -60,7 +64,7 @@ export function createHosts(s: Services): HostService {
 
   const svc: HostService = {
     async list() {
-      const names = (await listMd(s.paths.hosts)).map((n) => n.slice(0, -3)).filter((n) => n !== "local");
+      const names = (await listMd(s.paths.hosts)).map((n) => n.slice(0, -3)).filter((n) => n !== "local" && SLUG.test(n));
       const out: Host[] = [(await read("local"))!];
       for (const n of names) { const h = await read(n); if (h) out.push(h); }
       return out;
@@ -86,7 +90,7 @@ export function createHosts(s: Services): HostService {
     async connect(name) {
       const h = await read(name);
       if (!h) throw notFound(`no host ${name}`);
-      return h.kind === "ssh" ? sshConn(h, () => s.port) : localConn(h);
+      return h.kind === "ssh" ? sshConn(h, () => s.agentPort) : localConn(h);
     },
     async check(name) {
       const h = await read(name);

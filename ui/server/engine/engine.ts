@@ -14,11 +14,12 @@ import type {
 import { ACTIVE_RUN_STATES, EFFORTS, formatRunner, HARNESS_IDS, parseRunner } from "../../src/shared/model.ts";
 import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { nowIso, parseMd } from "../core/md.ts";
+import { SLUG } from "../core/paths.ts";
 import type { EngineService, HarnessEvent, HostConn, Proc, Services, TurnSpec } from "../core/services.ts";
 import { addWorktree, commitsAhead, mergeLocal, mergePr, removeWorktree } from "./git.ts";
 import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets } from "./parse.ts";
 import { buildPrompt, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
-import { RunStore, summarize, type RunDoc } from "./store.ts";
+import { insideRun, RunStore, summarize, type RunDoc } from "./store.ts";
 import { runTurn } from "./turn.ts";
 
 export interface EngineOptions {
@@ -61,19 +62,35 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   const PREFLIGHT_TIMEOUT = opts.preflightTimeoutMs ?? 5 * 60_000;
   const SCRIPT_TIMEOUT = opts.scriptTimeoutMs ?? 30 * 60_000;
   const MAX_ATTEMPTS = opts.maxAttempts ?? 2;
+  const CANCEL_WAIT = 10_000;
 
   const driving = new Map<string, Promise<void>>();
   const procs = new Map<string, Proc>();
   const interrupts = new Map<string, "pause" | "cancel" | "message">();
   const redactors = new Map<string, (t: string) => string>();
+  /** Run id → the secret values runEnv actually put in its env. Memory only, never written anywhere:
+   *  a value revoked or expired mid-run is still in the agent's env, so it stays redacted for that run. */
+  const injected = new Map<string, Map<string, string>>();
   const tokens = new Map<string, string>();   // run token → run id
 
   // ---------- small helpers ----------
 
   const emitRun = (d: RunDoc) => s.bus.emit({ type: "run", run: d.id, project: d.project });
 
-  /** Every cached redactor at once: notes and log lines may quote harness stderr. */
-  const redactAll = (t: string) => [...redactors.values()].reduce((acc, r) => r(acc), t);
+  /** `‹NAME›` for each value, longest first (same as SecretService's redactor). */
+  function redactPairs(pairs: [string, string][], text: string): string {
+    let out = text;
+    for (const [name, value] of pairs.filter(([, v]) => v.length >= 4).sort((a, b) => b[1].length - a[1].length)) {
+      if (out.includes(value)) out = out.split(value).join(`‹${name}›`);
+    }
+    return out;
+  }
+
+  /** The project's redactor plus every value injected into this run. */
+  const forRun = (id: string, r: (t: string) => string) => (t: string) => redactPairs([...(injected.get(id) ?? [])], r(t));
+
+  /** Every cached redactor and every injected value at once: notes and log lines may quote harness stderr. */
+  const redactAll = (t: string) => redactPairs([...injected.values()].flatMap((m) => [...m]), [...redactors.values()].reduce((acc, r) => r(acc), t));
 
   async function update(id: string, fn: (d: RunDoc) => void, log?: string): Promise<RunDoc> {
     const d = await store.update(id, (x) => { fn(x); if (x.note) x.note = redactAll(x.note); }, log ? redactAll(log) : undefined);
@@ -104,7 +121,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   }
 
   async function event(d: Pick<RunDoc, "id" | "project">, kind: RunEventKind, step: string | null, text: string, data?: Record<string, unknown>): Promise<void> {
-    const r = redactors.get(d.project) ?? await refreshRedactor(d.project);
+    const r = forRun(d.id, redactors.get(d.project) ?? await refreshRedactor(d.project));
     const ev: Omit<RunEvent, "seq"> = { at: nowIso(), kind, step, text: r(text) };
     if (data) ev.data = redactDeep(data, r) as Record<string, unknown>;
     try {
@@ -180,10 +197,13 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   async function runEnv(d: RunDoc, ctx: Ctx, extra: Record<string, string> = {}): Promise<Record<string, string>> {
     const granted = (await s.secrets.requests("granted").catch(() => [])).filter((r) => r.run === d.id).map((r) => r.name);
     const names = [...new Set([...declaredSecrets(ctx).map((x) => x.name), ...d.agent_secrets, ...granted])];
-    const values = names.length ? await s.secrets.resolve(d.project, names, `run:${d.id}`).catch(() => ({})) : {};
+    const values: Record<string, string> = names.length ? await s.secrets.resolve(d.project, names, `run:${d.id}`).catch(() => ({})) : {};
+    const mine = injected.get(d.id) ?? new Map<string, string>();
+    for (const [k, v] of Object.entries(values)) mine.set(k, v);
+    injected.set(d.id, mine);
     const env: Record<string, string> = {
       ...values,
-      FACTORY_URL: ctx.conn.serverUrl(s.port),
+      FACTORY_URL: ctx.conn.serverUrl(s.agentPort),
       FACTORY_RUN_TOKEN: d.token,
       FACTORY_RUN_ID: d.id,
       FACTORY_PROJECT: d.project,
@@ -238,7 +258,12 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         console.error(`[engine] ${id}:`, e);
         await update(id, (d) => { d.state = "failed"; d.finished_at = nowIso(); d.note = `engine error: ${(e as Error).message}`.slice(0, 300); d.active = null; }, `engine error: ${(e as Error).message}`).catch(() => {});
       })
-      .finally(() => { driving.delete(id); void schedule(); });
+      .finally(async () => {
+        driving.delete(id);
+        const st = (await store.read(id).catch(() => null))?.doc.state;
+        if (st && TERMINAL.includes(st)) injected.delete(id);
+        void schedule();
+      });
     driving.set(id, p);
   }
 
@@ -292,7 +317,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         const harness = s.harnesses.get(req.runner.harness);
         const res = await runTurn(ctx.conn, harness, spec, {
           timeoutMs: PREFLIGHT_TIMEOUT,
-          onSpawn: (p) => { if (hooks) procs.set(hooks.runId, p); },
+          onSpawn: (p) => { if (hooks) track(hooks.runId, p); },
           onEvent: hooks ? (ev) => onHarnessEvent(hooks.runId, ctx.project.slug, "preflight", req.runner.harness, ev) : undefined,
         });
         if (hooks) procs.delete(hooks.runId);
@@ -450,7 +475,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
     interrupts.delete(d.id);
     const proc = ctx.conn.spawn(["sh", "-c", script], { cwd: d.worktree!, env, timeoutMs: SCRIPT_TIMEOUT });
-    procs.set(d.id, proc);
+    track(d.id, proc);
     const lines: string[] = [];
     const keep = (l: string) => { lines.push(l); if (lines.length > 400) lines.shift(); };
     proc.onStdoutLine(keep);
@@ -458,7 +483,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const code = await proc.exited;
     procs.delete(d.id);
     if (interrupts.get(d.id)) { interrupts.delete(d.id); return { kind: "retry" }; }
-    const redact = await refreshRedactor(d.project);
+    const redact = forRun(d.id, await refreshRedactor(d.project));
     const allowed = step.verdict.length ? step.verdict.map((v) => v.toUpperCase()) : ["PASS", "FAIL"];
     const v = code === 0 ? allowed[0] : (allowed[1] ?? "FAIL");
     const tail = redact(lines.slice(-200).join("\n"));
@@ -550,7 +575,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     }, {
       env,
       timeoutMs: TURN_TIMEOUT,
-      onSpawn: (p) => procs.set(d.id, p),
+      onSpawn: (p) => track(d.id, p),
       onEvent: (ev) => onHarnessEvent(d.id, d.project, step.file, runner.harness, ev),
     });
     procs.delete(d.id);
@@ -599,7 +624,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const tail = res.stderr.slice(-2).join(" ").slice(0, 200);
       return giveUpOrRetry(`${step.file} did not write ${writes}${res.code !== 0 ? ` (exit ${res.code}${tail ? ": " + tail : ""})` : ""}`);
     }
-    const redact = await refreshRedactor(d.project);
+    const redact = forRun(d.id, await refreshRedactor(d.project));
     await writeFile(join(await runDir(d.id), writes), redact(text), "utf8");
 
     if (!step.verdict.length) {
@@ -643,7 +668,12 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       await needsYou(d, `the worktree has uncommitted changes: ${dirty.stdout.trim().split("\n").slice(0, 5).join(", ")}`);
       return;
     }
-    const ahead = await commitsAhead(ctx.conn, wt, base);
+    let ahead: number;
+    try { ahead = await commitsAhead(ctx.conn, wt, base); } catch (e) {
+      // Never "no commits" on a git failure: that would remove the worktree and call the run done.
+      await needsYou(d, `could not count the commits on ${d.branch ?? "the branch"} ahead of ${base}; the worktree is kept: ${(e as Error).message}`);
+      return;
+    }
     if (ahead === 0 && !d.pr) {
       await finish(d, "finished with no commits to merge", ctx, true, "done");
       return;
@@ -691,6 +721,19 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   }
 
   // ---------- control ----------
+
+  /**
+   * Registers a just-spawned process. A pause or cancel that landed before this point found nothing
+   * to kill (stopProc is a no-op without a `procs` entry), so re-read the run and stop it here.
+   */
+  function track(id: string, p: Proc): void {
+    procs.set(id, p);
+    void store.read(id).then((r) => {
+      const st = r?.doc.state;
+      if (st === "running" || procs.get(id) !== p) return;
+      void stopProc(id, st === "cancelled" ? "cancel" : "pause");
+    }).catch(() => {});
+  }
 
   async function stopProc(id: string, why: "pause" | "cancel" | "message"): Promise<void> {
     const p = procs.get(id);
@@ -824,9 +867,11 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     events: (id, after = 0) => store.events(id, after),
 
     async readOutput(id, name) {
-      if (!SAFE_NAME.test(name)) throw badRequest("bad file name");
+      if (!SAFE_NAME.test(name) || name === "run.md" || name === "events.jsonl") throw badRequest("bad file name");
       const dir = await runDir(id);
-      try { return await readFile(join(dir, name), "utf8"); } catch { throw notFound(`no file ${name} in run ${id}`); }
+      const file = insideRun(dir, name);
+      if (!file) throw badRequest("bad file name");
+      try { return await readFile(file, "utf8"); } catch { throw notFound(`no file ${name} in run ${id}`); }
     },
 
     async pause(id) {
@@ -864,7 +909,10 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       if (d.state === "done" && !d.pr) return summarize(d);
       await update(id, (x) => { x.state = "cancelled"; x.finished_at = nowIso(); x.waiting_on = null; x.pending = null; x.note = "cancelled"; }, "cancelled");
       await stopProc(id, "cancel");
-      await driving.get(id)?.catch(() => {});
+      // The driver sees `cancelled` at its next read (a turn spawned after this is killed by track()).
+      // Don't wait on it for long: it may be inside a slow git or network call.
+      const drv = driving.get(id);
+      if (drv) await Promise.race([drv.catch(() => {}), Bun.sleep(CANCEL_WAIT)]);
       await event(d, "status", null, "cancelled");
       if (d.state !== "done") await moveCard(d.project, d.task, "backlog");
       if (d.worktree) {
@@ -1022,7 +1070,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       if (!id) { await allDocs(); id = tokens.get(token); }
       if (!id) return null;
       const r = await store.read(id);
-      return r && r.doc.token === token ? summarize(r.doc) : null;
+      // A token dies with its run: done, failed and cancelled runs answer nothing.
+      return r && r.doc.token === token && !TERMINAL.includes(r.doc.state) ? summarize(r.doc) : null;
     },
 
     async idle() {
@@ -1046,7 +1095,7 @@ export function validateDispatch(req: DispatchRequest): void {
   }
   if (req.maxIterations !== undefined && !(Number.isInteger(req.maxIterations) && req.maxIterations >= 1 && req.maxIterations <= 100)) throw badRequest("maxIterations must be 1..100");
   if (req.budgetUsd != null && !(typeof req.budgetUsd === "number" && req.budgetUsd > 0)) throw badRequest("budgetUsd must be positive");
-  if (req.host !== undefined && typeof req.host !== "string") throw badRequest("bad host");
+  if (req.host !== undefined && (typeof req.host !== "string" || !SLUG.test(req.host))) throw badRequest("bad host");
 }
 
 export { HttpError };

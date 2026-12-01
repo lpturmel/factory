@@ -102,7 +102,7 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
   const requests: SecretRequest[] = [];
   const observed: { harness: string; windows: HarnessUsage["windows"] }[] = [];
 
-  const s = { paths: makePaths(home), bus: makeBus(), port: 4999 } as Services;
+  const s = { paths: makePaths(home), bus: makeBus(), port: 4999, agentPort: 5000 } as Services;
   const project: Project = {
     slug: "demo", name: "demo", host: "local", path: repo, displayPath: repo, repo: null, added_at: "2026-12-01T00:00:00Z",
     status: "ok", error: null, settings, counts: { tasks: { ideas: 0, backlog: 0, doing: 0, review: 0, done: 0 }, running: 0, needsYou: 0 },

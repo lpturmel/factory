@@ -208,8 +208,10 @@ export interface Services {
   engine: EngineService;
   inbox: InboxService;
   usage: UsageService;
-  /** Port the server listens on (for the agent CLI's FACTORY_URL). */
+  /** Main port: the UI and every /api route except /api/agent/*. */
   port: number;
+  /** Agent port: only /api/agent/* (run token required). FACTORY_URL and ssh reverse tunnels use it. */
+  agentPort: number;
 }
 
 /** Each module exports `register(router, services)` to add its routes. */

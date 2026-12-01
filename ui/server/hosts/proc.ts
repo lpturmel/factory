@@ -41,9 +41,13 @@ function lineHub() {
   };
 }
 
-function mergedEnv(env?: Record<string, string>): Record<string, string> {
+/** The server's own settings, never inherited by what it spawns (harnesses, scripts, ssh). */
+export const SERVER_ONLY_ENV = ["FACTORY_VAULT_KEY", "FACTORY_SECRETS_BACKEND", "FACTORY_HOME", "FACTORY_PORT", "FACTORY_AGENT_PORT"];
+
+/** The server's environment minus SERVER_ONLY_ENV, plus `env` (the run vars the engine sets on purpose). */
+export function mergedEnv(env?: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (typeof v === "string") out[k] = v;
+  for (const [k, v] of Object.entries(process.env)) if (typeof v === "string" && !SERVER_ONLY_ENV.includes(k)) out[k] = v;
   return { ...out, ...(env ?? {}) };
 }
 

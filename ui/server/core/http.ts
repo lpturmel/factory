@@ -57,19 +57,26 @@ const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 export const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
+/**
+ * Which listener a request came in on. `ui` (the main port) serves every /api route except
+ * /api/agent/*; `agent` (the agent port, the one FACTORY_URL and ssh tunnels point at) serves only
+ * /api/agent/*, and every request there needs a run token.
+ */
+export type ApiScope = "ui" | "agent";
+
 /** Runs a request through the guards and the router. Returns null when no /api route matches. */
-export async function handleApi(router: Router, req: Request): Promise<Response | null> {
+export async function handleApi(router: Router, req: Request, opts: { scope?: ApiScope } = {}): Promise<Response | null> {
+  const scope = opts.scope ?? "ui";
   const url = new URL(req.url);
   if (!url.pathname.startsWith("/api/")) return null;
   if (!LOCAL_HOST.test(req.headers.get("host") ?? "")) return new Response(null, { status: 421 });
   const isAgent = url.pathname.startsWith("/api/agent/");
+  if (isAgent !== (scope === "agent")) return json({ error: "Not found" }, 404);
   const runToken = req.headers.get("x-factory-run-token");
-  if (req.method !== "GET" && req.method !== "HEAD") {
-    if (isAgent) {
-      if (!runToken) return json({ error: "missing x-factory-run-token" }, 401);
-    } else if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
-      return json({ error: "mutations need content-type: application/json" }, 415);
-    }
+  if (isAgent) {
+    if (!runToken) return json({ error: "missing x-factory-run-token" }, 401);
+  } else if (req.method !== "GET" && req.method !== "HEAD" && !(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
+    return json({ error: "mutations need content-type: application/json" }, 415);
   }
   const m = router.match(req.method, url.pathname);
   if (m === null) return json({ error: "Not found" }, 404);
