@@ -53,6 +53,51 @@ export class Router {
 }
 
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const TS_NET = /^([a-z0-9-]+\.)+ts\.net$/i;
+
+/** The four octets of a dotted IPv4 literal, or null. */
+function ipv4(s: string): number[] | null {
+  const m = IPV4.exec(s);
+  if (!m) return null;
+  const o = m.slice(1).map(Number);
+  return o.every((n) => n <= 255) ? o : null;
+}
+
+/**
+ * Whether a peer may talk to the main listener at all: loopback (127.0.0.0/8, ::1) or a Tailscale
+ * address (100.64.0.0/10, fd7a:115c:a1e0::/48), IPv4-mapped forms included. Unknown peers are refused.
+ */
+export function peerAllowed(ip: string | null | undefined): boolean {
+  if (!ip) return false;
+  let a = ip.trim().toLowerCase();
+  if (a.startsWith("::ffff:")) a = a.slice(7);
+  const v4 = ipv4(a);
+  if (v4) return v4[0] === 127 || (v4[0] === 100 && v4[1] >= 64 && v4[1] <= 127);
+  if (!/^[0-9a-f:]+$/.test(a)) return false;
+  return a === "::1" || a === "0:0:0:0:0:0:0:1" || a.startsWith("fd7a:115c:a1e0:");
+}
+
+/**
+ * Whether a Host header may reach the API (DNS-rebinding guard). The agent scope only accepts
+ * loopback names. The UI scope also accepts IP literals, *.ts.net (Tailscale MagicDNS) and the
+ * exact names in `extra` (FACTORY_ALLOWED_HOSTS), each with or without :port.
+ */
+export function hostAllowed(host: string, scope: ApiScope, extra: string[] = []): boolean {
+  if (LOCAL_HOST.test(host)) return true;
+  if (scope !== "ui") return false;
+  const m = /^(\[[0-9a-f:.]+\]|[^:[\]]+)(:\d+)?$/i.exec(host);
+  if (!m) return false;
+  const name = m[1].toLowerCase();
+  if (name.startsWith("[")) return true;
+  if (ipv4(name)) return true;
+  if (TS_NET.test(name)) return true;
+  return extra.some((h) => h.trim().toLowerCase() === name);
+}
+
+/** Parses FACTORY_ALLOWED_HOSTS ("a,b") into a list of lowercase names. */
+export const parseAllowedHosts = (v: string | undefined): string[] =>
+  (v ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
 
 export const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -65,11 +110,11 @@ export const json = (data: unknown, status = 200): Response =>
 export type ApiScope = "ui" | "agent";
 
 /** Runs a request through the guards and the router. Returns null when no /api route matches. */
-export async function handleApi(router: Router, req: Request, opts: { scope?: ApiScope } = {}): Promise<Response | null> {
+export async function handleApi(router: Router, req: Request, opts: { scope?: ApiScope; allowedHosts?: string[] } = {}): Promise<Response | null> {
   const scope = opts.scope ?? "ui";
   const url = new URL(req.url);
   if (!url.pathname.startsWith("/api/")) return null;
-  if (!LOCAL_HOST.test(req.headers.get("host") ?? "")) return new Response(null, { status: 421 });
+  if (!hostAllowed(req.headers.get("host") ?? "", scope, opts.allowedHosts)) return new Response(null, { status: 421 });
   const isAgent = url.pathname.startsWith("/api/agent/");
   if (isAgent !== (scope === "agent")) return json({ error: "Not found" }, 404);
   const runToken = req.headers.get("x-factory-run-token");

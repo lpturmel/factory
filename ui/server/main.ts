@@ -1,13 +1,18 @@
-// Factory app server: JSON API + SSE + the built UI, bound to 127.0.0.1 (docs/architecture.md).
+// Factory app server: JSON API + SSE + the built UI (docs/architecture.md "HTTP API").
 // Two listeners: the main port (UI + /api/*, never /api/agent/*) and the agent port (only /api/agent/*,
-// run token required), so agents and ssh tunnels never reach the UI API.
+// run token required, always 127.0.0.1), so agents and ssh tunnels never reach the UI API.
+// The main port binds FACTORY_HOST (default 0.0.0.0) but answers only loopback and Tailscale peers
+// (100.64.0.0/10, fd7a:115c:a1e0::/48); anyone else gets 403. Its Host allowlist takes loopback names,
+// IP literals, *.ts.net and FACTORY_ALLOWED_HOSTS.
 // Run: bun server/main.ts     Env: FACTORY_HOME (default ~/.factory), FACTORY_PORT (default 4317),
 //                             FACTORY_AGENT_PORT (default FACTORY_PORT + 1),
+//                             FACTORY_HOST (main bind address, default 0.0.0.0; 127.0.0.1 = local only),
+//                             FACTORY_ALLOWED_HOSTS (extra Host names, comma-separated, e.g. a MagicDNS short name),
 //                             FACTORY_AUTO_UPDATE=1 (set by the LaunchAgent: update and restart after merges)
 import { existsSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { makeBus } from "./core/bus.ts";
-import { Router, handleApi } from "./core/http.ts";
+import { Router, handleApi, parseAllowedHosts, peerAllowed } from "./core/http.ts";
 import { makePaths } from "./core/paths.ts";
 import type { Services } from "./core/services.ts";
 import type { AppState, BusEvent } from "../src/shared/model.ts";
@@ -92,18 +97,22 @@ async function serveStatic(pathname: string): Promise<Response> {
   return new Response(file, { headers: { "content-type": TYPES[extname(file.name ?? "")] ?? "application/octet-stream" } });
 }
 
-export async function startServer(opts: { home?: string; port?: number; agentPort?: number } = {}) {
+export async function startServer(opts: { home?: string; port?: number; agentPort?: number; hostname?: string } = {}) {
   const port = opts.port ?? Number(process.env.FACTORY_PORT ?? 4317);
   const agentPort = opts.agentPort ?? Number(process.env.FACTORY_AGENT_PORT ?? port + 1);
   if (agentPort === port) throw new Error(`FACTORY_AGENT_PORT must differ from FACTORY_PORT (${port})`);
-  const s = createServices({ ...opts, port, agentPort });
+  const hostname = opts.hostname ?? (process.env.FACTORY_HOST || "0.0.0.0");
+  const allowedHosts = parseAllowedHosts(process.env.FACTORY_ALLOWED_HOSTS);
+  const s = createServices({ home: opts.home, port, agentPort });
   const router = createRouter(s);
   const server = Bun.serve({
-    hostname: "127.0.0.1",
+    hostname,
     port,
     idleTimeout: 0,
-    async fetch(req) {
-      const api = await handleApi(router, req, { scope: "ui" });
+    async fetch(req, srv) {
+      // Only loopback and tailnet peers: the API is unauthenticated and can start agent runs.
+      if (!peerAllowed(srv.requestIP(req)?.address)) return new Response(null, { status: 403 });
+      const api = await handleApi(router, req, { scope: "ui", allowedHosts });
       if (api) return api;
       if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
       return serveStatic(new URL(req.url).pathname);
@@ -126,7 +135,7 @@ export async function startServer(opts: { home?: string; port?: number; agentPor
       running: async () => (await s.engine.list({ active: true })).filter((r) => r.state === "running").length,
     }).start();
   }
-  console.log(`factory: http://127.0.0.1:${server.port}  agents: http://127.0.0.1:${agentServer.port}  (home ${s.paths.home})`);
+  console.log(`factory: http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${server.port} (loopback + tailscale only)  agents: http://127.0.0.1:${agentServer.port}  (home ${s.paths.home})`);
   return { server, agentServer, services: s };
 }
 
