@@ -167,6 +167,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("first", out)
         self.assertIn(os.path.realpath(work), os.path.realpath(out.splitlines()[1]))
         self.assertIn("to-stderr", err)
+        self.assertEqual(out.splitlines()[-1], "CHECKS PASS")
 
     def test_check_exit_code_and_stops_on_failure(self):
         self.write_checks("echo before\n(exit 3)\necho after")
@@ -174,6 +175,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("before", out)
         self.assertNotIn("after", out)
+        self.assertEqual(out.splitlines()[-1], "CHECKS FAIL (exit 3)")
 
     def test_check_without_checks_file(self):
         code, _, err = self.run_cli("check")

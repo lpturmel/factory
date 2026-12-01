@@ -151,9 +151,13 @@ def cmd_check(args):
     sys.stdout.flush()
     sys.stderr.flush()
     try:
-        return subprocess.call(["bash", "-e", "-o", "pipefail", "-c", m.group(1)])
+        code = subprocess.call(["bash", "-e", "-o", "pipefail", "-c", m.group(1)])
     except FileNotFoundError:
         raise CliError("bash is not installed on this host.", EX_UNAVAILABLE)
+    sys.stdout.flush()
+    # The factory-step skill and verify.md read this last line as the checks verdict.
+    print("CHECKS PASS" if code == 0 else "CHECKS FAIL (exit %d)" % code, flush=True)
+    return code
 
 
 def cmd_out(args):
