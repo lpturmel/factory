@@ -7,6 +7,18 @@ import { clip, describeInput, epochToIso, toolResultText } from "./util.ts";
 /** Tools a background turn may use without a prompt: everything it needs inside the worktree. */
 export const CLAUDE_WRITE_TOOLS = ["Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "TodoWrite"];
 export const CLAUDE_READ_TOOLS = ["Read", "Glob", "Grep"];
+/**
+ * claude.ai artifact (Claude Docs) tools that only read, allowed on every turn so a step can open an
+ * artifact link. Never a whole-server `mcp__claude_ai_Claude_Docs` rule: that would also allow
+ * `batch`, `update`, `create` and `delete`.
+ */
+export const CLAUDE_MCP_READ_TOOLS = ["mcp__claude_ai_Claude_Docs__read", "mcp__claude_ai_Claude_Docs__query", "mcp__claude_ai_Claude_Docs__guide"];
+
+/** The single `--allowedTools` list for a turn: built-ins for the turn kind, MCP read tools, then the project's extras, deduplicated. */
+export function claudeAllowedTools(readOnly: boolean, extra: string[] = []): string[] {
+  const all = [...(readOnly ? CLAUDE_READ_TOOLS : CLAUDE_WRITE_TOOLS), ...CLAUDE_MCP_READ_TOOLS, ...extra];
+  return [...new Set(all.map((t) => t.trim()).filter((t) => t && !t.includes(",")))];
+}
 
 const WINDOW_LABELS: Record<string, string> = { five_hour: "5-hour session", seven_day: "Weekly", seven_day_opus: "Weekly (Opus)", seven_day_sonnet: "Weekly (Sonnet)" };
 
@@ -20,8 +32,7 @@ export function claudeHarness(): Harness {
       if (r.model && r.model !== "default") argv.push("--model", r.model);
       argv.push("--effort", r.effort);
       if (spec.resumeSession) argv.push("--resume", spec.resumeSession);
-      if (spec.readOnly) argv.push("--permission-mode", "plan", `--allowedTools=${CLAUDE_READ_TOOLS.join(",")}`);
-      else argv.push("--permission-mode", "acceptEdits", `--allowedTools=${CLAUDE_WRITE_TOOLS.join(",")}`);
+      argv.push("--permission-mode", spec.readOnly ? "plan" : "acceptEdits", `--allowedTools=${claudeAllowedTools(!!spec.readOnly, spec.allowedTools).join(",")}`);
       argv.push(...(spec.extraArgs ?? []));
       return argv;
     },

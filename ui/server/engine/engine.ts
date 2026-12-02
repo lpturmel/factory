@@ -46,6 +46,7 @@ interface Ctx {
   task: Task | null;
   conn: HostConn;
   harnessArgs: Partial<Record<HarnessId, string[]>>;
+  allowedTools: Partial<Record<HarnessId, string[]>>;
 }
 
 type Outcome =
@@ -173,26 +174,32 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     return `${project}-${t.slice(0, 10).replace(/-/g, "")}-${t.slice(11, 16).replace(":", "")}-${randomBytes(2).toString("hex")}`;
   };
 
-  async function harnessArgs(slug: string, settings: ProjectSettings): Promise<Partial<Record<HarnessId, string[]>>> {
-    let raw: unknown = settings.harness_args;
+  /** Per-harness string lists from a settings key, falling back to `.factory/project.md` front matter. Malformed values are ignored. */
+  async function perHarnessLists(slug: string, settings: ProjectSettings, key: "harness_args" | "allowed_tools", clean?: (v: string[]) => string[]): Promise<Partial<Record<HarnessId, string[]>>> {
+    let raw: unknown = settings[key];
     if (raw === undefined) {
-      try { raw = parseMd(await s.projects.readFactoryFile(slug, "project.md")).data.harness_args; } catch { raw = undefined; }
+      try { raw = parseMd(await s.projects.readFactoryFile(slug, "project.md")).data[key]; } catch { raw = undefined; }
     }
     const out: Partial<Record<HarnessId, string[]>> = {};
-    if (raw && typeof raw === "object") {
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       for (const id of HARNESS_IDS) {
         const v = (raw as Record<string, unknown>)[id];
-        if (Array.isArray(v) && v.every((x) => typeof x === "string")) out[id] = v as string[];
+        if (Array.isArray(v) && v.every((x) => typeof x === "string")) out[id] = clean ? clean(v as string[]) : (v as string[]);
       }
     }
     return out;
   }
 
+  /** Tool rules are comma-joined into one flag, so entries are trimmed and empty or comma-bearing ones dropped. */
+  const cleanTools = (v: string[]) => v.map((t) => t.trim()).filter((t) => t && !t.includes(","));
+
   async function loadCtx(project: string, task: string, host?: string): Promise<Ctx> {
     const p = await s.projects.require(project);
     const [settings, steps, t] = await Promise.all([s.projects.settings(project), s.projects.steps(project), s.tasks.get(project, task)]);
     const conn = await s.hosts.connect(host ?? p.host);
-    return { project: p, settings, steps, task: t, conn, harnessArgs: await harnessArgs(project, settings) };
+    return { project: p, settings, steps, task: t, conn,
+      harnessArgs: await perHarnessLists(project, settings, "harness_args"),
+      allowedTools: await perHarnessLists(project, settings, "allowed_tools", cleanTools) };
   }
 
   async function taskText(ctx: Ctx, slug: string): Promise<string> {
@@ -344,6 +351,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         cwd: ctx.project.path,
         readOnly: true,
         extraArgs: ctx.harnessArgs[req.runner.harness],
+        allowedTools: ctx.allowedTools[req.runner.harness],
       };
       let spawned: Proc | null = null;
       try {
@@ -635,7 +643,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     interrupts.delete(d.id);
     let spawned: Proc | null = null;
     const res = await runTurn(ctx.conn, harness, {
-      runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness],
+      runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness], allowedTools: ctx.allowedTools[runner.harness],
     }, {
       env,
       timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : TURN_TIMEOUT,
@@ -827,7 +835,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         await event(d, "step", label, `${label}: ${resumeSession ? "resuming" : "starting"} ${formatRunner(runner)}`, { runner: formatRunner(runner), iteration: d.iteration, lane: lane.key });
         let spawned: Proc | null = null;
         const res = await runTurn(ctx.conn, harness, {
-          runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness],
+          runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness], allowedTools: ctx.allowedTools[runner.harness],
         }, {
           env: { ...env, FACTORY_REVIEW_LANE: lane.key },
           timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : TURN_TIMEOUT,

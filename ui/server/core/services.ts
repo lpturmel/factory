@@ -62,6 +62,8 @@ export interface TurnSpec {
   /** Read-only turn (preflight): no edits, no shell writes where the harness can enforce it. */
   readOnly?: boolean;
   extraArgs?: string[];
+  /** Extra tools to allow without a prompt, merged into the harness's own allow list (claude-code only; others ignore it). */
+  allowedTools?: string[];
 }
 
 /** Normalized event from a harness's stream output. */

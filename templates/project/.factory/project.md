@@ -33,3 +33,9 @@ The factory app reads the front matter above. Change it here or in the app
 - `backlog_label`: the issue label that marks an issue as a factory task.
 - `harness_args` (optional): extra CLI args per harness, e.g.
   `harness_args: {claude-code: ["--add-dir", "../shared"]}`.
+- `allowed_tools` (optional): extra tools Claude Code turns may use without a
+  prompt, merged into the one `--allowedTools` value of read-only and write
+  turns alike, e.g. `allowed_tools: {claude-code: ["mcp__figma", "WebFetch"]}`.
+  `mcp__<server>` allows a whole MCP server, `mcp__<server>__<tool>` one tool.
+  By default only the built-in tools and the claude.ai artifact (Claude Docs)
+  read tools are allowed; nothing that writes, publishes or deletes artifacts.

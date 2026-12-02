@@ -89,6 +89,8 @@ preflight: agent        # agent | declared
 secrets: []             # names every run of this project needs
 backlog: local          # local | github (sync the repo's GitHub issues with the board)
 backlog_label: factory  # backlog: github — open issues with this label are cards
+harness_args: {claude-code: ["--add-dir", "../shared"]}  # optional: extra CLI args per harness
+allowed_tools: {claude-code: ["mcp__figma", "WebFetch"]} # optional: extra tools Claude turns may use
 ```
 
 `.factory/steps/NN-name.md`
@@ -291,6 +293,14 @@ machine) or in a sandboxed harness.
 | `update/` | Self-update under the LaunchAgent: fast-forward the factory checkout after a merge, rebuild, restart. |
 
 Antigravity runs through the `agy` CLI (`agy -p … --output-format stream-json`; `--mode plan` for read-only turns, `--dangerously-skip-permissions` for write turns, `--conversation <id>` to resume). A `harness.antigravity.command` template in `settings.md` overrides that for other agy versions.
+
+Claude Code runs as `claude -p … --output-format stream-json`, with `--permission-mode plan` on read-only turns (preflight) and `acceptEdits` on write turns. Nobody can approve a prompt in `-p` mode, so every turn passes exactly one `--allowedTools=` value, built in `harness/claude.ts` from:
+
+1. the built-in tools for the turn kind: `Read,Glob,Grep` on read-only turns, `Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite` on write turns;
+2. the claude.ai artifact (Claude Docs) **read** tools, on both kinds: `mcp__claude_ai_Claude_Docs__read`, `__query` and `__guide`, so a step can open a `claude.ai/…/artifact/…` link. The tools that create, edit, publish or delete artifacts (`batch`, `update`, `create`, `delete`, also `export`) and the whole-server rule `mcp__claude_ai_Claude_Docs` are never allowed by default;
+3. the project's `allowed_tools["claude-code"]` from `.factory/project.md`, appended on both turn kinds. Entries are passed as written: a whole MCP server (`mcp__<server>`), one MCP tool (`mcp__<server>__<tool>`) or a built-in such as `WebFetch`. Duplicates are dropped; entries that are empty or contain a comma are ignored; a malformed value is ignored like `harness_args`. Other harnesses ignore `allowed_tools`.
+
+`harness_args` still go at the end of the command line; use `allowed_tools`, not a second `--allowedTools` in `harness_args`.
 
 `ui/src/shared/model.ts` holds every type that crosses HTTP. `bin/factory`
 is the CLI agents call (Python, stdlib only, so it runs on any ssh host).
