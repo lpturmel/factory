@@ -9,7 +9,7 @@ import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
 import { attention } from "../data/board.ts";
 import { ago, duration, ts } from "../data/format.ts";
-import { doingVerb, queuePositions, waitingFor } from "../data/runs.ts";
+import { doingVerb, queuePositions, trackLabels, waitingFor } from "../data/runs.ts";
 import { runTrack, trackWord } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
@@ -120,7 +120,12 @@ function NeedsCard(props: { run: RunSummary; project: string }) {
       <div class="runs-card-top"><span class="grow ellipsis">{props.project}</span><span>{waitingFor(r(), live.now())}</span></div>
       <a class="runs-card-title" href={runHref(r())}>{r().title}</a>
       <p class="runs-card-state"><Icon name="alert" size={16} stroke={1.6} /><span>{att()?.headline ?? "Needs you"}{r().pr ? ` · PR ${r().pr!.number}` : ""}</span></p>
-      <Track segs={runTrack(r(), live.steps(r().project))} thick />
+      <div class="runs-card-track">
+        <Track segs={runTrack(r(), live.steps(r().project))} thick />
+        <div class="runs-card-steps" aria-hidden="true">
+          <For each={trackLabels(r(), live.steps(r().project))}>{(l) => <span class={l.at}>{l.name}</span>}</For>
+        </div>
+      </div>
       <div class="runs-card-actions">
         <Show when={att()?.action === "approve"}>
           <button type="button" class="btn approve" disabled={busy()} onClick={() => void act("approve")}>{busy() ? "Approving…" : "Approve"}</button>

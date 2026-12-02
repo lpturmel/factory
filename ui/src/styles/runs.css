@@ -19,6 +19,11 @@
 .runs-card-title { font-size: 17px; font-weight: 500; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .runs-card-state { display: flex; align-items: flex-start; gap: var(--sp-2); color: var(--ember); font-weight: 500; overflow-wrap: anywhere; }
 .runs-card-state > svg { flex: none; margin-top: 2px; }
+.runs-card-track { display: flex; flex-direction: column; gap: 6px; }
+.runs-card-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-1); font-size: 11.5px; color: var(--ash); }
+.runs-card-steps > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runs-card-steps > .past { color: var(--stone); }
+.runs-card-steps > .now { color: var(--ember); }
 .runs-card-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 
 /* running / recent table */

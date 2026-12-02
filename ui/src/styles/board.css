@@ -13,7 +13,7 @@
 .live-meta { display: flex; gap: var(--sp-2); min-width: 0; font-family: var(--mono); font-size: 11px; color: var(--ash); }
 
 /* lanes: one slab per column, snapping sideways when the board scrolls */
-.board-scroll { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; margin: 0 -4px; padding: 0 var(--sp-1) var(--sp-2); }
+.board-scroll { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: var(--sp-1); margin: 0 -4px; padding: 0 var(--sp-1) var(--sp-2); }
 body.is-dragging .board-scroll { scroll-snap-type: none; }
 .board-grid { display: grid; grid-template-columns: repeat(5, minmax(210px, 1fr)); gap: var(--sp-3); align-items: start; }
 .col {

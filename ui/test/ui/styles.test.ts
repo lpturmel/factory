@@ -174,6 +174,16 @@ describe("touch and mobile", () => {
   });
 });
 
+describe("touch and mobile: scroll snap", () => {
+  test("a box that snaps its children also pads its snap area, so snapped content keeps the page gutter", () => {
+    const snaps = rules.filter((r) => r.decls.some(([k, v]) => k === "scroll-snap-type" && v !== "none"));
+    expect(snaps.length).toBeGreaterThan(0);
+    for (const r of snaps) {
+      expect(r.decls.some(([k]) => /^scroll-padding/.test(k)), `${r.file} ${r.selector}`).toBe(true);
+    }
+  });
+});
+
 describe("one button system", () => {
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]);
   const files = walk(SRC).filter((f) => /\.(tsx|css)$/.test(f));
