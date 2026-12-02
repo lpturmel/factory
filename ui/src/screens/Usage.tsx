@@ -3,11 +3,11 @@ import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import { HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
-import { harnessKey, resetLabel, tokens } from "../data/format.ts";
+import { harnessClass, resetLabel, tokens } from "../data/format.ts";
 import { meterTone } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Ago, PageHead, Ring, Skeleton } from "../components/ui.tsx";
+import { Ago, HarnessTile, PageHead, Ring, Skeleton } from "../components/ui.tsx";
 import "../styles/usage.css";
 
 export default function Usage() {
@@ -40,24 +40,28 @@ export default function Usage() {
         <div class="usage-grid">
           <For each={report()!.harnesses} keyed={(h) => h.harness}>
             {(h) => (
-              <section class="panel usage-card" aria-labelledby={`u-${h().harness}`}>
+              <section class={["panel", "usage-card", harnessClass(h().harness)]} aria-labelledby={`u-${h().harness}`}>
                 <div class="usage-card-head">
-                  <h2 id={`u-${h().harness}`}>{h().label}</h2>
-                  <span class="meta">{[h().plan, harnessKey(h().harness)].filter(Boolean).join(" · ")}</span>
+                  <HarnessTile harness={h().harness} size="lg" />
+                  <span class="usage-card-name">
+                    <h2 id={`u-${h().harness}`}>{h().label}</h2>
+                    <Show when={h().plan}><span class="usage-plan">{h().plan}</span></Show>
+                  </span>
+                  <Show when={h().available && h().windows.some((w) => meterTone(w.usedPercent) === "ember")}><span class="usage-hot">Near limit</span></Show>
                 </div>
                 <Show when={h().available} fallback={<p class="usage-na">{h().reason ?? "Not available"}</p>}>
                   <div class="usage-windows">
                     <For each={h().windows} fallback={<p class="usage-na">No limits reported.</p>} keyed={(w) => w.label}>
                       {(w) => {
                         const pct = () => w().usedPercent;
-                        const tone = () => (meterTone(pct()) === "ember" ? "ember" : "bone");
+                        const hot = () => meterTone(pct()) === "ember";
                         const reset = () => [resetLabel(w().resetsAt, live.now()), w().detail].filter(Boolean).join(" · ") || "no reset time";
                         return (
                           <div class="usage-window">
-                            <Ring share={(pct() ?? 0) / 100} size={116} stroke={6} soft tone={tone()} label={`${h().label} ${w().label}: ${pct() == null ? "unknown" : `${Math.round(pct()!)}%`} used`}>
-                              <span class={["usage-pct", { "t-ember": tone() === "ember" }]}>{pct() == null ? "—" : Math.round(pct()!)}<Show when={pct() != null}><span class="usage-pct-sign">%</span></Show></span>
+                            <Ring share={(pct() ?? 0) / 100} size={116} stroke={6} radius={50} tone="harness" label={`${h().label} ${w().label}: ${pct() == null ? "unknown" : `${Math.round(pct()!)}%`} used`}>
+                              <span class={["usage-pct", { "t-ember": hot() }]}>{pct() == null ? "—" : Math.round(pct()!)}<Show when={pct() != null}><span class="usage-pct-sign">%</span></Show></span>
                             </Ring>
-                            <span class="usage-win-label">{w().label}<br />{reset()}</span>
+                            <span class="usage-win-label">{w().label}<span class="ash">{reset()}</span></span>
                           </div>
                         );
                       }}

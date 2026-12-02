@@ -1,14 +1,17 @@
 /* Usage: ring per window, bar list by project. */
 .usage-page { gap: var(--sp-8); }
 .usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--sp-4); }
-.usage-card { gap: var(--sp-6); padding: var(--sp-6); }
-.usage-card-head { display: flex; align-items: baseline; gap: var(--sp-2); }
-.usage-card-head h2 { flex: 1; font-size: 17px; }
-.usage-windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--sp-3); }
+.usage-card { gap: var(--sp-6); padding: var(--sp-6); border-top: 3px solid var(--hx, var(--line-soft)); }
+.usage-card-head { display: flex; align-items: center; gap: var(--sp-4); }
+.usage-card-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.usage-card-head h2 { font-size: 17px; }
+.usage-plan { font-size: 12.5px; color: var(--ash); }
+.usage-hot { display: inline-flex; align-items: center; flex: none; height: 26px; padding: 0 var(--sp-3); border-radius: 13px; background: var(--ember-bg); color: var(--ember); font-size: 12.5px; font-weight: 500; }
+.usage-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
 .usage-window { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
 .usage-pct { font-size: 28px; font-weight: 500; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .usage-pct-sign { font-size: 14px; color: var(--ash); }
-.usage-win-label { font-family: var(--mono); font-size: 11px; color: var(--ash); text-align: center; line-height: 1.6; }
+.usage-win-label { display: flex; flex-direction: column; font-size: 12.5px; color: var(--stone); text-align: center; }
 .usage-na { color: var(--ash); font-size: 12.5px; line-height: 1.6; }
 .usage-foot { display: flex; flex-wrap: wrap; gap: 6px var(--sp-3); }
 .usage-by { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 720px; }
@@ -16,7 +19,7 @@
 .usage-by-name { color: var(--stone); }
 .usage-by-bar { display: block; height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; }
 .usage-by-bar > span { display: block; height: 100%; border-radius: 4px; background: var(--seg-done); }
-.usage-by-bar > span.top { background: var(--stone); }
+.usage-by-bar > span.top { background: var(--lime); }
 .usage-by-n { text-align: right; }
 .usage-by-runs { text-align: right; color: var(--ash); }
 @media (max-width: 899px) {
