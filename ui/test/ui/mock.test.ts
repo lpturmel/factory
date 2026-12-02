@@ -73,6 +73,26 @@ describe("task mutations", () => {
     expect(() => m.handle("PATCH", "/api/projects/factory/tasks/kanban-dnd", { status: "done" })).toThrow(MockHttpError);
     expect(col(m, "doing")).toContain("kanban-dnd");
   });
+  test("PATCH edits title, kind and body, and the next GET shows them", () => {
+    const m = fresh();
+    const out = m.handle("PATCH", "/api/projects/factory/tasks/keyboard", { title: "  Keyboard   moves ", kind: "goal", body: "x\n\n## Done when\n\n- [ ] one\n" }) as Task;
+    expect(out.title).toBe("Keyboard moves");
+    const t = tasks(m).find((x) => x.slug === "keyboard")!;
+    expect(t.title).toBe("Keyboard moves");
+    expect(t.kind).toBe("goal");
+    expect(t.body).toBe("x\n\n## Done when\n\n- [ ] one\n");
+    expect(t.doneWhen).toEqual(["one"]);
+  });
+  test("PATCH refuses an empty or too-long title with 400, like the server", () => {
+    const m = fresh();
+    const status = (title: string) => {
+      try { m.handle("PATCH", "/api/projects/factory/tasks/keyboard", { title }); return 200; }
+      catch (e) { return e instanceof MockHttpError ? e.status : -1; }
+    };
+    expect(status("   ")).toBe(400);
+    expect(status("x".repeat(301))).toBe(400);
+    expect(tasks(m).find((x) => x.slug === "keyboard")!.title).not.toBe("");
+  });
   test("POST creates a card with a unique slug and parses Done when", () => {
     const m = fresh();
     const a = m.handle("POST", "/api/projects/factory/tasks", { title: "Keyboard", kind: "goal", body: "x\n\n## Done when\n\n- [ ] one\n- [ ] two\n" }) as Task;

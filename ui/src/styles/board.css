@@ -74,3 +74,8 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 
 .board-help { margin-top: -8px; }
 @media (hover: none) { .board-help { display: none; } }
+
+/* Card sheet edit form: stacked fields, a full-width mono textarea, actions at the end. */
+.card-edit { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.card-edit input, .card-edit textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.card-edit textarea { font-family: var(--mono); min-height: 12rem; resize: vertical; }

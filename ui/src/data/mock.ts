@@ -510,12 +510,20 @@ export class MockBackend {
     if (patch.status && patch.status !== t.status && run && run.sum.state === "running" && (patch.status === "done" || patch.status === "ideas")) {
       throw new MockHttpError(409, `"${t.title}" has a running run. Cancel it before moving the card to ${patch.status}.`);
     }
+    if (patch.title !== undefined) {
+      // Same rules as the server's nonEmptyTitle.
+      if (typeof patch.title !== "string" || !patch.title.trim()) throw new MockHttpError(400, "title: required");
+      if (patch.title.length > 300) throw new MockHttpError(400, "title: keep it under 300 characters");
+    }
     const from = t.status;
-    if (patch.title !== undefined) t.title = patch.title;
+    if (patch.title !== undefined) t.title = patch.title.trim().replace(/\s+/g, " ");
     if (patch.kind !== undefined) t.kind = patch.kind;
     if (patch.runner !== undefined) t.runner = patch.runner;
     if (patch.secrets !== undefined) t.secrets = [...patch.secrets];
-    if (patch.body !== undefined) t.body = patch.body;
+    if (patch.body !== undefined) {
+      t.body = patch.body;
+      t.doneWhen = [...patch.body.matchAll(/^- \[[ x]\] (.+)$/gm)].map((m) => m[1].trim());
+    }
     if (patch.schedule !== undefined) {
       if (patch.schedule === null) t.schedule = null;
       else {

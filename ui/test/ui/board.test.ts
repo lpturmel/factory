@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RunSummary, Step, Task, TaskStatus } from "../../src/shared/model.ts";
-import { HEADLINE_MAX, applyMove, attention, cardHarness, cardProgress, cardTone, groupColumns, keyboardMove, liveTile, matchesFilter, prPanel } from "../../src/data/board.ts";
+import { HEADLINE_MAX, applyMove, cardDraft, cardEditPatch, draftDirty, attention, cardHarness, cardProgress, cardTone, groupColumns, keyboardMove, liveTile, matchesFilter, prPanel } from "../../src/data/board.ts";
 
 const task = (slug: string, status: TaskStatus, order: number, extra: Partial<Task> = {}): Task => ({
   slug, project: "p", file: `.factory/backlog/${slug}.md`, title: slug.toUpperCase(), status, kind: "task", order, runner: null, secrets: [],
@@ -252,5 +252,58 @@ describe("card harness and live tiles", () => {
     expect(liveTile(run({ state: "waiting-secrets", waiting_on: { secrets: ["KEY"] } }))).toEqual({ needs: true, edge: false });
     expect(liveTile(run({ state: "needs-you", waiting_on: { human: "x", secrets: ["KEY"] } }))).toEqual({ needs: true, edge: false });
     expect(liveTile(run())).toEqual({ needs: false, edge: false });
+  });
+});
+
+describe("card edits", () => {
+  const card = () => task("a", "backlog", 0, { title: "Old title", body: "Line one\n", kind: "task" });
+
+  test("cardDraft seeds title, kind and body", () => {
+    expect(cardDraft(card())).toEqual({ title: "Old title", kind: "task", body: "Line one\n" });
+  });
+  test("no change gives no patch and no error", () => {
+    expect(cardEditPatch(card(), cardDraft(card()))).toEqual({ patch: null, error: null });
+  });
+  test("only the changed fields are in the patch", () => {
+    const t = card(), d = cardDraft(t);
+    expect(cardEditPatch(t, { ...d, title: "New" }).patch).toEqual({ title: "New" });
+    expect(cardEditPatch(t, { ...d, body: "Other" }).patch).toEqual({ body: "Other" });
+    expect(cardEditPatch(t, { ...d, kind: "goal" }).patch).toEqual({ kind: "goal" });
+    expect(cardEditPatch(t, { title: "New", kind: "goal", body: "Other" }).patch).toEqual({ title: "New", kind: "goal", body: "Other" });
+  });
+  test("the title is trimmed and its whitespace collapsed", () => {
+    const t = card();
+    expect(cardEditPatch(t, { ...cardDraft(t), title: "  New   title " }).patch).toEqual({ title: "New title" });
+  });
+  test("a title unchanged after normalizing gives no patch", () => {
+    const t = card();
+    expect(cardEditPatch(t, { ...cardDraft(t), title: "  Old \t title  " })).toEqual({ patch: null, error: null });
+  });
+  test("an empty or whitespace-only title is refused", () => {
+    const t = card();
+    for (const title of ["", "   \n "]) {
+      const r = cardEditPatch(t, { ...cardDraft(t), title });
+      expect(r.patch).toBeNull();
+      expect(r.error).toBe("Give the card a title.");
+    }
+  });
+  test("a title over 300 characters is refused", () => {
+    const t = card();
+    const r = cardEditPatch(t, { ...cardDraft(t), title: "x".repeat(301) });
+    expect(r.patch).toBeNull();
+    expect(r.error).toContain("300");
+    expect(cardEditPatch(t, { ...cardDraft(t), title: "x".repeat(300) }).patch).toEqual({ title: "x".repeat(300) });
+  });
+  test("body whitespace is kept as typed", () => {
+    const t = card();
+    expect(cardEditPatch(t, { ...cardDraft(t), body: "  Line one\n\n\n" }).patch).toEqual({ body: "  Line one\n\n\n" });
+  });
+  test("draftDirty follows the normalized title, kind and raw body", () => {
+    const t = card(), d = cardDraft(t);
+    expect(draftDirty(t, d)).toBe(false);
+    expect(draftDirty(t, { ...d, title: " Old  title " })).toBe(false);
+    expect(draftDirty(t, { ...d, title: "Older title" })).toBe(true);
+    expect(draftDirty(t, { ...d, kind: "goal" })).toBe(true);
+    expect(draftDirty(t, { ...d, body: "Line one\n " })).toBe(true);
   });
 });

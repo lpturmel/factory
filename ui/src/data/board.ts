@@ -1,5 +1,5 @@
 // Pure board logic: columns, filter, moves (drag, keyboard) and card progress. No DOM, no Solid.
-import type { HarnessId, ProjectSettings, RunSummary, Runner, Step, Task, TaskStatus } from "../shared/model.ts";
+import type { HarnessId, ProjectSettings, RunSummary, Runner, Step, Task, TaskKind, TaskPatch, TaskStatus } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES, TASK_STATUSES } from "../shared/model.ts";
 import { clip, safeUrl } from "./format.ts";
 
@@ -229,3 +229,34 @@ export function prPanel(r: RunSummary, merge: ProjectSettings["merge"] | undefin
   if (r.state === "failed" || r.state === "cancelled") return { note: "No pull request was opened." };
   return { note: "Opens when the run reaches merge." };
 }
+
+// ---------- card edits ----------
+
+/** What the card sheet's edit form holds: the fields a user can change in place. */
+export interface CardDraft { title: string; kind: TaskKind; body: string }
+
+export const TITLE_MAX = 300;
+
+export const cardDraft = (t: Task): CardDraft => ({ title: t.title, kind: t.kind, body: t.body });
+
+/** Title as the server stores it: trimmed, inner whitespace collapsed to one space. */
+export const normalizeTitle = (s: string): string => s.trim().replace(/\s+/g, " ");
+
+/**
+ * The PATCH for a draft: only the fields that changed (null when nothing did), or the reason the
+ * draft can't be saved. The body is sent exactly as typed.
+ */
+export function cardEditPatch(t: Task, d: CardDraft): { patch: TaskPatch | null; error: string | null } {
+  const title = normalizeTitle(d.title);
+  if (!title) return { patch: null, error: "Give the card a title." };
+  if (title.length > TITLE_MAX) return { patch: null, error: `Keep the title under ${TITLE_MAX} characters.` };
+  const patch: TaskPatch = {};
+  if (title !== t.title) patch.title = title;
+  if (d.kind !== t.kind) patch.kind = d.kind;
+  if (d.body !== t.body) patch.body = d.body;
+  return { patch: Object.keys(patch).length ? patch : null, error: null };
+}
+
+/** True when saving the draft would change the card. */
+export const draftDirty = (t: Task, d: CardDraft): boolean =>
+  normalizeTitle(d.title) !== t.title || d.kind !== t.kind || d.body !== t.body;
