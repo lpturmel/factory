@@ -5,9 +5,9 @@ import type { JSX } from "@solidjs/web";
 import { useLive } from "../data/store.tsx";
 import { useTheme } from "../data/theme.tsx";
 import { MOCK, href } from "../data/mode.ts";
-import { HARNESS_KEYS, resetLabel } from "../data/format.ts";
+import { resetLabel } from "../data/format.ts";
 import { doneShare, meterTone } from "../data/track.ts";
-import { Icon, Mark, type IconName } from "./icons.tsx";
+import { HarnessLogo, Icon, Mark, type IconName } from "./icons.tsx";
 import { Dot, ErrorNote, Ring, Skeleton } from "./ui.tsx";
 
 const LAST = "factory-last-project";
@@ -116,7 +116,7 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
   const meters = createMemo(() => (live.usage()?.harnesses ?? []).filter((h) => h.available).map((h) => {
     const w = h.windows[0];
     const pct = w?.usedPercent ?? null;
-    return { harness: h.harness, key: HARNESS_KEYS[h.harness], label: h.label, pct, tone: meterTone(pct),
+    return { harness: h.harness, label: h.label, pct, tone: meterTone(pct),
       title: `${h.label}: ${pct == null ? "unknown" : `${Math.round(pct)}%`} of ${w?.label ?? "the current window"}${w ? ` · ${resetLabel(w.resetsAt, live.now()) || w.detail || ""}` : ""}` };
   }));
 
@@ -173,7 +173,7 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
           <For each={meters()} keyed={(m) => m.harness}>
             {(m) => (
               <span class="side-meter" title={m().title}>
-                <span>{m().key}</span>
+                <HarnessLogo harness={m().harness} size={14} />
                 <span class={["meter-bar", m().tone]}><span style={{ width: `${Math.min(100, m().pct ?? 0)}%` }} /></span>
                 <span class={["pct", m().tone]}>{m().pct == null ? "—" : `${Math.round(m().pct!)}%`}</span>
               </span>

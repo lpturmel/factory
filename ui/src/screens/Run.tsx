@@ -4,6 +4,7 @@
 // and files open their output in the inspector sheet.
 import "../styles/run.css";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useParams } from "@solidjs/router";
 import type { CheckItem, LaneStatus, RunDetail, RunEvent, RunStepStatus, RunSummary, Step } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES } from "../shared/model.ts";
@@ -11,11 +12,11 @@ import { useLive } from "../data/store.tsx";
 import { ApiError, type RunAction, api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
 import { attention, awaitsApproval, prPanel } from "../data/board.ts";
-import { RUN_STATE, clock, duration, runnerMeta, sameRunner, tokens, ts, usd } from "../data/format.ts";
+import { RUN_STATE, clock, duration, sameRunner, shortRunner, tokens, ts, usd } from "../data/format.ts";
 import { railNode, stepName } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Clamp, Dot, Empty, ErrorNote, Front, IconButton, Markdown, Modal, Ping, Sheet, Skeleton } from "../components/ui.tsx";
+import { Clamp, Dot, Empty, ErrorNote, Front, IconButton, Markdown, Modal, Ping, RunnerMeta, Sheet, Skeleton } from "../components/ui.tsx";
 
 const MAX_EVENTS = 1500;
 
@@ -173,7 +174,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
               </div>
             </Show>
             <div class="meta run-meta">
-              <span title={`${isDefault() ? "Project default runner" : "Runner override"}`}>{runnerMeta(r().runner)}</span>
+              <span title={`${isDefault() ? "Project default runner" : "Runner override"}`}><RunnerMeta runner={r().runner} size={12} /></span>
               <span>{hostLabel()}</span>
               <Show when={props.detail.cost.tokens != null}><span>{tokens(props.detail.cost.tokens)} tok</span></Show>
               <Show when={props.detail.cost.usd != null}><span>{usd(props.detail.cost.usd)}</span></Show>
@@ -191,7 +192,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
             <details class="run-details">
               <summary class="meta">details ▾</summary>
               <dl class="front">
-                <dt>runner</dt><dd>{runnerMeta(r().runner)} {isDefault() ? "(default)" : "(override)"}</dd>
+                <dt>runner</dt><dd><RunnerMeta runner={r().runner} size={12} /> {isDefault() ? "(default)" : "(override)"}</dd>
                 <dt>iteration</dt><dd>{r().iteration} of {r().max_iterations}</dd>
                 <Show when={props.detail.branch}><dt>branch</dt><dd>{props.detail.branch}</dd></Show>
                 <Show when={props.detail.worktree}><dt>worktree</dt><dd>{props.detail.worktree}</dd></Show>
@@ -387,7 +388,7 @@ function LaneTile(props: { lane: LaneStatus; on: boolean; onOpen: (f: string) =>
   };
   return (
     <button type="button" class={["lane-tile", { on: props.on }]} disabled={!l().output} onClick={() => l().output && props.onOpen(l().output!)}
-      title={[l().note, l().runner ? runnerMeta(l().runner!) : null].filter(Boolean).join(" · ") || undefined}>
+      title={[l().note, l().runner ? shortRunner(l().runner!) : null].filter(Boolean).join(" · ") || undefined}>
       <span class="lane-head"><span class="grow ellipsis">{l().title.toLowerCase()}</span><span class={tone()}>{count()}</span></span>
       <span class="pips" role="img" aria-label={`${l().title}: ${l().state}, ${count()}`}>
         <For each={pips()} keyed={false}>{(p) => <span class={["pip", p() === "wait" ? null : p(), "landed"]} />}</For>
@@ -549,7 +550,7 @@ function FileSheet(props: { run: RunSummary; steps: RunStepStatus[]; name: strin
     return () => ctl.abort();
   });
   const rows = createMemo(() => {
-    const out: { k: string; v: string; tone?: "lime" | "rose" | "iris" | "ember" }[] = [];
+    const out: { k: string; v: JSX.Element; tone?: "lime" | "rose" | "iris" | "ember" }[] = [];
     const step = props.steps.find((s) => s.output === props.name);
     const lane = props.steps.flatMap((s) => s.lanes ?? []).find((l) => l.output === props.name);
     const verdictTone = (v: string | null) => (!v ? undefined : /fail|changes|blocked/i.test(v) ? "rose" as const : /pass|ready|approve/i.test(v) ? "lime" as const : undefined);
@@ -557,7 +558,7 @@ function FileSheet(props: { run: RunSummary; steps: RunStepStatus[]; name: strin
       out.push({ k: "lane", v: lane.title.toLowerCase() });
       if (lane.verdict) out.push({ k: "verdict", v: lane.verdict, tone: verdictTone(lane.verdict) });
       out.push({ k: "passed", v: `${lane.passed} / ${lane.total}` });
-      out.push({ k: "runner", v: lane.runner ? runnerMeta(lane.runner) : "inherit" });
+      out.push({ k: "runner", v: lane.runner ? <RunnerMeta runner={lane.runner} size={12} /> : "inherit" });
     } else if (step) {
       out.push({ k: "step", v: step.file });
       if (step.verdict) out.push({ k: "verdict", v: step.verdict, tone: verdictTone(step.verdict) });

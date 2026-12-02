@@ -207,6 +207,10 @@ kbd { font-family: var(--mono); font-size: 10.5px; padding: 1px var(--sp-1); bor
 .icon-btn.sm:hover:not(:disabled) { background: var(--sel); }
 .icon-btn.xs { width: var(--ctl-xs); height: var(--ctl-xs); border: 0; border-radius: var(--r-ctl-sm); background: transparent; }
 
+/* ---------- harness logos ---------- */
+.harness-logo { flex: none; display: inline-block; vertical-align: middle; color: currentColor; }
+.runner-meta { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; vertical-align: middle; white-space: nowrap; }
+
 /* ---------- chips ---------- */
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 var(--sp-3); flex: none; max-width: 100%;

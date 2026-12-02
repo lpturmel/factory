@@ -151,10 +151,3 @@ export function clip(text: string, max: number): string {
   const cut = s.charAt(max - 1) === " " ? room : sp > max * 0.5 ? room.slice(0, sp) : room;
   return `${cut.replace(/[\s,;:.\-–—]+$/, "")}…`;
 }
-
-/** Two-letter harness key used in meta lines and tiles: CC, CX, AG. */
-export const HARNESS_KEYS: Record<HarnessId, string> = { "claude-code": "CC", codex: "CX", antigravity: "AG" };
-export const harnessKey = (h: HarnessId | null | undefined): string => (h ? HARNESS_KEYS[h] ?? h.slice(0, 2).toUpperCase() : "—");
-
-/** Mono runner line: "CC · opus · high"; the default model is left out: "CX · high". */
-export const runnerMeta = (r: Runner): string => (r.model === "default" ? `${harnessKey(r.harness)} · ${r.effort}` : `${harnessKey(r.harness)} · ${r.model} · ${r.effort}`);

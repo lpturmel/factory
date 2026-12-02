@@ -180,7 +180,7 @@ function Detail(props: { item: InboxItem; onBack: () => void; onPatch: (p: Parti
       </Show>
       <div class="inbox-actions">
         <Show when={canSend()}>
-          <button type="button" class="btn primary lg" disabled={!!busy()} onClick={() => void act("send")}><Icon name="send" size={14} />{busy() === "send" ? "Sending…" : "Send to the agent"}</button>
+          <button type="button" class="btn primary" disabled={!!busy()} onClick={() => void act("send")}><Icon name="send" size={14} />{busy() === "send" ? "Sending…" : "Send to the agent"}</button>
         </Show>
         <Show when={!i().task}>
           <Show when={!i().project}>
@@ -192,10 +192,10 @@ function Detail(props: { item: InboxItem; onBack: () => void; onPatch: (p: Parti
               </select>
             </label>
           </Show>
-          <button type="button" class={["btn", "lg", { primary: !canSend() }]} disabled={!!busy() || (!i().project && !project())} onClick={() => void act("task")}><Icon name="plus" size={13} />{busy() === "task" ? "Adding…" : "Make a card"}</button>
+          <button type="button" class={["btn", { primary: !canSend() }]} disabled={!!busy() || (!i().project && !project())} onClick={() => void act("task")}><Icon name="plus" size={13} />{busy() === "task" ? "Adding…" : "Make a card"}</button>
         </Show>
-        <Show when={url()}><a class="btn lg" href={url()!} target="_blank" rel="noreferrer">View on GitHub ↗</a></Show>
-        <Show when={!i().done}><button type="button" class="btn text lg" disabled={!!busy()} onClick={() => void act("done")}>Mark as done</button></Show>
+        <Show when={url()}><a class="btn" href={url()!} target="_blank" rel="noreferrer">View on GitHub ↗</a></Show>
+        <Show when={!i().done}><button type="button" class="btn text" disabled={!!busy()} onClick={() => void act("done")}>Mark as done</button></Show>
       </div>
       <Show when={canSend()}>
         <p class="hint">“Send to the agent” writes the thread into the run as a <span class="mono">feedback-N.md</span> file and resumes it with the same runner.</p>

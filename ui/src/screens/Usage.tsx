@@ -3,10 +3,10 @@ import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import { HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
-import { harnessKey, resetLabel, tokens } from "../data/format.ts";
+import { resetLabel, tokens } from "../data/format.ts";
 import { meterTone } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
-import { Icon } from "../components/icons.tsx";
+import { HarnessLogo, Icon } from "../components/icons.tsx";
 import { Ago, PageHead, Ring, Skeleton } from "../components/ui.tsx";
 import "../styles/usage.css";
 
@@ -43,7 +43,7 @@ export default function Usage() {
               <section class="panel usage-card" aria-labelledby={`u-${h().harness}`}>
                 <div class="usage-card-head">
                   <h2 id={`u-${h().harness}`}>{h().label}</h2>
-                  <span class="meta">{[h().plan, harnessKey(h().harness)].filter(Boolean).join(" · ")}</span>
+                  <span class="meta runner-meta"><Show when={h().plan}><span>{h().plan} ·</span></Show><HarnessLogo harness={h().harness} size={14} label={false} /></span>
                 </div>
                 <Show when={h().available} fallback={<p class="usage-na">{h().reason ?? "Not available"}</p>}>
                   <div class="usage-windows">
