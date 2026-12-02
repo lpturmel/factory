@@ -147,7 +147,7 @@ function RunTable(props: { label: string; rows: RunSummary[]; projectName: (slug
         <span role="columnheader" class="runs-steps"><span>spec</span><span>build</span><span>review</span><span>approve</span></span>
         <span role="columnheader">{props.recent ? "State" : "Doing now"}</span>
         <span role="columnheader">Loop</span>
-        <span role="columnheader" class="runs-time">Time</span>
+        <span role="columnheader" class="runs-th-time">Time</span>
       </div>
       <For each={props.rows} keyed={(r) => r.id}>
         {(r) => {

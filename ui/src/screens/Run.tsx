@@ -136,7 +136,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
             <a class="run-back" href={boardHref()} title={`Back to the ${project()?.name ?? r().project} board · card .factory/backlog/${r().task}.md`}>← {project()?.name ?? r().project}</a>
             <h1 class="run-title">{r().title}</h1>
             <span class="run-pills" aria-live="polite">
-              <Pill tone={pill().tone} mark={pill().mark}>{RUN_STATE[r().state].label} · <span class="num">{elapsed()}{active() ? "" : " total"}</span></Pill>
+              <Pill tone={pill().tone} mark={pill().mark} class="num">{`${RUN_STATE[r().state].label} · ${elapsed()}${active() ? "" : " total"}`}</Pill>
               <Show when={r().kind === "goal"}><Pill tone="iris" title="Goal loop: build → review until every check passes">↻ Loop {r().iteration} of {r().max_iterations}</Pill></Show>
             </span>
           </div>
