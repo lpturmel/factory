@@ -19,7 +19,9 @@ export interface TurnHooks {
 
 export async function runTurn(conn: HostConn, harness: Harness, spec: TurnSpec, hooks: TurnHooks = {}): Promise<TurnResult> {
   const argv = harness.command(spec);
-  const proc = conn.spawn(argv, { cwd: spec.cwd, env: hooks.env, timeoutMs: hooks.timeoutMs });
+  const merged = { ...(harness.env?.(spec) ?? {}), ...(hooks.env ?? {}) };
+  const env = Object.keys(merged).length ? merged : undefined;
+  const proc = conn.spawn(argv, { cwd: spec.cwd, env, timeoutMs: hooks.timeoutMs });
   hooks.onSpawn?.(proc);
   const out: TurnResult = { code: 1, session: spec.resumeSession ?? null, stderr: [], texts: [] };
   let chain: Promise<void> = Promise.resolve();

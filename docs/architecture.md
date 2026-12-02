@@ -297,10 +297,12 @@ Antigravity runs through the `agy` CLI (`agy -p … --output-format stream-json`
 Claude Code runs as `claude -p … --output-format stream-json`, with `--permission-mode plan` on read-only turns (preflight) and `acceptEdits` on write turns. Nobody can approve a prompt in `-p` mode, so every turn passes exactly one `--allowedTools=` value, built in `harness/claude.ts` from:
 
 1. the built-in tools for the turn kind: `Read,Glob,Grep` on read-only turns, `Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite` on write turns;
-2. the claude.ai artifact (Claude Docs) **read** tools, on both kinds: `mcp__claude_ai_Claude_Docs__read`, `__query` and `__guide`, so a step can open a `claude.ai/…/artifact/…` link. The tools that create, edit, publish or delete artifacts (`batch`, `update`, `create`, `delete`, also `export`) and the whole-server rule `mcp__claude_ai_Claude_Docs` are never allowed by default;
+2. the Claude Docs **read** tools, on both kinds: `mcp__claude_ai_Claude_Docs__read`, `__query` and `__guide`, so a step can open a Claude Docs link. The tools that create, edit, publish or delete artifacts (`batch`, `update`, `create`, `delete`, also `export`) and the whole-server rule `mcp__claude_ai_Claude_Docs` are never allowed by default;
 3. the project's `allowed_tools["claude-code"]` from `.factory/project.md`, appended on both turn kinds. Entries are passed as written: a whole MCP server (`mcp__<server>`), one MCP tool (`mcp__<server>__<tool>`) or a built-in such as `WebFetch`. Duplicates are dropped; entries that are empty or contain a comma are ignored; a malformed value is ignored like `harness_args`. Other harnesses ignore `allowed_tools`.
 
 `harness_args` still go at the end of the command line; use `allowed_tools`, not a second `--allowedTools` in `harness_args`.
+
+Every Claude Code turn also runs with `CLAUDE_CODE_ARTIFACT=1` (`CLAUDE_TURN_ENV` in `harness/claude.ts`, merged under the run env by `engine/turn.ts`). `claude -p` leaves the built-in `Artifact`, `ArtifactComments` and `ArtifactData` tools off unless that is set, and only they can read a `claude.ai/…/artifact/…` link that is not a Claude Docs doc: an HTML page, a Design canvas, a deck. With it, steps read any artifact the logged-in account can open, as an interactive Claude Code session does; reads (`list`, `read`, a file `path`) need no allow rule and work in plan mode too. Publishing or deleting still needs permission, which nobody can give in `-p`, so a run cannot change an artifact. Setting `CLAUDE_CODE_DISABLE_ARTIFACT=1` in the server's environment still turns the tools off.
 
 `ui/src/shared/model.ts` holds every type that crosses HTTP. `bin/factory`
 is the CLI agents call (Python, stdlib only, so it runs on any ssh host).

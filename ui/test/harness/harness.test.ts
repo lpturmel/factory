@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeBus } from "../../server/core/bus.ts";
 import { makePaths } from "../../server/core/paths.ts";
 import type { Services, TurnSpec } from "../../server/core/services.ts";
-import { CLAUDE_MCP_READ_TOOLS } from "../../server/harness/claude.ts";
+import { CLAUDE_MCP_READ_TOOLS, CLAUDE_TURN_ENV } from "../../server/harness/claude.ts";
 import { antigravityHarness, claudeHarness, codexHarness, createHarnesses, readAntigravityConfig } from "../../server/harness/index.ts";
 import { createHosts } from "../../server/hosts/index.ts";
 
@@ -59,6 +59,12 @@ describe("claude-code adapter", () => {
     const argv = h.command(spec({ readOnly: true, allowedTools: ["mcp__figma", "mcp__claude_ai_Claude_Docs__read"] }));
     expect(allowed(argv)).toEqual(["Read", "Glob", "Grep", ...CLAUDE_MCP_READ_TOOLS, "mcp__figma"]);
     expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("plan");
+  });
+  it("turns on the built-in Artifact tools on every turn kind; other harnesses set no env", () => {
+    for (const readOnly of [true, false]) expect(h.env!(spec({ readOnly }))).toEqual({ CLAUDE_CODE_ARTIFACT: "1" });
+    expect(CLAUDE_TURN_ENV).toEqual({ CLAUDE_CODE_ARTIFACT: "1" });
+    expect(codexHarness().env).toBeUndefined();
+    expect(antigravityHarness("/nope.md").env).toBeUndefined();
   });
   it("drops empty or comma-bearing extra tool entries", () => {
     expect(allowed(h.command(spec({ readOnly: true, allowedTools: [" mcp__x ", "", "A,B"] })))).toEqual(["Read", "Glob", "Grep", ...CLAUDE_MCP_READ_TOOLS, "mcp__x"]);
