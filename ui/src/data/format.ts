@@ -156,5 +156,18 @@ export function clip(text: string, max: number): string {
 export const HARNESS_KEYS: Record<HarnessId, string> = { "claude-code": "CC", codex: "CX", antigravity: "AG" };
 export const harnessKey = (h: HarnessId | null | undefined): string => (h ? HARNESS_KEYS[h] ?? h.slice(0, 2).toUpperCase() : "—");
 
+/** CSS class that sets a harness's identity colours (--hx, --hx-bg, --hx-edge, --hx-track); null for an unknown harness (neutral chip colours). */
+export const harnessClass = (h: HarnessId | string | null | undefined): string | null =>
+  h && h in HARNESS_KEYS ? `h-${HARNESS_KEYS[h as HarnessId].toLowerCase()}` : null;
+
+/**
+ * Markdown task-list boxes as mono marks: marked's `<input type="checkbox" checked disabled>` becomes
+ * `[x]` (lime) and an unchecked one `[ ]` (dim). Runs on sanitized HTML; only the input tag is replaced.
+ */
+export function checkMarks(html: string): string {
+  return html.replace(/<input\b[^>]*\btype="checkbox"[^>]*>/g, (tag) =>
+    /\bchecked\b/.test(tag) ? '<span class="md-check on" role="img" aria-label="done">[x]</span>' : '<span class="md-check" role="img" aria-label="not done">[ ]</span>');
+}
+
 /** Mono runner line: "CC · opus · high"; the default model is left out: "CX · high". */
 export const runnerMeta = (r: Runner): string => (r.model === "default" ? `${harnessKey(r.harness)} · ${r.effort}` : `${harnessKey(r.harness)} · ${r.model} · ${r.effort}`);

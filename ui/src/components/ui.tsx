@@ -4,8 +4,8 @@ import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import type { RunState, Runner } from "../shared/model.ts";
-import { RUN_STATE, ago, runnerMeta, shortRunner } from "../data/format.ts";
+import type { HarnessId, RunState, Runner } from "../shared/model.ts";
+import { RUN_STATE, ago, checkMarks, harnessClass, harnessKey, harnessLabel, runnerMeta, shortRunner } from "../data/format.ts";
 import { type TrackTone, ringDash } from "../data/track.ts";
 import { useLive } from "../data/store.tsx";
 import { Icon, type IconName } from "./icons.tsx";
@@ -24,14 +24,17 @@ export function Track(props: { segs: TrackTone[]; label?: string; thick?: boolea
   );
 }
 
-/** A progress ring: `share` 0..1. `children` sits in the middle. */
-export function Ring(props: { share: number; size?: number; stroke?: number; tone?: "lime" | "ember" | "bone" | "quiet"; soft?: boolean; label?: string; children?: JSX.Element }) {
+/**
+ * A progress ring: `share` 0..1. `children` sits in the middle. `radius` overrides the default (size - stroke) / 2.
+ * Tone "harness" draws in the enclosing harness's colours (track and fill; see HarnessTile).
+ */
+export function Ring(props: { share: number; size?: number; stroke?: number; radius?: number; tone?: "lime" | "ember" | "bone" | "quiet" | "harness"; soft?: boolean; label?: string; class?: string; children?: JSX.Element }) {
   const size = () => props.size ?? 16;
   const sw = () => props.stroke ?? 2;
-  const r = () => (size() - sw()) / 2;
+  const r = () => props.radius ?? (size() - sw()) / 2;
   const c = () => size() / 2;
   return (
-    <span class={["ring", props.tone && props.tone !== "quiet" ? props.tone : null, { soft: props.soft }]} style={{ width: `${size()}px`, height: `${size()}px` }}
+    <span class={["ring", props.tone && props.tone !== "quiet" ? props.tone : null, props.class, { soft: props.soft }]} style={{ width: `${size()}px`, height: `${size()}px` }}
       role={props.label ? "img" : undefined} aria-label={props.label} aria-hidden={props.label ? undefined : "true"}>
       <svg width={size()} height={size()} viewBox={`0 0 ${size()} ${size()}`} aria-hidden="true">
         <circle class="ring-bg" cx={c()} cy={c()} r={r()} fill="none" stroke-width={sw()} />
@@ -57,6 +60,26 @@ export const Dot = (props: { tone?: "lime" | "ember" | "iris" | "rose"; breathe?
 export type ChipTone = "iris" | "ember" | "lime" | "rose" | "outline";
 export const Chip = (props: { tone?: ChipTone; sm?: boolean; title?: string; children: JSX.Element }) => (
   <span class={["chip", props.tone, { sm: props.sm }]} title={props.title}>{props.children}</span>
+);
+
+/**
+ * A harness's tinted 2-letter tile (CC, CX, AG): the one way a harness is shown. sm 20px (sidebar meters),
+ * md 22px (board cards), lg 44px (Usage). An unknown harness gets neutral chip colours.
+ */
+export const HarnessTile = (props: { harness: HarnessId | string; size?: "sm" | "md" | "lg"; class?: string }) => (
+  <span class={["harness-tile", harnessClass(props.harness), props.size === "md" ? null : props.size ?? null, props.class]}
+    role="img" aria-label={harnessLabel(props.harness as HarnessId)} title={harnessLabel(props.harness as HarnessId)}>{harnessKey(props.harness as HarnessId)}</span>
+);
+
+export type PillTone = "lime" | "ember" | "iris" | "rose" | "outline";
+/** A 32px status pill: "Running · 41m", "↻ Loop 3 of 8", the Runs counters. `mark` adds a leading dot (or a hollow ring for outline). */
+export const Pill = (props: { tone?: PillTone; mark?: "dot" | "breathe" | "ping" | "ring"; title?: string; class?: string; children: JSX.Element }) => (
+  <span class={["pill", props.tone, props.class]} title={props.title}>
+    <Show when={props.mark === "ring"}><span class="ring-dot" aria-hidden="true" /></Show>
+    <Show when={props.mark === "ping"}><span class="ping" aria-hidden="true" /></Show>
+    <Show when={props.mark === "dot" || props.mark === "breathe"}><span class={["dot", props.tone === "outline" ? null : props.tone, { breathe: props.mark === "breathe" }]} aria-hidden="true" /></Show>
+    {props.children}
+  </span>
 );
 
 /** Mono runner chip: "CC · opus · high". */
@@ -110,11 +133,11 @@ export function Tabs<K extends string>(props: { label: string; value: K; options
   );
 }
 
-export function IconButton(props: { icon: IconName; label: string; onClick?: () => void; size?: "sm" | "xs"; disabled?: boolean; pressed?: boolean; iconSize?: number; class?: string }) {
+export function IconButton(props: { icon: IconName; label: string; onClick?: () => void; size?: "sm" | "xs" | "lg"; disabled?: boolean; pressed?: boolean; iconSize?: number; class?: string }) {
   return (
     <button type="button" class={["icon-btn", props.size, props.class]} aria-label={props.label} title={props.label} disabled={props.disabled}
       aria-pressed={props.pressed == null ? undefined : props.pressed ? "true" : "false"} onClick={() => props.onClick?.()}>
-      <Icon name={props.icon} size={props.iconSize ?? (props.size ? 12 : 16)} stroke={props.size ? 1.6 : 1.5} />
+      <Icon name={props.icon} size={props.iconSize ?? (props.size && props.size !== "lg" ? 12 : 16)} stroke={props.size && props.size !== "lg" ? 1.6 : 1.5} />
     </button>
   );
 }
@@ -211,7 +234,7 @@ export function Modal(props: { title: JSX.Element; sub?: JSX.Element; onClose: (
 
 /** Sanitized, muted markdown: step outputs and inbox bodies can quote text anyone wrote. */
 export function Markdown(props: { text: string; class?: string }) {
-  const html = createMemo(() => DOMPurify.sanitize(marked.parse(props.text ?? "", { async: false }) as string));
+  const html = createMemo(() => checkMarks(DOMPurify.sanitize(marked.parse(props.text ?? "", { async: false }) as string)));
   return <div class={["md", props.class]} innerHTML={html()} />;
 }
 
