@@ -1,0 +1,3 @@
+/* Schedule picker (card sheet and New work dialog): preset fields on a wrapping grid. */
+.sched-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--sp-3); }
+.sched-cron { grid-column: 1 / -1; }

@@ -1,6 +1,7 @@
 // Dispatch dialog over the board: task or goal loop, what to do (creates the card if new), runner
 // tiles against the project default, model, effort bars, host, iterations, budget, and a secret
-// preflight with inline grants. POST preflight, then POST dispatch.
+// preflight with inline grants. POST preflight, then POST dispatch. A new card can instead be saved as
+// Recurring: it gets a schedule and the scheduler dispatches it when it falls due.
 import "../styles/dispatch.css";
 import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js";
 import type { DispatchRequest, Effort, HarnessId, HarnessInfo, PreflightResult, Project, RunSummary, Runner, SecretMeta, TaskKind, TaskStatus } from "../shared/model.ts";
@@ -11,7 +12,9 @@ import { COLUMNS } from "../data/board.ts";
 import { sameRunner, shortRunner, splitWhat } from "../data/format.ts";
 import { useToasts } from "./toast.tsx";
 import { HarnessLogo, Icon } from "./icons.tsx";
-import { Clamp, Modal, RunnerMeta } from "./ui.tsx";
+import { Clamp, Modal, RunnerMeta, Segmented } from "./ui.tsx";
+import { SchedulePickerFields, createSchedulePicker } from "./SchedulePicker.tsx";
+import { describeCron } from "../shared/cron.ts";
 
 export interface DispatchOpen {
   kind: TaskKind;
@@ -19,6 +22,8 @@ export interface DispatchOpen {
   task?: string;
   /** Column a new card goes to when saved without dispatching. */
   status?: TaskStatus;
+  /** Start a new card in Recurring mode (saved with a schedule instead of dispatched). */
+  recurring?: boolean;
 }
 
 export function DispatchDialog(props: { project: Project; open: DispatchOpen; onClose: () => void; onDispatched: (run: RunSummary) => void }) {
@@ -53,7 +58,9 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
   const [preErr, setPreErr] = createSignal<string | null>(null);
   const [vault, setVault] = createSignal<SecretMeta[]>([]);
   const [granting, setGranting] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal<null | "save" | "go">(null);
+  const [busy, setBusy] = createSignal<null | "save" | "go" | "schedule">(null);
+  const [repeat, setRepeat] = createSignal<"once" | "recurring">(untrack(() => (props.open.recurring ? "recurring" : "once")));
+  const picker = createSchedulePicker();
   const [err, setErr] = createSignal<string | null>(null);
 
   const harnesses = (): HarnessInfo[] => {
@@ -68,6 +75,9 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
   const defaultIters = () => (kind() === "goal" ? settings()?.goal_max_iterations ?? 8 : settings()?.max_iterations ?? 4);
   const maxIters = () => (iterTouched() ? iters() : defaultIters());
   const colLabel = (s: TaskStatus) => COLUMNS.find((c) => c.key === s)?.label ?? s;
+  const creating = () => isNew() && !createdSlug();
+  /** Recurring applies to a new card only; an existing card's sheet edits its schedule. */
+  const recurring = () => isNew() && repeat() === "recurring";
 
   const pickHarness = (h: HarnessId) => {
     setHarness(h);
@@ -161,6 +171,27 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
     }
   }
 
+  /** Creates the card, then gives it a schedule (switched on). The scheduler dispatches it when due. */
+  async function schedule() {
+    setBusy("schedule");
+    setErr(null);
+    try {
+      const s = await ensureTask(props.open.status ?? "backlog");
+      if (!s) return;
+      const cron = picker.cron();
+      const end = live.beginWrite(p());
+      try {
+        await api.patchTask(p(), s, { schedule: { cron, enabled: true }, ...(overridden() ? { runner: runner() } : {}) });
+      } finally { end(); }
+      toasts.show(`Scheduled: ${describeCron(cron)}`);
+      props.onClose();
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const missing = () => pre()?.secrets.filter((s) => s.status !== "granted") ?? [];
   const grantItem = () => (granting() ? missing().find((s) => s.name === granting()) : undefined);
   const goLabel = () => (missing().length ? "Queue until granted" : "Dispatch");
@@ -173,12 +204,16 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
     if (n) return `waits for ${n} key${n === 1 ? "" : "s"} so the run never stops midway`;
     return pre()?.secrets.length ? "all granted" : "no keys needed";
   };
-  const summary = () => [
+  const summary = () => (recurring() ? [
+    kind(),
+    picker.cron() ? describeCron(picker.cron()) : "no schedule yet",
+    shortRunner(runner()),
+  ] : [
     kind() === "goal" ? `goal · max ${maxIters()} loops` : `task · max ${maxIters()} iterations`,
     shortRunner(runner()),
     host() !== props.project.host ? (live.state()?.hosts.find((h) => h.name === host())?.label ?? host()) : null,
     budget().trim() ? `stop at ${budget().trim().startsWith("$") ? budget().trim() : `$${budget().trim()}`}` : null,
-  ].filter(Boolean).join(" · ");
+  ]).filter(Boolean).join(" · ");
   const hostOptions = () => live.state()?.hosts ?? [];
   const path = () => (taskSlug() ? task()?.file ?? `.factory/backlog/${taskSlug()}.md` : ".factory/backlog/ · new card");
   const refreshVault = () => { void api.secrets().then(setVault, () => {}); if (taskSlug()) void preflight(taskSlug()!); };
@@ -190,12 +225,20 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
         <>
           <span class="dp-summary" aria-live="polite">{summary()}</span>
           <button type="button" class="btn text" onClick={() => props.onClose()}>Cancel</button>
-          <Show when={isNew() && !createdSlug()}>
-            <button type="button" class="btn" disabled={!!busy()} onClick={() => void save()}>{busy() === "save" ? "Saving…" : `Save to ${colLabel(props.open.status ?? "backlog")}`}</button>
+          <Show when={recurring()} fallback={
+            <>
+              <Show when={creating()}>
+                <button type="button" class="btn" disabled={!!busy()} onClick={() => void save()}>{busy() === "save" ? "Saving…" : `Save to ${colLabel(props.open.status ?? "backlog")}`}</button>
+              </Show>
+              <button type="button" class="btn primary" disabled={!!busy() || (creating() && !what().trim())} onClick={() => void go()}>
+                {busy() === "go" ? "Starting…" : goLabel()}<Icon name="arrow" size={14} stroke={1.8} />
+              </button>
+            </>
+          }>
+            <button type="button" class="btn primary" disabled={!!busy() || !picker.cron() || (creating() && !what().trim())} onClick={() => void schedule()}>
+              <Icon name="clock" size={14} />{busy() === "schedule" ? "Scheduling…" : "Schedule"}
+            </button>
           </Show>
-          <button type="button" class="btn primary" disabled={!!busy() || (isNew() && !createdSlug() && !what().trim())} onClick={() => void go()}>
-            {busy() === "go" ? "Starting…" : goLabel()}<Icon name="arrow" size={14} stroke={1.8} />
-          </button>
         </>
       }>
       <form class="dp-form" onSubmit={(e) => e.preventDefault()}>
@@ -227,6 +270,20 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
             <textarea rows="3" value={what()} onInput={(e) => setWhat(e.currentTarget.value)} placeholder="Remote runner over SSH: run jobs on the devbox, stream logs back…" autofocus />
             <span class="hint">The first line is the card title. Saved as <span class="mono">.factory/backlog/&lt;slug&gt;.md</span>.</span>
           </label>
+        </Show>
+
+        {/* New cards only. Stays up after "Check keys" creates the card, so the picked schedule is not lost. */}
+        <Show when={isNew()}>
+          <section class="dp-sec" aria-labelledby="dp-repeat">
+            <div class="row wrap">
+              <span class="label grow" id="dp-repeat">Repeat</span>
+              <Segmented label="Run once or on a schedule" value={repeat()} options={[{ key: "once", label: "Once" }, { key: "recurring", label: "Recurring" }]}
+                onChange={setRepeat} />
+            </div>
+            <Show when={repeat() === "recurring"} fallback={<p class="meta">Runs when you dispatch it, or waits in {colLabel(props.open.status ?? "backlog")}.</p>}>
+              <SchedulePickerFields picker={picker} />
+            </Show>
+          </section>
         </Show>
 
         <Show when={kind() === "goal"}>
@@ -263,19 +320,21 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
               )}
             </For>
           </div>
-          <div class="dp-grid">
+          <div class={recurring() ? undefined : "dp-grid"}>
             <label class="field">
               <span class="field-label">Model</span>
               <select value={model()} onChange={(e) => setModel(e.currentTarget.value)}>
                 <For each={models()}>{(m) => <option value={m} selected={model() === m}>{m === "default" ? "default model" : m}{harness() === projectRunner().harness && m === projectRunner().model ? " (default)" : ""}</option>}</For>
               </select>
             </label>
-            <label class="field">
-              <span class="field-label">Run on</span>
-              <select value={host()} onChange={(e) => setHost(e.currentTarget.value)}>
-                <For each={hostOptions()}>{(h) => <option value={h.name} selected={host() === h.name}>{h.label ?? h.name}{h.kind === "ssh" ? " · ssh" : ""}{h.name === props.project.host ? " (project host)" : ""}</option>}</For>
-              </select>
-            </label>
+            <Show when={!recurring()}>
+              <label class="field">
+                <span class="field-label">Run on</span>
+                <select value={host()} onChange={(e) => setHost(e.currentTarget.value)}>
+                  <For each={hostOptions()}>{(h) => <option value={h.name} selected={host() === h.name}>{h.label ?? h.name}{h.kind === "ssh" ? " · ssh" : ""}{h.name === props.project.host ? " (project host)" : ""}</option>}</For>
+                </select>
+              </label>
+            </Show>
           </div>
           <div class="dp-effort-row">
             <span class="meta dp-effort-l" id="dp-eff">effort</span>
@@ -293,9 +352,10 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
           </div>
           <p class="meta">
             <Show when={overridden()} fallback={<>project default · <RunnerMeta runner={projectRunner()} size={12} /></>}>
-              override · project default is {shortRunner(projectRunner())}; only this dispatch changes
+              override · project default is {shortRunner(projectRunner())}; {recurring() ? "saved on the card for every scheduled run" : "only this dispatch changes"}
             </Show>
           </p>
+          <Show when={!recurring()} fallback={<p class="hint">Scheduled runs use the project's host, iteration and budget defaults.</p>}>
           <div class="dp-grid">
             <label class="field">
               <span class="field-label">Max iterations</span>
@@ -306,6 +366,7 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
               <input type="text" inputmode="decimal" class="mono" placeholder="$ none" value={budget()} onInput={(e) => setBudget(e.currentTarget.value)} />
             </label>
           </div>
+          </Show>
         </div>
 
         <section class="dp-sec" aria-labelledby="dp-keys">

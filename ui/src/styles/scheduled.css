@@ -1,0 +1,22 @@
+/* Scheduled: cards with a schedule, grouped by project; each row has what, next/last and an On/Off switch. */
+.sched-page .page-head { align-items: center; }
+.sched-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.sched-groups { display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.sched-group { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.sched-group-h { display: flex; align-items: center; gap: var(--sp-2); font-size: 17px; font-weight: 500; }
+.sched-n { font-size: 13px; font-weight: 400; color: var(--ash); }
+.sched-list { display: flex; flex-direction: column; border-radius: 16px; background: var(--slab); border: 1px solid var(--line-soft); }
+.sched-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); padding: var(--sp-4) var(--sp-5); min-width: 0; }
+.sched-row + .sched-row { border-top: 1px solid var(--line-soft); }
+.sched-main { flex: 1 1 260px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sched-title { font-size: 15px; color: var(--bone); }
+.sched-row.off .sched-title { color: var(--stone); }
+.sched-when { font-size: 13px; color: var(--stone); overflow-wrap: anywhere; }
+.sched-meta { flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12.5px; color: var(--stone); }
+.sched-meta > div { display: flex; gap: var(--sp-2); min-width: 0; }
+.sched-meta dt { flex: none; width: 32px; color: var(--ash); }
+.sched-meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.sched-meta dd.rose { color: var(--rose); }
+.sched-meta dd.ember { color: var(--ember); }
+.sched-switch { flex: none; }
+.sched-switch.busy { opacity: .6; pointer-events: none; }

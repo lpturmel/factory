@@ -69,8 +69,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 
 /* card sheet: schedule */
 .sched { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--r-ctl); border: 1px solid var(--line-soft); }
-.sched-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--sp-3); }
-.sched-cron { grid-column: 1 / -1; }
 
 .board-help { margin-top: -8px; }
 @media (hover: none) { .board-help { display: none; } }
