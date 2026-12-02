@@ -4,6 +4,7 @@ import { For, Loading, Show, createEffect, createMemo, createSignal } from "soli
 import type { JSX } from "@solidjs/web";
 import { useLive } from "../data/store.tsx";
 import { useTheme } from "../data/theme.tsx";
+import { UNSUPPORTED_REASON, DENIED_REASON, useAlerts } from "../data/notify.tsx";
 import { MOCK, href } from "../data/mode.ts";
 import { harnessClass, resetLabel } from "../data/format.ts";
 import { doneShare, meterTone } from "../data/track.ts";
@@ -189,10 +190,63 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
         </span>
         <Show when={MOCK}><span class="mock-chip" title="Demo data in memory. Open the app without ?mock for the real server.">· mock</span></Show>
         <span class="grow" />
+        <AlertsMenu />
         <button type="button" class="icon-btn xs" onClick={() => theme.toggle()} aria-label={theme.name() === "dark" ? "Switch to light theme" : "Switch to dark theme"} title="Theme">
           <Icon name={theme.name() === "dark" ? "sun" : "moon"} size={14} />
         </button>
       </div>
     </nav>
+  );
+}
+
+/** The bell in the sidebar footer: switches for the chime and system notifications on run alerts. */
+function AlertsMenu() {
+  const alerts = useAlerts();
+  const [open, setOpen] = createSignal(false);
+  const [hint, setHint] = createSignal<string | null>(null);
+  let btn!: HTMLButtonElement;
+  let pop: HTMLDivElement | undefined;
+  const close = (refocus = true) => { setOpen(false); if (refocus) btn.focus(); };
+  const systemOn = () => alerts.prefs().system && alerts.permission() === "granted";
+  const blocked = () => alerts.permission() === "unsupported" ? UNSUPPORTED_REASON : alerts.permission() === "denied" ? DENIED_REASON : null;
+  const muted = () => !alerts.prefs().sound && !systemOn();
+
+  createEffect(open, (o) => {
+    if (!o) return;
+    setHint(null);
+    requestAnimationFrame(() => pop?.querySelector<HTMLInputElement>("input")?.focus());
+    const onDoc = (e: PointerEvent) => { if (!pop?.contains(e.target as Node) && !btn.contains(e.target as Node)) close(false); };
+    document.addEventListener("pointerdown", onDoc);
+    return () => document.removeEventListener("pointerdown", onDoc);
+  });
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  const toggleSystem = async (e: Event & { currentTarget: HTMLInputElement }) => {
+    const want = e.currentTarget.checked;
+    e.currentTarget.checked = systemOn();
+    const res = await alerts.setSystem(want);
+    setHint(res.ok ? null : res.reason ?? null);
+  };
+
+  return (
+    <div class="menu-wrap">
+      <button type="button" ref={btn} class="icon-btn xs" aria-haspopup="dialog" aria-expanded={open() ? "true" : "false"} aria-controls="alerts-pop"
+        aria-label="Alert settings" title="Alerts" onClick={() => setOpen(!open())}>
+        <Icon name={muted() ? "bell-off" : "bell"} size={14} />
+      </button>
+      <Show when={open()}>
+        <div id="alerts-pop" class="menu alerts-pop" role="dialog" aria-label="Alert settings" ref={(el) => { pop = el; }} onKeyDown={onKey}>
+          <span class="menu-label">Alert when a run ends or needs you</span>
+          <label class="alerts-opt">
+            <input type="checkbox" checked={alerts.prefs().sound} onChange={(e) => alerts.setSound(e.currentTarget.checked)} />
+            <span class="grow">Sound</span>
+          </label>
+          <label class="alerts-opt">
+            <input type="checkbox" checked={systemOn()} disabled={alerts.permission() === "unsupported"} onChange={(e) => void toggleSystem(e)} />
+            <span class="grow">System notifications</span>
+          </label>
+          <Show when={hint() ?? blocked()}>{(h) => <p class="alerts-hint">{h()}</p>}</Show>
+        </div>
+      </Show>
+    </div>
   );
 }
