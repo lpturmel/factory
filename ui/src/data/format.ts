@@ -166,7 +166,7 @@ export const harnessClass = (h: HarnessId | string | null | undefined): string |
  */
 export function checkMarks(html: string): string {
   return html.replace(/<input\b[^>]*\btype="checkbox"[^>]*>/g, (tag) =>
-    /\bchecked\b/.test(tag) ? '<span class="md-check on" role="img" aria-label="done">[x]</span>' : '<span class="md-check" role="img" aria-label="not done">[ ]</span>');
+    /\schecked(?=[\s=>/])/.test(tag) ? '<span class="md-check on" role="img" aria-label="done">[x]</span>' : '<span class="md-check" role="img" aria-label="not done">[ ]</span>');
 }
 
 /** Mono runner line: "CC · opus · high"; the default model is left out: "CX · high". */

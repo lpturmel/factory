@@ -288,6 +288,7 @@ function AttentionBanner(props: {
 function stepWord(x: RunStepStatus, run: RunSummary): string {
   const current = x.file === run.step;
   if (current && (run.state === "needs-you" || run.state === "waiting-secrets")) return "you";
+  if (current && x.state === "waiting" && run.state === "paused") return "paused";
   if (x.state === "running" || (current && x.state === "waiting" && ACTIVE_RUN_STATES.includes(run.state))) return "now";
   if (x.state === "done") return x.iterations > 1 ? `${x.iterations} tries` : "done";
   if (x.state === "failed") return x.verdict ? `failed · ${x.verdict.toLowerCase()}` : "failed";

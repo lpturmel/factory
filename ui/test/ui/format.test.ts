@@ -135,4 +135,11 @@ describe("harness identity and checklist marks", () => {
     expect(out).toContain('<span class="md-check" role="img" aria-label="not done">[ ]</span> open');
     expect(checkMarks('<input type="text">')).toBe('<input type="text">');
   });
+
+  test("checkMarks reads the checked attribute only, not the word elsewhere in the tag", () => {
+    expect(checkMarks('<input type="checkbox" aria-label="unchecked">')).toContain("[ ]");
+    expect(checkMarks('<input type="checkbox" aria-label="checked">')).toContain("[ ]");
+    expect(checkMarks('<input type="checkbox" checked>')).toContain("[x]");
+    expect(checkMarks('<input type="checkbox" checked/>')).toContain("[x]");
+  });
 });
