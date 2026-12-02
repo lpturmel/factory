@@ -72,6 +72,8 @@ export interface ProjectSettings {
   backlog_label: string;
   /** Extra CLI args per harness, appended to every turn's command line. */
   harness_args?: Partial<Record<HarnessId, string[]>>;
+  /** Extra tools to allow per harness (claude-code only), merged into the turn's single `--allowedTools` value. */
+  allowed_tools?: Partial<Record<HarnessId, string[]>>;
 }
 
 export interface Project {

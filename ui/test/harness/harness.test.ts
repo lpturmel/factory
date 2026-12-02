@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { makeBus } from "../../server/core/bus.ts";
 import { makePaths } from "../../server/core/paths.ts";
 import type { Services, TurnSpec } from "../../server/core/services.ts";
+import { CLAUDE_MCP_READ_TOOLS } from "../../server/harness/claude.ts";
 import { antigravityHarness, claudeHarness, codexHarness, createHarnesses, readAntigravityConfig } from "../../server/harness/index.ts";
 import { createHosts } from "../../server/hosts/index.ts";
 
@@ -20,7 +21,7 @@ describe("claude-code adapter", () => {
     expect(argv).toContain("--model");
     expect(argv[argv.indexOf("--effort") + 1]).toBe("high");
     expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
-    expect(argv.find((a) => a.startsWith("--allowedTools="))).toBe("--allowedTools=Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite");
+    expect(argv.find((a) => a.startsWith("--allowedTools="))).toBe("--allowedTools=Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite,mcp__claude_ai_Claude_Docs__read,mcp__claude_ai_Claude_Docs__query,mcp__claude_ai_Claude_Docs__guide");
     expect(argv.slice(-2)).toEqual(["--add-dir", "/x"]);
     expect(argv).not.toContain("--resume");
   });
@@ -29,7 +30,38 @@ describe("claude-code adapter", () => {
     expect(argv).not.toContain("--model");
     expect(argv[argv.indexOf("--resume") + 1]).toBe("abc");
     expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("plan");
-    expect(argv.find((a) => a.startsWith("--allowedTools="))).toBe("--allowedTools=Read,Glob,Grep");
+    expect(argv.find((a) => a.startsWith("--allowedTools="))).toBe("--allowedTools=Read,Glob,Grep,mcp__claude_ai_Claude_Docs__read,mcp__claude_ai_Claude_Docs__query,mcp__claude_ai_Claude_Docs__guide");
+  });
+  const allowed = (argv: string[]) => {
+    const flags = argv.filter((a) => a.startsWith("--allowedTools"));
+    expect(flags.length).toBe(1);
+    return flags[0]!.slice("--allowedTools=".length).split(",");
+  };
+  const DOCS_WRITE = ["batch", "update", "create", "delete", "export"].map((t) => `mcp__claude_ai_Claude_Docs__${t}`);
+  it("allows only the Claude Docs read tools by default, never a write tool or the whole server", () => {
+    expect(CLAUDE_MCP_READ_TOOLS).toEqual(["mcp__claude_ai_Claude_Docs__read", "mcp__claude_ai_Claude_Docs__query", "mcp__claude_ai_Claude_Docs__guide"]);
+    for (const readOnly of [true, false]) {
+      const tools = allowed(h.command(spec({ readOnly })));
+      for (const t of [...DOCS_WRITE, "mcp__claude_ai_Claude_Docs", "WebFetch"]) expect(tools).not.toContain(t);
+      expect(tools.slice(-3)).toEqual(CLAUDE_MCP_READ_TOOLS);
+    }
+    const ro = allowed(h.command(spec({ readOnly: true })));
+    expect(ro).toEqual(["Read", "Glob", "Grep", ...CLAUDE_MCP_READ_TOOLS]);
+    for (const t of ["Bash", "Edit", "MultiEdit", "Write", "TodoWrite"]) expect(ro).not.toContain(t);
+  });
+  it("merges a project's extra tools into the one --allowedTools value on write turns", () => {
+    const argv = h.command(spec({ allowedTools: ["mcp__figma", "Read", "WebFetch"], extraArgs: ["--add-dir", "/x"] }));
+    expect(allowed(argv)).toEqual(["Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "TodoWrite", ...CLAUDE_MCP_READ_TOOLS, "mcp__figma", "WebFetch"]);
+    expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+    expect(argv.slice(-2)).toEqual(["--add-dir", "/x"]);
+  });
+  it("merges a project's extra tools into the one --allowedTools value on read-only turns", () => {
+    const argv = h.command(spec({ readOnly: true, allowedTools: ["mcp__figma", "mcp__claude_ai_Claude_Docs__read"] }));
+    expect(allowed(argv)).toEqual(["Read", "Glob", "Grep", ...CLAUDE_MCP_READ_TOOLS, "mcp__figma"]);
+    expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("plan");
+  });
+  it("drops empty or comma-bearing extra tool entries", () => {
+    expect(allowed(h.command(spec({ readOnly: true, allowedTools: [" mcp__x ", "", "A,B"] })))).toEqual(["Read", "Glob", "Grep", ...CLAUDE_MCP_READ_TOOLS, "mcp__x"]);
   });
   it("parses stream-json lines", () => {
     expect(h.parse(JSON.stringify({ type: "system", subtype: "init", session_id: "s1", model: "claude-haiku-5-5" }))).toEqual([{ kind: "session", sessionId: "s1", text: "model claude-haiku-5-5" }]);
