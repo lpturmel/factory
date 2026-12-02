@@ -4,7 +4,7 @@ import { HEADLINE_MAX, applyMove, attention, cardProgress, cardTone, groupColumn
 
 const task = (slug: string, status: TaskStatus, order: number, extra: Partial<Task> = {}): Task => ({
   slug, project: "p", file: `.factory/backlog/${slug}.md`, title: slug.toUpperCase(), status, kind: "task", order, runner: null, secrets: [],
-  source: null, sourceUrl: null, author: null, body: "", doneWhen: [], run: null, updated_at: "2026-12-01T10:00:00Z", ...extra,
+  source: null, sourceUrl: null, author: null, body: "", doneWhen: [], run: null, updated_at: "2026-12-01T10:00:00Z", schedule: null, ...extra,
 });
 
 const run = (o: Partial<RunSummary> = {}): RunSummary => ({

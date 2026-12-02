@@ -9,6 +9,7 @@ import type {
 import { ACTIVE_RUN_STATES, HARNESS_LABELS, TASK_STATUSES, formatRunner, parseRunner } from "../shared/model.ts";
 import { ApiError, type Transport } from "./api.ts";
 import { slugify } from "./format.ts";
+import { nextAfter, parseCron } from "../shared/cron.ts";
 
 export class MockHttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -177,6 +178,7 @@ export class MockBackend {
       slug, title: t.title, status: t.status, kind: t.kind ?? "task", order: col.length,
       runner: t.runner ?? null, secrets: t.secrets ?? [], source: t.source ?? null, sourceUrl: t.sourceUrl ?? null,
       author: t.author ?? null, body: t.body ?? "", doneWhen: t.doneWhen ?? [], runId: null, updated_at: t.updated_at ?? at(60 * 5),
+      schedule: t.schedule ?? null,
     });
   }
 
@@ -197,6 +199,10 @@ export class MockBackend {
     T("factory", { title: "Inbox for GitHub review threads", slug: "github-inbox", status: "backlog", kind: "goal", source: "gh#27", sourceUrl: "https://github.com/acme/factory/issues/27", runner: R("claude-code/opus/high"),
       doneWhen: ["Reviews, comments and issues sync every minute", "Unread badge in the sidebar", "Make a task from a notification", "Send review comments to the card's agent", "Filters: reviews, comments, issues, mentions", "Works with no GitHub remote (empty state)"] });
     T("factory", { title: "Keyboard shortcuts for the board", slug: "keyboard", status: "backlog", body: "Move cards with Alt+arrows, open with Enter." });
+    T("marketing-site", { title: "Nightly dependency audit", slug: "dependency-audit", status: "backlog", body: "Run `npm audit`, bump patch versions, open a PR if anything changed.",
+      schedule: this.mockSchedule("0 3 * * *", true, at(60 * 7), "dispatched r-audit-prev") });
+    T("marketing-site", { title: "Weekly broken link sweep", slug: "link-sweep", status: "ideas", body: "Crawl the site and file a card for every broken link.",
+      schedule: this.mockSchedule("0 9 * * 1", false, null, null) });
     T("factory", { title: "Secrets vault with scoped grants", slug: "secrets-vault", status: "doing", kind: "goal", runner: R("claude-code/opus/high"),
       doneWhen: ["Grant scopes: one project, several, all", "Paused run resumes after a grant", "Expiry dates on grants"] });
     T("factory", { title: "Kanban drag and drop with settle animation", slug: "kanban-dnd", status: "doing", source: "gh#29", sourceUrl: "https://github.com/acme/factory/issues/29", runner: R("codex/default/high") });
@@ -443,10 +449,15 @@ export class MockBackend {
     };
   }
 
+  private mockSchedule(cron: string, enabled: boolean, lastAt: string | null, last: string | null): Task["schedule"] {
+    const next = nextAfter(cron, new Date(lastAt ? Date.parse(lastAt) : this.now()));
+    return { cron, enabled, next_at: next?.toISOString() ?? null, last_at: lastAt, last, error: null };
+  }
+
   private taskView(project: string, t: MTask): Task {
     const { runId, ...rest } = t;
     const run = runId ? this.runs.get(runId)?.sum ?? null : null;
-    return { ...rest, project, file: `.factory/backlog/${t.slug}.md`, runner: t.runner ? { ...t.runner } : null, secrets: [...t.secrets], doneWhen: [...t.doneWhen], run: run ? structuredClone(run) : null };
+    return { ...rest, project, file: `.factory/backlog/${t.slug}.md`, runner: t.runner ? { ...t.runner } : null, secrets: [...t.secrets], doneWhen: [...t.doneWhen], run: run ? structuredClone(run) : null, schedule: t.schedule ? { ...t.schedule } : null };
   }
 
   private runDetail(r: MRun): RunDetail {
@@ -505,6 +516,17 @@ export class MockBackend {
     if (patch.runner !== undefined) t.runner = patch.runner;
     if (patch.secrets !== undefined) t.secrets = [...patch.secrets];
     if (patch.body !== undefined) t.body = patch.body;
+    if (patch.schedule !== undefined) {
+      if (patch.schedule === null) t.schedule = null;
+      else {
+        const parsed = parseCron(patch.schedule.cron);
+        if (!parsed.ok) throw new MockHttpError(400, `schedule.${parsed.error}`);
+        const cron = patch.schedule.cron.trim().split(/\s+/).join(" ");
+        const prev = t.schedule;
+        const next = nextAfter(cron, new Date(this.now()));
+        t.schedule = { cron, enabled: patch.schedule.enabled, next_at: next?.toISOString() ?? null, last_at: prev?.last_at ?? null, last: prev?.last ?? null, error: null };
+      }
+    }
     if (patch.status !== undefined || patch.order !== undefined) {
       const to = patch.status ?? t.status;
       const col = p.tasks.filter((x) => x.status === to && x !== t).sort((a, b) => a.order - b.order);
@@ -531,6 +553,7 @@ export class MockBackend {
     const t: MTask = {
       slug, title, status, kind: b.kind ?? "task", order: p.tasks.filter((x) => x.status === status).length, runner: null, secrets: b.secrets ?? [],
       source: b.source ?? null, sourceUrl: b.sourceUrl ?? null, author: b.author ?? null, body: b.body ?? "", doneWhen, runId: null, updated_at: this.iso(),
+      schedule: null,
     };
     p.tasks.push(t);
     this.emit({ type: "task", project, task: slug });

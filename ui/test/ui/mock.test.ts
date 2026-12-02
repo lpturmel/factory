@@ -44,6 +44,19 @@ describe("fixtures", () => {
 });
 
 describe("task mutations", () => {
+  test("scheduled cards: seeded on and off, PATCH sets, validates and removes", () => {
+    const m = fresh();
+    const sched = (slug: string) => tasks(m, "marketing-site").find((t) => t.slug === slug)!.schedule;
+    expect(sched("dependency-audit")).toMatchObject({ cron: "0 3 * * *", enabled: true, last: "dispatched r-audit-prev", error: null });
+    expect(sched("link-sweep")).toMatchObject({ cron: "0 9 * * 1", enabled: false });
+    expect(tasks(m, "marketing-site").find((t) => t.slug === "customer-logos-strip")!.schedule).toBeNull();
+    m.handle("PATCH", "/api/projects/marketing-site/tasks/link-sweep", { schedule: { cron: "*/5 * * * *", enabled: true } });
+    expect(sched("link-sweep")).toMatchObject({ cron: "*/5 * * * *", enabled: true, next_at: new Date(T0 + 5 * 60_000).toISOString() });
+    expect(() => m.handle("PATCH", "/api/projects/marketing-site/tasks/link-sweep", { schedule: { cron: "0 25 * * *", enabled: true } })).toThrow("hour: 25");
+    expect(sched("link-sweep")!.cron).toBe("*/5 * * * *");
+    m.handle("PATCH", "/api/projects/marketing-site/tasks/link-sweep", { schedule: null });
+    expect(sched("link-sweep")).toBeNull();
+  });
   test("PATCH moves a card between columns and renumbers both", () => {
     const m = fresh();
     m.handle("PATCH", "/api/projects/factory/tasks/keyboard", { status: "ideas", order: 0 });

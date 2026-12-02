@@ -1,5 +1,6 @@
 // TaskService: board cards as `<repo>/.factory/backlog/<slug>.md`, read and written over the project's HostConn.
-import type { RunSummary, Task, TaskKind, TaskPatch, TaskStatus } from "../../src/shared/model.ts";
+import type { RunSummary, Task, TaskKind, TaskPatch, TaskSchedule, TaskStatus } from "../../src/shared/model.ts";
+import { nextAfter, parseCron } from "../../src/shared/cron.ts";
 import { TASK_STATUSES, formatRunner, parseRunner } from "../../src/shared/model.ts";
 import { badRequest, conflict, notFound } from "../core/http.ts";
 import { checklist, nowIso, parseMd, renderMd, section } from "../core/md.ts";
@@ -15,6 +16,33 @@ export interface Card { task: Task; data: Record<string, unknown>; body: string;
 
 export const backlogDir = (repo: string) => pjoin(repo, ".factory", "backlog");
 const isCardFile = (n: string) => n.endsWith(".md") && !n.startsWith(".") && SLUG.test(n.slice(0, -3));
+
+/** Front-matter keys of a card's schedule (all removed together). */
+export const SCHEDULE_KEYS = ["schedule", "schedule_enabled", "schedule_since", "schedule_last_at", "schedule_last"] as const;
+
+export const isoOrNull = (v: unknown): string | null => {
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+  const s = strOrNull(v);
+  return s && !Number.isNaN(Date.parse(s)) ? s : null;
+};
+
+/**
+ * The card's schedule from its front matter; `next_at` counts from max(last firing, since). A hand-written
+ * schedule with neither counts from `now` (the scheduler stamps `schedule_since` the first time it sees it).
+ */
+export function parseSchedule(data: Record<string, unknown>, now: Date = new Date()): TaskSchedule | null {
+  if (data.schedule === undefined || data.schedule === null) return null;
+  const cron = typeof data.schedule === "string" ? data.schedule.trim() : String(data.schedule);
+  const enabled = data.schedule_enabled === true;
+  const since = isoOrNull(data.schedule_since);
+  const last_at = isoOrNull(data.schedule_last_at);
+  const last = strOrNull(data.schedule_last);
+  const parsed = parseCron(cron);
+  if (!parsed.ok) return { cron, enabled, next_at: null, last_at, last, error: parsed.error };
+  const from = [since, last_at].filter((x): x is string => x !== null).map((x) => Date.parse(x));
+  const next = nextAfter(parsed.cron, from.length ? new Date(Math.max(...from)) : now);
+  return { cron, enabled, next_at: next ? next.toISOString() : null, last_at, last, error: null };
+}
 
 export function parseCard(project: string, slug: string, text: string): Card {
   let data: Record<string, unknown> = {};
@@ -41,6 +69,7 @@ export function parseCard(project: string, slug: string, text: string): Card {
     run: null,
     updated_at: strOrNull(data.updated_at) ?? strOrNull(data.created_at) ?? "",
     error,
+    schedule: error ? null : parseSchedule(data),
   };
   return { task, data, body, broken: error !== null };
 }
@@ -88,6 +117,22 @@ function nonEmptyTitle(v: unknown): string {
 
 /** Front-matter keys the board owns; metadata writers (the backlog sync) can't touch them. */
 const PROTECTED = new Set(["title", "status", "kind", "order", "created_at", "updated_at"]);
+
+/** Validates a schedule patch and writes it into `d` (front matter). Throws 400 before touching `d`. */
+function applySchedule(d: Record<string, unknown>, p: TaskPatch["schedule"]): void {
+  if (p === null) { for (const k of SCHEDULE_KEYS) delete d[k]; return; }
+  if (!p || typeof p !== "object") throw badRequest("schedule: expected { cron, enabled } or null");
+  if (typeof p.enabled !== "boolean") throw badRequest("schedule.enabled: expected true or false");
+  const parsed = parseCron(p.cron);
+  if (!parsed.ok) throw badRequest(`schedule.${parsed.error}`);
+  const cron = (p.cron as string).trim().split(/\s+/).join(" ");
+  const prevCron = typeof d.schedule === "string" ? d.schedule.trim().split(/\s+/).join(" ") : null;
+  const wasOn = d.schedule_enabled === true;
+  // A new cron or switching on starts counting from now, so nothing fires for the time it was off.
+  if (cron !== prevCron || (p.enabled && !wasOn) || d.schedule_since === undefined) d.schedule_since = nowIso();
+  d.schedule = cron;
+  d.schedule_enabled = p.enabled;
+}
 
 function metaFields(meta: Record<string, string | number | boolean | null> | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -209,6 +254,7 @@ export function createTasks(s: Services): TaskService {
           if (typeof p.body !== "string") throw badRequest("body: expected text");
           card.body = p.body;
         }
+        if (p.schedule !== undefined) applySchedule(d, p.schedule);
         if (p.status !== undefined && !TASK_STATUSES.includes(p.status)) {
           throw badRequest(`status: expected one of ${TASK_STATUSES.join(", ")}`);
         }

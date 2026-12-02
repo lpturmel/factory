@@ -133,6 +133,11 @@ runner: codex/default/high   # optional per-task default
 secrets: [DEVBOX_SSH_KEY]
 source: gh#31           # optional: where it came from
 run: factory-20261201-ab12   # latest run id, set by the engine
+schedule: "0 9 * * 1"   # optional: 5-field cron, server local time (quote it: a bare * is YAML syntax)
+schedule_enabled: true  # missing = off
+schedule_since: 2026-12-01T09:00:00.000Z     # set by the app: when the schedule was set or switched on
+schedule_last_at: 2026-12-07T09:00:00.000Z   # set by the scheduler: last firing
+schedule_last: dispatched factory-20261207-0900-ab12   # or "skipped: <reason>" / "failed: <message>"
 ```
 Body: description. A `goal` task adds a `## Done when` section of
 `- [ ] item` lines, verified together with `verify.md`.
@@ -271,6 +276,37 @@ bookkeeping in the card's front matter (`issue_updated_at`,
 `issue_closed_at`). `gh` runs on this Mac, so ssh-hosted projects sync the
 same way.
 
+## Scheduled cards
+
+A card with an enabled `schedule` is dispatched by the app itself each time
+the cron falls due (`projects/schedule.ts`, started after the engine). It is
+the same run a manual Dispatch starts: the card's kind and runner, the
+project's settings, preflight and secrets, the move to `doing`, the merge mode.
+The card's column doesn't gate it, so a recurring card in Done goes back to
+`doing` on its next firing. Set it from the card sheet (presets for every N
+minutes or hours, daily and weekly at a time, or a custom cron) or by hand in
+the card file.
+
+- Cron: `min hour dom month dow` with `*`, numbers, lists, ranges and steps;
+  day of week 0–7 (0 and 7 are Sunday). When both day of month and day of
+  week are restricted (neither starts with `*`), either one matching is
+  enough. Times are the server machine's local time zone; one-minute
+  granularity (`ui/src/shared/cron.ts`).
+- Every 30 s the scheduler reads the cards of every registered project. For
+  an enabled, valid schedule the next due time is the first match after
+  `max(schedule_last_at, schedule_since)`. A hand-written schedule with
+  neither gets `schedule_since` stamped on first sight and counts from then.
+- When due, it dispatches, or records `skipped: run <id> still active` if the
+  card already has an active run (runs never stack), or `failed: <message>`
+  if dispatch throws. Each case sets `schedule_last_at`, so a due time fires
+  once. After downtime an overdue schedule fires once; missed firings are not
+  backfilled.
+- A disabled, missing or invalid schedule, or an unparseable card, never
+  fires. A project that can't be reached is logged (`[schedule]`) and skipped;
+  ticks never overlap.
+- Turning a schedule off keeps the cron. Changing the cron or switching it on
+  stamps `schedule_since`, so nothing fires for the time it was off.
+
 ## Trust model
 
 On the `local` host, agents run as the same OS user as the factory: they can
@@ -289,7 +325,7 @@ machine) or in a sandboxed harness.
 | `hosts/` | `HostService`: hosts registry + `exec`/`spawn`/file ops over local or ssh. |
 | `harness/` | One adapter per harness: command line, stream parser, resume. |
 | `engine/` | `EngineService`: preflight, worktrees, step loop, verdicts, goal loop, runs. |
-| `projects/` | `ProjectService` + `TaskService` + `BacklogService`: registry, onboarding, `.factory` files, backlog CRUD, GitHub issues sync. |
+| `projects/` | `ProjectService` + `TaskService` + `BacklogService` + `SchedulerService`: registry, onboarding, `.factory` files, backlog CRUD, GitHub issues sync, scheduled cards. |
 | `secrets/` | `SecretService`: keychain values, grants, requests, audit, redaction. |
 | `inbox/` | `InboxService`: GitHub notifications via `gh`. |
 | `usage/` | `UsageService`: per-harness limits. |
@@ -359,7 +395,9 @@ GET    /api/projects/:p/steps
 GET    /api/projects/:p/backlog                    BacklogSyncStatus (GitHub issues sync)
 POST   /api/projects/:p/backlog/sync               sync now → BacklogSyncStatus
 GET    /api/projects/:p/tasks  POST …
-PATCH  /api/projects/:p/tasks/:t                    {status?, order?, title?, ...}; moves cards
+PATCH  /api/projects/:p/tasks/:t                    {status?, order?, title?, ..., schedule?}; moves cards.
+                                                     schedule: {cron, enabled} sets it (400 with the parser's message
+                                                     on a bad cron, file unchanged); null removes every schedule* key
 DELETE /api/projects/:p/tasks/:t
 POST   /api/projects/:p/dispatch                    DispatchRequest → RunSummary
 POST   /api/projects/:p/preflight                   DispatchRequest → PreflightResult (no run)
