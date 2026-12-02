@@ -1,16 +1,17 @@
-// Dispatch dialog over the board: kind (task / goal loop), what to do (creates the card if new),
-// runner override against the project default, host, iterations, budget, and a secret preflight
-// with inline "Add and grant". POST preflight, then POST dispatch.
+// Dispatch dialog over the board: task or goal loop, what to do (creates the card if new), runner
+// tiles against the project default, model, effort bars, host, iterations, budget, and a secret
+// preflight with inline grants. POST preflight, then POST dispatch.
+import "../styles/dispatch.css";
 import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js";
-import type { DispatchRequest, Effort, HarnessId, PreflightResult, Project, RunSummary, Runner, SecretMeta, TaskKind, TaskStatus } from "../shared/model.ts";
-import { EFFORTS, HARNESS_LABELS } from "../shared/model.ts";
+import type { DispatchRequest, Effort, HarnessId, HarnessInfo, PreflightResult, Project, RunSummary, Runner, SecretMeta, TaskKind, TaskStatus } from "../shared/model.ts";
+import { EFFORTS, HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { COLUMNS } from "../data/board.ts";
-import { sameRunner, shortRunner, splitWhat } from "../data/format.ts";
+import { harnessKey, runnerMeta, sameRunner, shortRunner, splitWhat } from "../data/format.ts";
 import { useToasts } from "./toast.tsx";
 import { Icon } from "./icons.tsx";
-import { Modal } from "./ui.tsx";
+import { Clamp, Modal } from "./ui.tsx";
 
 export interface DispatchOpen {
   kind: TaskKind;
@@ -51,10 +52,14 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
   const [preBusy, setPreBusy] = createSignal(false);
   const [preErr, setPreErr] = createSignal<string | null>(null);
   const [vault, setVault] = createSignal<SecretMeta[]>([]);
+  const [granting, setGranting] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal<null | "save" | "go">(null);
   const [err, setErr] = createSignal<string | null>(null);
 
-  const harnesses = () => live.state()?.harnesses ?? [];
+  const harnesses = (): HarnessInfo[] => {
+    const list = live.state()?.harnesses ?? [];
+    return list.length ? list : HARNESS_IDS.map((id) => ({ id, label: HARNESS_LABELS[id], models: ["default"], efforts: EFFORTS, installed: true }));
+  };
   const hinfo = () => harnesses().find((h) => h.id === harness());
   const models = () => (hinfo()?.models.length ? hinfo()!.models : ["default"]);
   const efforts = () => (hinfo()?.efforts.length ? hinfo()!.efforts : EFFORTS);
@@ -62,6 +67,7 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
   const overridden = () => !sameRunner(runner(), projectRunner());
   const defaultIters = () => (kind() === "goal" ? settings()?.goal_max_iterations ?? 8 : settings()?.max_iterations ?? 4);
   const maxIters = () => (iterTouched() ? iters() : defaultIters());
+  const colLabel = (s: TaskStatus) => COLUMNS.find((c) => c.key === s)?.label ?? s;
 
   const pickHarness = (h: HarnessId) => {
     setHarness(h);
@@ -123,7 +129,7 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
     setErr(null);
     try {
       const s = await ensureTask(props.open.status ?? "backlog");
-      if (s) { toasts.show(`Added to ${COLUMNS.find((c) => c.key === (props.open.status ?? "backlog"))?.label}`); props.onClose(); }
+      if (s) { toasts.show(`Added to ${colLabel(props.open.status ?? "backlog")}`); props.onClose(); }
     } catch (e) { setErr(errorText(e)); } finally { setBusy(null); }
   }
 
@@ -156,55 +162,65 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
   }
 
   const missing = () => pre()?.secrets.filter((s) => s.status !== "granted") ?? [];
-  const goLabel = () => (missing().length ? "Queue until granted" : kind() === "goal" ? "Start goal loop" : "Dispatch task");
-  const footNote = () => {
-    if (!taskSlug()) return isNew() ? "Secrets are checked once the card exists." : "";
-    if (preBusy()) return "Checking secrets…";
-    if (preErr()) return "Secret check failed. You can still dispatch.";
+  const grantItem = () => (granting() ? missing().find((s) => s.name === granting()) : undefined);
+  const goLabel = () => (missing().length ? "Queue until granted" : "Dispatch");
+  const checksCount = () => (task()?.doneWhen.length ?? doneWhen().split(/\r?\n/).filter((l) => l.trim()).length);
+  const preNote = () => {
+    if (!taskSlug()) return isNew() ? "checked once the card exists" : "";
+    if (preBusy()) return "checking…";
+    if (preErr()) return "check failed · you can still dispatch";
     const n = missing().length;
-    if (n) return `Dispatch waits for ${n} missing secret${n === 1 ? "" : "s"} so the run never stops midway.`;
-    const total = pre()?.secrets.length ?? 0;
-    return total ? `All ${total} secret${total === 1 ? "" : "s"} granted. Ready.` : "No secrets needed. Ready.";
+    if (n) return `waits for ${n} key${n === 1 ? "" : "s"} so the run never stops midway`;
+    return pre()?.secrets.length ? "all granted" : "no keys needed";
   };
-
+  const summary = () => [
+    kind() === "goal" ? `goal · max ${maxIters()} loops` : `task · max ${maxIters()} iterations`,
+    runnerMeta(runner()),
+    host() !== props.project.host ? (live.state()?.hosts.find((h) => h.name === host())?.label ?? host()) : null,
+    budget().trim() ? `stop at ${budget().trim().startsWith("$") ? budget().trim() : `$${budget().trim()}`}` : null,
+  ].filter(Boolean).join(" · ");
   const hostOptions = () => live.state()?.hosts ?? [];
+  const path = () => (taskSlug() ? task()?.file ?? `.factory/backlog/${taskSlug()}.md` : ".factory/backlog/ · new card");
+  const refreshVault = () => { void api.secrets().then(setVault, () => {}); if (taskSlug()) void preflight(taskSlug()!); };
 
   return (
-    <Modal wide class="dispatch" onClose={props.onClose} title={<>{isNew() ? "New work in " : "Dispatch in "}<span class="accent">{props.project.name}</span></>}
+    <Modal class="dp" onClose={props.onClose} sub={path()}
+      title={task()?.title ?? (isNew() ? `New work in ${props.project.name}` : taskSlug() ?? "")}
       footer={
         <>
-          <span class="foot-note" aria-live="polite">{footNote()}</span>
-          <span class="grow" />
-          <button type="button" class="btn ghost" onClick={() => props.onClose()}>Cancel</button>
+          <span class="dp-summary" aria-live="polite">{summary()}</span>
+          <button type="button" class="btn text" onClick={() => props.onClose()}>Cancel</button>
           <Show when={isNew() && !createdSlug()}>
-            <button type="button" class="btn" disabled={!!busy()} onClick={() => void save()}>{busy() === "save" ? "Saving…" : `Save to ${COLUMNS.find((c) => c.key === (props.open.status ?? "backlog"))?.label}`}</button>
+            <button type="button" class="btn" disabled={!!busy()} onClick={() => void save()}>{busy() === "save" ? "Saving…" : `Save to ${colLabel(props.open.status ?? "backlog")}`}</button>
           </Show>
-          <button type="button" class={["btn", missing().length ? "" : "primary"]} disabled={!!busy() || (isNew() && !createdSlug() && !what().trim())} onClick={() => void go()}>
-            {busy() === "go" ? "Starting…" : goLabel()}
+          <button type="button" class="btn primary lg" disabled={!!busy() || (isNew() && !createdSlug() && !what().trim())} onClick={() => void go()}>
+            {busy() === "go" ? "Starting…" : goLabel()}<Icon name="arrow" size={14} stroke={1.8} />
           </button>
         </>
       }>
-      <form class="dispatch-form" onSubmit={(e) => e.preventDefault()}>
-        <div class="kind-pick" role="radiogroup" aria-label="Kind">
-          <For each={[{ key: "task" as const, label: "Task", desc: "One pass through the steps, then review." }, { key: "goal" as const, label: "Goal loop", desc: "Iterate until every verification check passes." }]}>
-            {(k) => (
-              <button type="button" role="radio" aria-checked={kind() === k.key ? "true" : "false"} class={["kind-opt", { on: kind() === k.key }]} onClick={() => setKind(k.key)}>
-                <span class="kind-opt-t"><Icon name={k.key === "goal" ? "loop" : "play"} size={14} />{k.label}</span>
-                <span class="kind-opt-d">{k.desc}</span>
-              </button>
-            )}
-          </For>
+      <form class="dp-form" onSubmit={(e) => e.preventDefault()}>
+        <div class="dp-modes" role="group" aria-label="Mode">
+          <button type="button" class={["dp-mode", "task", { on: kind() === "task" }]} aria-pressed={kind() === "task" ? "true" : "false"} onClick={() => setKind("task")}>
+            <svg class="dp-diag" width="120" height="28" viewBox="0 0 120 28" aria-hidden="true">
+              <line class="ln" x1="10" y1="14" x2="110" y2="14" stroke-width="2" />
+              <circle class="nd" cx="10" cy="14" r="5" /><circle class="nd" cx="43" cy="14" r="5" /><circle class="nd" cx="77" cy="14" r="5" /><circle class="nd" cx="110" cy="14" r="5" />
+            </svg>
+            <span class="dp-mode-t"><span>Task</span><span class="meta">one pass</span></span>
+          </button>
+          <button type="button" class={["dp-mode", "goal", { on: kind() === "goal" }]} aria-pressed={kind() === "goal" ? "true" : "false"} onClick={() => setKind("goal")}>
+            <svg class="dp-diag" width="120" height="28" viewBox="0 0 120 28" aria-hidden="true">
+              <path class="arc" d="M77 14 C 70 0, 50 0, 43 14" fill="none" stroke-width="1.5" stroke-dasharray="3 3" />
+              <line class="ln" x1="10" y1="18" x2="110" y2="18" stroke-width="2" />
+              <circle class="nd" cx="10" cy="18" r="5" /><circle class="nd iris" cx="43" cy="18" r="5" /><circle class="nd iris" cx="77" cy="18" r="5" /><circle class="nd" cx="110" cy="18" r="5" />
+            </svg>
+            <span class="dp-mode-t"><span>Goal loop</span><span class="meta">{checksCount() ? `until ${checksCount()} check${checksCount() === 1 ? "" : "s"} pass` : "until verify.md passes"}</span></span>
+          </button>
         </div>
 
         <Show when={isNew() && !createdSlug()} fallback={
-          <div class="field">
-            <span class="field-label">What to do</span>
-            <div class="task-box">
-              <strong>{task()?.title ?? taskSlug()}</strong>
-              <Show when={task()?.body}><p class="muted clamp">{task()!.body}</p></Show>
-            </div>
-            <span class="hint">From <span class="mono">{task()?.file ?? `.factory/backlog/${taskSlug()}.md`}</span> · the card moves to Doing on dispatch</span>
-          </div>
+          <Show when={task()?.body}>
+            <Clamp lines={3} class="dp-body">{task()!.body}</Clamp>
+          </Show>
         }>
           <label class="field">
             <span class="field-label">What to do</span>
@@ -213,103 +229,125 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
           </label>
         </Show>
 
-        <fieldset class="box">
-          <legend>Runner</legend>
-          <div class="grid2">
-            <label class="field">
-              <span class="field-label">Harness</span>
-              <select value={harness()} onChange={(e) => pickHarness(e.currentTarget.value as HarnessId)}>
-                <For each={harnesses()}>{(h) => <option value={h.id} selected={harness() === h.id} disabled={!h.installed}>{h.label}{h.id === projectRunner().harness ? " (default)" : ""}{h.installed ? "" : " · not installed"}</option>}</For>
-                <Show when={!harnesses().length}><For each={Object.entries(HARNESS_LABELS)}>{([id, label]) => <option value={id}>{label}</option>}</For></Show>
-              </select>
-            </label>
+        <Show when={kind() === "goal"}>
+          <div class="dp-sec">
+            <span class="label">Done when · factory-verification</span>
+            <Show when={!isNew() || createdSlug()} fallback={
+              <label class="field">
+                <span class="sr-only">Goal checks, one per line</span>
+                <textarea rows="3" value={doneWhen()} onInput={(e) => setDoneWhen(e.currentTarget.value)} placeholder={"Goal checks, one per line\nJobs run on the devbox through ssh"} />
+              </label>
+            }>
+              <ul class="dp-checks">
+                <For each={task()?.doneWhen ?? []} fallback={<li class="ash">No “## Done when” on this card: only verify.md is checked.</li>}>
+                  {(c) => <li><span class="dp-pip" aria-hidden="true" />{c}</li>}
+                </For>
+              </ul>
+            </Show>
+          </div>
+        </Show>
+
+        <div class="dp-sec">
+          <span class="label" id="dp-runner">Runner</span>
+          <div class="dp-harness" role="group" aria-labelledby="dp-runner">
+            <For each={harnesses()} keyed={(h) => h.id}>
+              {(h) => (
+                <button type="button" class={["dp-h", { on: harness() === h().id }]} aria-pressed={harness() === h().id ? "true" : "false"} disabled={!h().installed}
+                  title={h().installed ? undefined : `${h().label} is not installed`} onClick={() => pickHarness(h().id)}>
+                  <span class="dp-h-k">{harnessKey(h().id)}</span>
+                  <span class="dp-h-t">
+                    <span class="ellipsis">{h().label}</span>
+                    <span class="meta ellipsis">{!h().installed ? "not installed" : harness() === h().id ? model() : h().id === projectRunner().harness ? projectRunner().model : h().models[0] ?? "default"}</span>
+                  </span>
+                </button>
+              )}
+            </For>
+          </div>
+          <div class="dp-grid">
             <label class="field">
               <span class="field-label">Model</span>
               <select value={model()} onChange={(e) => setModel(e.currentTarget.value)}>
                 <For each={models()}>{(m) => <option value={m} selected={model() === m}>{m === "default" ? "default model" : m}{harness() === projectRunner().harness && m === projectRunner().model ? " (default)" : ""}</option>}</For>
               </select>
             </label>
+            <label class="field">
+              <span class="field-label">Run on</span>
+              <select value={host()} onChange={(e) => setHost(e.currentTarget.value)}>
+                <For each={hostOptions()}>{(h) => <option value={h.name} selected={host() === h.name}>{h.label ?? h.name}{h.kind === "ssh" ? " · ssh" : ""}{h.name === props.project.host ? " (project host)" : ""}</option>}</For>
+              </select>
+            </label>
           </div>
-          <div class="field">
-            <span class="field-label" id="eff-l">Reasoning</span>
-            <div class="seg wide" role="radiogroup" aria-labelledby="eff-l">
-              <For each={efforts()}>{(e) => <button type="button" role="radio" aria-checked={effort() === e ? "true" : "false"} aria-pressed={effort() === e ? "true" : "false"} onClick={() => setEffort(e)}>{e}</button>}</For>
+          <div class="dp-effort-row">
+            <span class="meta dp-effort-l" id="dp-eff">effort</span>
+            <div class="dp-effort" role="group" aria-labelledby="dp-eff">
+              <For each={efforts()}>
+                {(e, i) => (
+                  <button type="button" aria-label={e} aria-pressed={effort() === e ? "true" : "false"} onClick={() => setEffort(e)}
+                    class={{ on: effort() === e }}>
+                    <span class={["dp-bar", { lit: i() <= efforts().indexOf(effort()) }]} style={{ height: `${6 + i() * 3}px` }} />
+                    <span class="dp-eff-n">{e}</span>
+                  </button>
+                )}
+              </For>
             </div>
           </div>
-          <div class="override-note">
-            <Show when={overridden()} fallback={<span class="muted">Using the project default.</span>}>
-              <span class="tag warn">Override</span>
-              <span class="muted">Project default is {shortRunner(projectRunner())}. Only this dispatch changes.</span>
+          <p class="meta">
+            <Show when={overridden()} fallback={<>project default · {runnerMeta(projectRunner())}</>}>
+              override · project default is {shortRunner(projectRunner())}; only this dispatch changes
             </Show>
-          </div>
-          <label class="field inline">
-            <span class="field-label">Run on</span>
-            <select value={host()} onChange={(e) => setHost(e.currentTarget.value)}>
-              <For each={hostOptions()}>{(h) => <option value={h.name} selected={host() === h.name}>{h.label ?? h.name}{h.kind === "ssh" ? " · ssh" : ""}{h.name === props.project.host ? " (project host)" : ""}</option>}</For>
-            </select>
-          </label>
-        </fieldset>
-
-        <fieldset class={["box", { goal: kind() === "goal" }]}>
-          <legend>{kind() === "goal" ? "Done when · factory-verification" : "Limits"}</legend>
-          <Show when={kind() === "goal"}>
-            <span class="muted small">The loop builds, then verifies against <span class="mono">.factory/verify.md</span> plus these goal checks, until all pass.</span>
-            <Show when={!isNew() || createdSlug()} fallback={
-              <label class="field">
-                <span class="field-label">Goal checks, one per line</span>
-                <textarea rows="3" value={doneWhen()} onInput={(e) => setDoneWhen(e.currentTarget.value)} placeholder={"Jobs run on the devbox through ssh\nLogs stream back within 1 s"} />
-              </label>
-            }>
-              <ul class="checks-preview">
-                <For each={task()?.doneWhen ?? []} fallback={<li class="muted">No “## Done when” section on this card: only verify.md is checked.</li>}>
-                  {(c) => <li><span aria-hidden="true">☐</span>{c}</li>}
-                </For>
-              </ul>
-            </Show>
-          </Show>
-          <div class="row wrap">
-            <label class="field inline">
+          </p>
+          <div class="dp-grid">
+            <label class="field">
               <span class="field-label">Max iterations</span>
-              <input type="number" min="1" max="50" class="num-input" value={maxIters()} onInput={(e) => { setIterTouched(true); setIters(Math.max(1, Number(e.currentTarget.value) || 1)); }} />
+              <input type="number" min="1" max="50" class="mono" value={maxIters()} onInput={(e) => { setIterTouched(true); setIters(Math.max(1, Number(e.currentTarget.value) || 1)); }} />
             </label>
-            <label class="field inline">
+            <label class="field">
               <span class="field-label">Stop at</span>
-              <input type="text" inputmode="decimal" class="num-input" placeholder="$ none" value={budget()} onInput={(e) => setBudget(e.currentTarget.value)} />
+              <input type="text" inputmode="decimal" class="mono" placeholder="$ none" value={budget()} onInput={(e) => setBudget(e.currentTarget.value)} />
             </label>
           </div>
-        </fieldset>
+        </div>
 
-        <section class="box preflight" aria-labelledby="pre-h">
+        <section class="dp-sec" aria-labelledby="dp-keys">
           <div class="row">
-            <h3 id="pre-h">Secret preflight</h3>
-            <span class="muted small">read from the task, steps and project{settings()?.preflight === "agent" ? ", plus a read-only agent pass" : ""}</span>
-            <span class="grow" />
-            <Show when={taskSlug()} fallback={<button type="button" class="btn sm" disabled={!what().trim()} onClick={() => void checkSecrets()}>Check secrets</button>}>
-              <button type="button" class="icon-btn sm" aria-label="Check again" title="Check again" disabled={preBusy()} onClick={() => void preflight(taskSlug()!)}><Icon name="refresh" class={preBusy() ? "spin" : ""} /></button>
+            <span class="label grow" id="dp-keys">Keys · preflight</span>
+            <Show when={taskSlug()} fallback={<button type="button" class="btn sm" disabled={!what().trim()} onClick={() => void checkSecrets()}>Check keys</button>}>
+              <button type="button" class="icon-btn xs" aria-label="Check keys again" title="Check keys again" disabled={preBusy()} onClick={() => void preflight(taskSlug()!)}><Icon name="sync" size={14} /></button>
             </Show>
           </div>
-          <Show when={preErr()}><p class="attn-text small">{preErr()}</p></Show>
-          <Show when={pre()} fallback={<Show when={taskSlug() && preBusy()}><span class="skel" style={{ width: "60%" }} /></Show>}>
-            <For each={pre()!.secrets} fallback={<p class="muted small">No secrets declared.</p>} keyed={(s) => s.name}>
-              {(s) => <SecretRow project={props.project} name={s().name} why={s().why} status={s().status} vault={vault()} onGranted={() => { void api.secrets().then(setVault, () => {}); if (taskSlug()) void preflight(taskSlug()!); }} />}
-            </For>
-            <Show when={pre()!.note}><p class="muted small">{pre()!.note}</p></Show>
+          <Show when={pre()?.secrets.length}>
+            <div class="dp-chips">
+              <For each={pre()!.secrets} keyed={(s) => s.name}>
+                {(s) => (
+                  <Show when={s().status !== "granted"} fallback={
+                    <span class="chip dp-chip" title={s().why}><span class="t-lime" aria-hidden="true">✓</span>{s().name}</span>
+                  }>
+                    <button type="button" class="chip ember dp-chip" title={s().why} aria-expanded={granting() === s().name ? "true" : "false"}
+                      onClick={() => setGranting(granting() === s().name ? null : s().name)}>+ grant {s().name}</button>
+                  </Show>
+                )}
+              </For>
+            </div>
           </Show>
+          <Show when={grantItem()}>
+            <GrantRow project={props.project} name={grantItem()!.name} why={grantItem()!.why} status={grantItem()!.status as "missing" | "ungranted"} vault={vault()}
+              onGranted={() => { setGranting(null); refreshVault(); }} />
+          </Show>
+          <p class="meta" aria-live="polite">{preNote()}<Show when={pre()?.note}> · {pre()!.note}</Show>{settings()?.preflight === "agent" ? " · plus a read-only agent pass" : ""}</p>
+          <Show when={preErr()}><p class="small t-rose">{preErr()}</p></Show>
         </section>
 
-        <Show when={err()}><p class="attn-text" role="alert">{err()}</p></Show>
+        <Show when={err()}><p class="small t-rose" role="alert">{err()}</p></Show>
       </form>
     </Modal>
   );
 }
 
-function SecretRow(props: { project: Project; name: string; why: string; status: "granted" | "missing" | "ungranted"; vault: SecretMeta[]; onGranted: () => void }) {
+function GrantRow(props: { project: Project; name: string; why: string; status: "missing" | "ungranted"; vault: SecretMeta[]; onGranted: () => void }) {
   const toasts = useToasts();
-  const [openRow, setOpenRow] = createSignal(false);
   const [value, setValue] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const meta = () => props.vault.find((v) => v.name === props.name);
-  const scope = () => { const g = meta()?.grants ?? []; return g.includes("*") ? "all projects" : g.join(", "); };
 
   async function grant() {
     setBusy(true);
@@ -319,7 +357,6 @@ function SecretRow(props: { project: Project; name: string; why: string; status:
       if (m) await api.patchSecret(props.name, { grants, ...(value() ? { value: value() } : {}) });
       else await api.addSecret({ name: props.name, value: value(), grants });
       setValue("");
-      setOpenRow(false);
       toasts.show(`${props.name} granted to ${props.project.name}`);
       props.onGranted();
     } catch (e) {
@@ -331,33 +368,18 @@ function SecretRow(props: { project: Project; name: string; why: string; status:
 
   const needsValue = () => props.status === "missing" && !meta()?.hasValue;
   return (
-    <div class="secret-row">
-      <div class="row">
-        <span class={["dot", props.status === "granted" ? "ok" : "warn"]} aria-hidden="true" />
-        <span class="mono">{props.name}</span>
-        <span class="muted small ellipsis">{props.why}</span>
-        <span class="grow" />
-        <Show when={props.status === "granted"} fallback={
-          <button type="button" class="btn sm warn" aria-expanded={openRow() ? "true" : "false"} onClick={() => setOpenRow(!openRow())}>
-            {props.status === "ungranted" ? "Grant" : "Add and grant"}
-          </button>
-        }>
-          <span class="ok-text small">{scope() || "granted"}</span>
+    <div class="dp-grant" role="group" aria-label={`Grant ${props.name}`}>
+      <span class="meta">{props.why}</span>
+      <div class="row wrap">
+        <Show when={props.status === "missing"} fallback={<span class="small quiet grow">Stored already, not granted to {props.project.name}.</span>}>
+          <label class="grow dp-grant-in">
+            <span class="sr-only">Value for {props.name}</span>
+            <input type="password" class="input mono" autocomplete="off" spellcheck={false} placeholder={meta()?.hasValue ? "Keep the stored value" : "Paste the value"} value={value()}
+              onInput={(e) => setValue(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!needsValue() || value()) void grant(); } }} />
+          </label>
         </Show>
+        <button type="button" class="btn approve" disabled={busy() || (needsValue() && !value())} onClick={() => void grant()}>{busy() ? "Granting…" : `Grant · ${props.project.name}`}</button>
       </div>
-      <Show when={openRow()}>
-        <div class="row grant-inline" role="group" aria-label={`Grant ${props.name}`}>
-          <Show when={needsValue() || props.status === "missing"}>
-            <label class="grow">
-              <span class="sr-only">Value for {props.name}</span>
-              <input type="password" autocomplete="off" spellcheck={false} placeholder={meta()?.hasValue ? "Keep the stored value" : "Paste the value"} value={value()}
-                onInput={(e) => setValue(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!needsValue() || value()) void grant(); } }} />
-            </label>
-          </Show>
-          <Show when={props.status === "ungranted"}><span class="muted small grow">Stored already, not granted to {props.project.name}.</span></Show>
-          <button type="button" class="btn sm warn" disabled={busy() || (needsValue() && !value())} onClick={() => void grant()}>{busy() ? "Granting…" : `Grant to ${props.project.name}`}</button>
-        </div>
-      </Show>
     </div>
   );
 }

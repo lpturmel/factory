@@ -1,13 +1,14 @@
-// Usage limits per harness (window bars coloured by threshold, reset times) and tokens by project.
+// Usage: one panel per harness with a ring per limit window (ember at 80%+), then tokens by project.
 import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
-import type { HarnessId } from "../shared/model.ts";
 import { HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
-import { pctTone, resetLabel, tokens } from "../data/format.ts";
+import { harnessKey, resetLabel, tokens } from "../data/format.ts";
+import { meterTone } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Ago, HarnessDot, PageHeader, Skeleton } from "../components/ui.tsx";
+import { Ago, PageHead, Ring, Skeleton } from "../components/ui.tsx";
+import "../styles/usage.css";
 
 export default function Usage() {
   const live = useLive();
@@ -21,84 +22,66 @@ export default function Usage() {
     try { await api.refreshUsage(); live.refreshUsage(); } catch (e) { toasts.error(`Couldn't refresh: ${errorText(e)}`); } finally { setBusy(false); }
   }
 
-  const hot = createMemo(() => (report()?.harnesses ?? []).flatMap((h) => h.windows.filter((w) => (w.usedPercent ?? 0) >= 85).map((w) => ({ h, w }))));
   const fetched = () => (report()?.harnesses ?? []).reduce<string | null>((m, h) => (!m || h.fetched_at > m ? h.fetched_at : m), null);
   const rows = createMemo(() => {
     const list = report()?.byProject ?? [];
     const total = (r: (typeof list)[number]) => HARNESS_IDS.reduce((s, id) => s + (r.tokens[id] ?? 0), 0);
     const max = Math.max(1, ...list.map(total));
-    return list.map((r) => ({ ...r, total: total(r), share: HARNESS_IDS.map((id) => ({ id, pct: ((r.tokens[id] ?? 0) / max) * 100 })) })).sort((a, b) => b.total - a.total);
+    return list.map((r) => ({ ...r, total: total(r), pct: (total(r) / max) * 100 })).sort((a, b) => b.total - a.total);
   });
+  const top = () => rows()[0]?.project;
 
   return (
-    <div class="page">
-      <PageHeader title="Usage limits" sub={<span>Read from each harness's own usage report<Show when={fetched()}> · refreshed <Ago t={fetched()} suffix=" ago" /></Show></span>}>
-        <button type="button" class="btn" disabled={busy()} onClick={() => void refresh()}><Icon name="refresh" size={15} class={busy() ? "spin" : ""} />Refresh</button>
-      </PageHeader>
+    <div class="page usage-page">
+      <PageHead title="Usage" eyebrow={<>each harness's own usage report<Show when={fetched()}> · refreshed <Ago t={fetched()} suffix=" ago" /></Show></>}>
+        <button type="button" class="icon-btn" aria-label="Refresh usage" title="Refresh usage" disabled={busy()} onClick={() => void refresh()}><Icon name="sync" /></button>
+      </PageHead>
       <Show when={report()} fallback={<Skeleton lines={5} label="Loading usage" />}>
-        <For each={hot()} keyed={(x) => x.h.harness + x.w.label}>
-          {(x) => (
-            <div class="note attn" role="status">
-              <strong>{x().h.label} is at {Math.round(x().w.usedPercent ?? 0)}% of its {x().w.label.toLowerCase()}.</strong>
-              <span class="muted">{resetLabel(x().w.resetsAt, live.now()) ? `It ${resetLabel(x().w.resetsAt, live.now())}.` : ""} Dispatches that default to it may stall until then.</span>
-            </div>
-          )}
-        </For>
         <div class="usage-grid">
           <For each={report()!.harnesses} keyed={(h) => h.harness}>
             {(h) => (
-              <section class="panel usage-card-lg" aria-labelledby={`u-${h().harness}`}>
-                <div class="row">
-                  <HarnessDot harness={h().harness} />
+              <section class="panel usage-card" aria-labelledby={`u-${h().harness}`}>
+                <div class="usage-card-head">
                   <h2 id={`u-${h().harness}`}>{h().label}</h2>
-                  <span class="grow" />
-                  <span class="muted small">{h().plan ?? ""}</span>
+                  <span class="meta">{[h().plan, harnessKey(h().harness)].filter(Boolean).join(" · ")}</span>
                 </div>
-                <Show when={h().available} fallback={<p class="muted small">{h().reason ?? "Not available"}</p>}>
-                  <For each={h().windows} fallback={<p class="muted small">No limits reported.</p>} keyed={(w) => w.label}>
-                    {(w) => (
-                      <div class="window">
-                        <div class="row baseline"><span class="grow">{w().label}</span><span class={["big-pct", pctTone(w().usedPercent)]}>{w().usedPercent == null ? "—" : `${Math.round(w().usedPercent!)}%`}</span></div>
-                        <div class="bar" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={w().usedPercent ?? undefined} aria-label={`${h().label} ${w().label}`}>
-                          <span class={["bar-fill", pctTone(w().usedPercent)]} style={{ width: `${Math.min(100, w().usedPercent ?? 0)}%` }} />
-                        </div>
-                        <span class="faint small">{[resetLabel(w().resetsAt, live.now()), w().detail].filter(Boolean).join(" · ") || "no reset time"}</span>
-                      </div>
-                    )}
-                  </For>
+                <Show when={h().available} fallback={<p class="usage-na">{h().reason ?? "Not available"}</p>}>
+                  <div class="usage-windows">
+                    <For each={h().windows} fallback={<p class="usage-na">No limits reported.</p>} keyed={(w) => w.label}>
+                      {(w) => {
+                        const pct = () => w().usedPercent;
+                        const tone = () => (meterTone(pct()) === "ember" ? "ember" : "bone");
+                        const reset = () => [resetLabel(w().resetsAt, live.now()), w().detail].filter(Boolean).join(" · ") || "no reset time";
+                        return (
+                          <div class="usage-window">
+                            <Ring share={(pct() ?? 0) / 100} size={116} stroke={6} soft tone={tone()} label={`${h().label} ${w().label}: ${pct() == null ? "unknown" : `${Math.round(pct()!)}%`} used`}>
+                              <span class={["usage-pct", { "t-ember": tone() === "ember" }]}>{pct() == null ? "—" : Math.round(pct()!)}<Show when={pct() != null}><span class="usage-pct-sign">%</span></Show></span>
+                            </Ring>
+                            <span class="usage-win-label">{w().label}<br />{reset()}</span>
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </div>
                 </Show>
-                <div class="usage-foot"><span><strong>{h().running}</strong> running</span><span><strong>{h().defaultFor}</strong> project{h().defaultFor === 1 ? "" : "s"} default to it</span></div>
+                <div class="usage-foot meta"><span>{h().running} running</span><span>{h().defaultFor} project{h().defaultFor === 1 ? "" : "s"} default to it</span></div>
               </section>
             )}
           </For>
         </div>
 
-        <section class="panel flush" aria-labelledby="proj-h">
-          <div class="panel-head pad"><h2 id="proj-h">By project</h2><span class="muted small">tokens across all harnesses</span></div>
-          <div class="table-scroll">
-            <table class="table">
-              <thead><tr><th scope="col">Project</th><th scope="col">Runs</th><th scope="col" class="w40">Share of tokens</th><th scope="col" class="r">Tokens</th></tr></thead>
-              <tbody>
-                <For each={rows()} fallback={<tr><td colspan={4} class="muted">No runs yet.</td></tr>} keyed={(r) => r.project}>
-                  {(r) => (
-                    <tr>
-                      <td class="strong">{live.project(r().project)?.name ?? r().project}</td>
-                      <td class="num muted">{r().runs}</td>
-                      <td>
-                        <div class="stack-bar" role="img" aria-label={HARNESS_IDS.filter((id) => r().tokens[id]).map((id) => `${HARNESS_LABELS[id]} ${tokens(r().tokens[id])}`).join(", ")}>
-                          <For each={r().share} keyed={(s) => s.id}>{(s) => <span class={["seg-fill", s().id]} style={{ width: `${s().pct}%` }} />}</For>
-                        </div>
-                      </td>
-                      <td class="num r">{tokens(r().total)}</td>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            </table>
-          </div>
-          <div class="legend">
-            <For each={HARNESS_IDS}>{(id: HarnessId) => <span><HarnessDot harness={id} />{HARNESS_LABELS[id]}</span>}</For>
-          </div>
+        <section class="usage-by" aria-labelledby="usage-by-h">
+          <h2 id="usage-by-h" class="label">By project · tokens</h2>
+          <For each={rows()} fallback={<p class="usage-na">No runs yet.</p>} keyed={(r) => r.project}>
+            {(r) => (
+              <div class="usage-by-row" title={HARNESS_IDS.filter((id) => r().tokens[id]).map((id) => `${HARNESS_LABELS[id]} ${tokens(r().tokens[id])}`).join(", ")}>
+                <span class="usage-by-name ellipsis">{live.project(r().project)?.name ?? r().project}</span>
+                <span class="usage-by-bar" role="img" aria-label={`${tokens(r().total)} tokens`}><span class={{ top: r().project === top() }} style={{ width: `${r().pct}%` }} /></span>
+                <span class="usage-by-n">{tokens(r().total)}</span>
+                <span class="usage-by-runs">{r().runs} run{r().runs === 1 ? "" : "s"}</span>
+              </div>
+            )}
+          </For>
         </section>
       </Show>
     </div>

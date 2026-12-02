@@ -1,16 +1,31 @@
-// Inbox: GitHub reviews, comments, issues and CI across projects. List + detail; on a phone the
-// detail replaces the list. Actions: read, done, make a task, send to the card's agent.
+// Inbox: GitHub reviews, comments, issues and CI across projects. Underline filter tabs, a list
+// grouped New / Earlier, and a detail panel; on a phone the detail replaces the list.
+// Actions: read (on open), done, make a task, send to the card's agent.
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
-import type { InboxItem, RunSummary, Task } from "../shared/model.ts";
+import type { InboxItem, InboxKind, RunSummary, Task } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { INBOX_FILTERS, INBOX_KIND, type InboxFilter, inboxMatches, sortInbox } from "../data/inbox.ts";
-import { initials, nameColor, safeUrl } from "../data/format.ts";
+import { INBOX_FILTERS, type InboxFilter, inboxMatches, sortInbox } from "../data/inbox.ts";
+import { ago, initials, safeUrl } from "../data/format.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Ago, Empty, Markdown, PageHeader, Segmented, Skeleton } from "../components/ui.tsx";
+import { Ago, Empty, Markdown, PageHead, Skeleton, Tabs } from "../components/ui.tsx";
+import "../styles/inbox.css";
+
+/** Kind chip: ember when a review asks you for changes, rose for a CI failure, quiet otherwise. */
+const KIND: Record<InboxKind, { label: string; tone?: "ember" | "rose"; verb: string }> = {
+  review: { label: "Review", tone: "ember", verb: "requested changes" },
+  approved: { label: "Approved", verb: "approved" },
+  comment: { label: "Comment", verb: "commented" },
+  issue: { label: "Issue", verb: "opened an issue" },
+  mention: { label: "Mention", verb: "mentioned you" },
+  ci: { label: "CI failed", tone: "rose", verb: "reported" },
+  other: { label: "Notification", verb: "wrote" },
+};
+
+const KindChip = (props: { kind: InboxKind }) => <span class={["tag", KIND[props.kind].tone]}>{KIND[props.kind].label}</span>;
 
 export default function Inbox() {
   const live = useLive();
@@ -26,10 +41,13 @@ export default function Inbox() {
   const items = createMemo(() => sortInbox((live.inbox() ?? []).map((i) => ({ ...i, ...local()[i.id] }))));
   createEffect(() => live.inbox(), () => { setLocal({}); });
   const shown = createMemo(() => items().filter((i) => inboxMatches(i, filter())));
+  const groups = createMemo(() => [
+    { key: "new", label: "New", items: shown().filter((i) => i.unread) },
+    { key: "earlier", label: "Earlier", items: shown().filter((i) => !i.unread) },
+  ].filter((g) => g.items.length));
   const counts = createMemo(() => Object.fromEntries(INBOX_FILTERS.map((f) => [f.key, items().filter((i) => inboxMatches(i, f.key)).length])) as Record<InboxFilter, number>);
   const selected = createMemo(() => items().find((i) => i.id === sel()) ?? null);
-  const projects = () => new Set(items().map((i) => i.repo)).size;
-  const lastSync = () => items().reduce<string | null>((m, i) => (!m || i.updated_at > m ? i.updated_at : m), null);
+  const repos = () => new Set(items().map((i) => i.repo)).size;
 
   const patch = (id: string, p: Partial<InboxItem>) => setLocal((l) => ({ ...l, [id]: { ...l[id], ...p } }));
 
@@ -52,40 +70,42 @@ export default function Inbox() {
   }
 
   return (
-    <div class={["inbox-page", { "has-sel": !!selected() }]}>
-      <PageHeader title="Inbox"
-        sub={<span>GitHub reviews, comments and issues across {projects()} repo{projects() === 1 ? "" : "s"}<Show when={lastSync()}> · latest <Ago t={lastSync()} suffix=" ago" /></Show></span>}>
-        <button type="button" class="btn" disabled={syncing()} onClick={() => void sync()}><Icon name="refresh" size={15} class={syncing() ? "spin" : ""} />{syncing() ? "Syncing…" : "Sync"}</button>
-      </PageHeader>
-      <div class="inbox-filters">
-        <Segmented label="Filter" value={filter()} onChange={(f) => setFilter(f)} options={INBOX_FILTERS.map((f) => ({ ...f, count: f.key === "all" || f.key === "done" ? undefined : counts()[f.key] }))} />
+    <div class={["page", "inbox-page", { "has-sel": !!selected() }]}>
+      <div class="inbox-head">
+        <PageHead title="Inbox" eyebrow={`GitHub reviews, comments and issues · ${repos()} repo${repos() === 1 ? "" : "s"}`}>
+          <button type="button" class="icon-btn" aria-label={syncing() ? "Syncing the inbox" : "Sync the inbox"} title="Sync" disabled={syncing()} onClick={() => void sync()}><Icon name="sync" /></button>
+        </PageHead>
+        <Tabs label="Filter" value={filter()} onChange={(f) => setFilter(f)} options={INBOX_FILTERS.map((f) => ({ ...f, count: f.key === "done" ? undefined : counts()[f.key] }))} />
       </div>
       <div class="inbox-split">
         <Show when={live.inbox()} fallback={<div class="inbox-list"><Skeleton lines={6} label="Loading the inbox" /></div>}>
-          <ul class="inbox-list" aria-label="Notifications">
-            <For each={shown()} fallback={<li class="muted pad">{filter() === "all" ? "Nothing new. Reviews, comments and issues from your repos land here." : "Nothing matches this filter."}</li>} keyed={(i) => i.id}>
-              {(i) => (
-                <li class="inbox-li">
-                  <button type="button" class={["inbox-item", { on: sel() === i().id, unread: i().unread }]} aria-current={sel() === i().id ? "true" : undefined} onClick={() => open(i())}>
-                    <span class="avatar" style={{ background: nameColor(i().author) }} aria-hidden="true">{initials(i().author)}</span>
-                    <span class="inbox-item-text">
-                      <span class="inbox-item-top">
-                        <span class={["tag", INBOX_KIND[i().kind].tone]}>{INBOX_KIND[i().kind].label}</span>
-                        <span class="mono ellipsis">{i().repo.split("/").pop()}</span>
-                        <span class="grow" />
-                        <Ago t={i().updated_at} />
-                      </span>
-                      <span class="inbox-item-title">{i().title}</span>
-                      <span class="inbox-item-ex">{i().author}: {i().excerpt}</span>
-                    </span>
-                    <Show when={i().unread}><span class="unread-dot" role="img" aria-label="unread" /></Show>
-                  </button>
-                </li>
+          <div class="inbox-list">
+            <For each={groups()} fallback={<p class="inbox-none">{filter() === "all" ? "Nothing new. Reviews, comments and issues from your repos land here." : "Nothing matches this filter."}</p>} keyed={(g) => g.key}>
+              {(g) => (
+                <section class="inbox-group" aria-labelledby={`inbox-g-${g().key}`}>
+                  <h2 id={`inbox-g-${g().key}`} class="inbox-group-h">{g().label}</h2>
+                  <ul>
+                    <For each={g().items} keyed={(i) => i.id}>
+                      {(i) => (
+                        <li>
+                          <button type="button" class={["inbox-row", { on: sel() === i().id, unread: i().unread }]} aria-current={sel() === i().id ? "true" : undefined} onClick={() => open(i())}>
+                            <span class="inbox-av" aria-hidden="true">{i().author === "github-actions" ? "CI" : initials(i().author)}</span>
+                            <span class="inbox-row-text">
+                              <span class="inbox-row-top"><span class="inbox-row-title">{i().title}</span><span class="inbox-row-t">{ago(i().updated_at, live.now())}</span></span>
+                              <span class="inbox-row-sub"><KindChip kind={i().kind} /><span class="ellipsis">{i().author} · {i().project ? live.project(i().project!)?.name ?? i().project : i().repo.split("/").pop()}</span></span>
+                            </span>
+                            <span class={["inbox-unread", { on: i().unread }]} role="img" aria-label={i().unread ? "unread" : "read"} />
+                          </button>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </section>
               )}
             </For>
-          </ul>
+          </div>
         </Show>
-        <Show when={selected()} fallback={<div class="inbox-detail empty-detail"><Empty icon="inbox" title="Pick a notification">Its thread and actions show here.</Empty></div>}>
+        <Show when={selected()} fallback={<div class="inbox-detail inbox-detail-empty"><Empty icon="inbox" title="Pick a notification">Its thread and actions show here.</Empty></div>}>
           <Detail item={selected()!} onBack={() => setSel(null)} onPatch={(p) => patch(selected()!.id, p)} />
         </Show>
       </div>
@@ -99,11 +119,12 @@ function Detail(props: { item: InboxItem; onBack: () => void; onPatch: (p: Parti
   const [busy, setBusy] = createSignal<string | null>(null);
   const [project, setProject] = createSignal("");
   const i = () => props.item;
-  const k = () => INBOX_KIND[i().kind];
   const run = () => (i().run ? live.runs()?.find((r) => r.id === i().run) : undefined);
   const canSend = () => !!i().run && (!run() || ACTIVE_RUN_STATES.includes(run()!.state));
   const url = () => safeUrl(i().url);
   const projectName = (slug: string | null) => (slug ? live.project(slug)?.name ?? slug : null);
+  const cardHref = () => href(i().run ? `/p/${encodeURIComponent(i().project!)}/runs/${encodeURIComponent(i().run!)}` : `/p/${encodeURIComponent(i().project!)}`);
+  const thread = () => (i().thread.length ? i().thread : [{ author: i().author, what: KIND[i().kind].verb, at: i().updated_at, file: null, text: i().body }]);
 
   async function act(what: "done" | "task" | "send") {
     setBusy(what);
@@ -132,50 +153,53 @@ function Detail(props: { item: InboxItem; onBack: () => void; onPatch: (p: Parti
   }
 
   return (
-    <section class="inbox-detail" aria-labelledby="inbox-detail-title">
-      <button type="button" class="btn sm ghost back-btn" onClick={() => props.onBack()}><Icon name="back" size={14} />All notifications</button>
-      <div class="row wrap muted small">
-        <span class={["tag", k().tone, "big"]}>{k().label}</span>
-        <span class="mono">{i().repo} {i().ref}</span>
-        <Show when={i().task && i().project} fallback={<Show when={i().project}><span>· {projectName(i().project)}</span></Show>}>
-          <span>· linked to card</span>
-          <a href={href(i().run ? `/p/${encodeURIComponent(i().project!)}/runs/${encodeURIComponent(i().run!)}` : `/p/${encodeURIComponent(i().project!)}`)}>{run()?.title ?? i().task}</a>
-        </Show>
+    <article class="inbox-detail" aria-labelledby="inbox-detail-title">
+      <button type="button" class="btn text sm inbox-back" onClick={() => props.onBack()}><Icon name="back" size={14} />All notifications</button>
+      <div class="inbox-detail-head">
+        <span class="inbox-detail-ref"><KindChip kind={i().kind} /><span class="mono ellipsis">{i().repo} · {i().ref}</span></span>
+        <h2 id="inbox-detail-title" tabindex="-1">{i().title}</h2>
       </div>
-      <h2 id="inbox-detail-title" tabindex="-1">{i().title}</h2>
-      <div class="thread">
-        <For each={i().thread.length ? i().thread : [{ author: i().author, what: "wrote", at: i().updated_at, file: null, text: i().body }]} keyed={false}>
-          {(m) => (
-            <article class="msg">
-              <div class="row small muted"><strong class="hi">{m().author}</strong><span>{m().what}</span><span class="grow" /><Ago t={m().at} /></div>
-              <Show when={m().file}><span class="mono faint small">{m().file}</span></Show>
-              <Markdown text={m().text} class="msg-body" />
-            </article>
-          )}
-        </For>
-      </div>
-      <div class="row wrap">
+      <For each={thread()} keyed={false}>
+        {(m) => (
+          <div class="inbox-msg">
+            <span class="inbox-av" aria-hidden="true">{m().author === "github-actions" ? "CI" : initials(m().author)}</span>
+            <div class="inbox-msg-body">
+              <span class="inbox-msg-who"><strong>{m().author}</strong> {m().what} · <Ago t={m().at} suffix=" ago" /></span>
+              <Show when={m().file}><span class="meta">{m().file}</span></Show>
+              <Markdown text={m().text} class="inbox-text" />
+            </div>
+          </div>
+        )}
+      </For>
+      <Show when={i().task && i().project}>
+        <a class="inbox-card" href={cardHref()}>
+          <Icon name="board" class="ash" />
+          <span class="inbox-card-text"><span class="small quiet">Linked card</span><span class="ellipsis">{run()?.title ?? i().task}</span></span>
+          <span class="small quiet">Open →</span>
+        </a>
+      </Show>
+      <div class="inbox-actions">
         <Show when={canSend()}>
-          <button type="button" class="btn primary" disabled={!!busy()} onClick={() => void act("send")}><Icon name="send" size={15} />{busy() === "send" ? "Sending…" : "Send to the card's agent"}</button>
+          <button type="button" class="btn primary lg" disabled={!!busy()} onClick={() => void act("send")}><Icon name="send" size={14} />{busy() === "send" ? "Sending…" : "Send to the agent"}</button>
         </Show>
         <Show when={!i().task}>
           <Show when={!i().project}>
-            <label class="field inline">
-              <span class="sr-only">Project for the new task</span>
+            <label class="field inbox-pick">
+              <span class="sr-only">Project for the new card</span>
               <select value={project()} onChange={(e) => setProject(e.currentTarget.value)}>
                 <option value="">Pick a project…</option>
                 <For each={live.state()?.projects ?? []}>{(p) => <option value={p.slug} selected={project() === p.slug}>{p.name}</option>}</For>
               </select>
             </label>
           </Show>
-          <button type="button" class={["btn", canSend() ? "" : "primary"]} disabled={!!busy() || (!i().project && !project())} onClick={() => void act("task")}><Icon name="plus" size={15} />{busy() === "task" ? "Adding…" : "Make a new task"}</button>
+          <button type="button" class={["btn", "lg", { primary: !canSend() }]} disabled={!!busy() || (!i().project && !project())} onClick={() => void act("task")}><Icon name="plus" size={13} />{busy() === "task" ? "Adding…" : "Make a card"}</button>
         </Show>
-        <Show when={url()}><a class="btn" href={url()!} target="_blank" rel="noreferrer"><Icon name="github" size={15} />Open on GitHub</a></Show>
-        <Show when={!i().done}><button type="button" class="btn ghost" disabled={!!busy()} onClick={() => void act("done")}><Icon name="check" size={15} />Mark done</button></Show>
+        <Show when={url()}><a class="btn lg" href={url()!} target="_blank" rel="noreferrer">View on GitHub ↗</a></Show>
+        <Show when={!i().done}><button type="button" class="btn text lg" disabled={!!busy()} onClick={() => void act("done")}>Mark as done</button></Show>
       </div>
       <Show when={canSend()}>
-        <p class="faint small">“Send to the card's agent” writes the thread into the run as a <span class="mono">feedback-N.md</span> file and resumes it with the same runner.</p>
+        <p class="hint">“Send to the agent” writes the thread into the run as a <span class="mono">feedback-N.md</span> file and resumes it with the same runner.</p>
       </Show>
-    </section>
+    </article>
   );
 }

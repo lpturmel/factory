@@ -129,12 +129,11 @@ export function splitWhat(text: string): { title: string; body: string } {
 /** Initials for an avatar: "mira-k" → "MI". */
 export const initials = (who: string): string => who.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?";
 
-/** A stable hue-ish colour for a name, from a fixed palette. */
+/** A stable project swatch for a name: one of six quiet ground tones (CSS variables --sw-0..5), never a signal colour. */
 export function nameColor(name: string): string {
-  const palette = ["#52c7ff", "#3ddc97", "#b69cff", "#ffb547", "#ff8f8f", "#e08a64", "#8fd8ff", "#9aa3b5"];
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return palette[h % palette.length];
+  return `var(--sw-${h % 6})`;
 }
 
 /** Only http(s) URLs are ever put in an href from data. */
@@ -152,3 +151,10 @@ export function clip(text: string, max: number): string {
   const cut = s.charAt(max - 1) === " " ? room : sp > max * 0.5 ? room.slice(0, sp) : room;
   return `${cut.replace(/[\s,;:.\-–—]+$/, "")}…`;
 }
+
+/** Two-letter harness key used in meta lines and tiles: CC, CX, AG. */
+export const HARNESS_KEYS: Record<HarnessId, string> = { "claude-code": "CC", codex: "CX", antigravity: "AG" };
+export const harnessKey = (h: HarnessId | null | undefined): string => (h ? HARNESS_KEYS[h] ?? h.slice(0, 2).toUpperCase() : "—");
+
+/** Mono runner line: "CC · opus · high"; the default model is left out: "CX · high". */
+export const runnerMeta = (r: Runner): string => (r.model === "default" ? `${harnessKey(r.harness)} · ${r.effort}` : `${harnessKey(r.harness)} · ${r.model} · ${r.effort}`);

@@ -1,16 +1,18 @@
-// Add a project: host + folder, what inspection found, merge and default runner, and the files
-// onboarding writes into the repo (only a .factory/ folder of markdown).
+// Add a project: where (host + folder), check (what inspection found), write (the .factory/ folder of
+// markdown onboarding puts in the repo), with merge, backlog source and the default runner.
+import "../styles/onboard.css";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import type { BacklogSource, Effort, HarnessId, InspectResult, ProjectSettings } from "../shared/model.ts";
-import { DEFAULT_BACKLOG_LABEL, EFFORTS, HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
+import { DEFAULT_BACKLOG_LABEL, EFFORTS, HARNESS_IDS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { canSubmit, isCurrent, type Inspected } from "../data/onboard.ts";
+import { harnessKey } from "../data/format.ts";
 import { href } from "../data/mode.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { PageHeader } from "../components/ui.tsx";
+import { ErrorNote, PageHead } from "../components/ui.tsx";
 
 const DEFAULT_WRITES = [".factory/project.md", ".factory/verify.md", ".factory/checks.md", ".factory/steps/", ".factory/backlog/"];
 const NOTES: Record<string, string> = {
@@ -32,6 +34,23 @@ export function fileTree(paths: string[]): { name: string; depth: number; dir: b
   }
   return [...rows.values()];
 }
+
+/** Tree rows with box-drawing prefixes: "├─ ", "│  └─ ". */
+function treeLines(rows: ReturnType<typeof fileTree>): { prefix: string; name: string; note: string }[] {
+  return rows.map((r, i) => {
+    if (r.depth === 0) return { prefix: "", name: r.name, note: r.note };
+    const lastAt = (d: number, from: number) => { for (let j = from + 1; j < rows.length; j++) { if (rows[j].depth < d) return true; if (rows[j].depth === d) return false; } return true; };
+    let prefix = "";
+    for (let d = 1; d < r.depth; d++) {
+      let k = i; while (k >= 0 && rows[k].depth !== d) k--;
+      prefix += k >= 0 && !lastAt(d, k) ? "│  " : "   ";
+    }
+    prefix += lastAt(r.depth, i) ? "└─ " : "├─ ";
+    return { prefix, name: r.name, note: r.note };
+  });
+}
+
+type Found = { g: "✓" | "+" | "✕"; tone: "lime" | "quiet" | "rose"; v: string; k: string };
 
 export default function Onboard() {
   const live = useLive();
@@ -64,8 +83,14 @@ export default function Onboard() {
   const models = () => harnesses().find((x) => x.id === h())?.models ?? ["default"];
   const efforts = () => harnesses().find((x) => x.id === h())?.efforts ?? EFFORTS;
   const chosenModel = () => (models().includes(model()) ? model() : models()[0] ?? "default");
-  const tree = createMemo(() => fileTree(ins()?.willWrite.length ? ins()!.willWrite : DEFAULT_WRITES));
+  const tree = createMemo(() => treeLines(fileTree(ins()?.willWrite.length ? ins()!.willWrite : DEFAULT_WRITES)));
   const ready = () => canSubmit(inspected(), host(), path());
+  const current = () => isCurrent(inspected(), host(), path());
+  const blocked = () => current() && inspected()!.result.problems.length > 0;
+
+  // where → check → write: the progress strip follows the form.
+  const stage = (): 0 | 1 | 2 => (busy() || ready() ? 2 : current() || inspecting() ? 1 : 0);
+  const segTone = (i: number) => (i < stage() ? "done" : i === stage() ? (i === 1 && blocked() ? "fail" : "now") : "todo");
 
   let seq = 0;
   async function inspect(raw?: string) {
@@ -113,156 +138,157 @@ export default function Onboard() {
     }
   }
 
-  const found = () => {
+  const found = (): Found[] => {
     const r = ins();
     if (!r) return [];
-    const out: { ok: boolean; text: string }[] = [];
-    out.push(r.exists ? { ok: true, text: `folder found on ${hosts().find((x) => x.name === r.host)?.label ?? r.host}` } : { ok: false, text: "folder not found" });
-    if (r.exists) out.push(r.isGitRepo ? { ok: true, text: `git repo${r.defaultBranch ? `, default branch ${r.defaultBranch}` : ""}${r.repo ? `, remote github.com/${r.repo}` : ", no GitHub remote"}` } : { ok: false, text: "not a git repo" });
-    if (r.suggestedChecks.length) out.push({ ok: true, text: `found check commands: ${r.suggestedChecks.join(", ")}` });
+    const out: Found[] = [];
+    const where = hosts().find((x) => x.name === r.host)?.label ?? r.host;
+    if (!r.exists) return [{ g: "✕", tone: "rose", v: "folder not found", k: `on ${where}` }];
+    out.push(r.isGitRepo ? { g: "✓", tone: "lime", v: "git repo", k: r.defaultBranch ? `branch ${r.defaultBranch}` : "no default branch" } : { g: "✕", tone: "rose", v: "not a git repo", k: where });
+    if (r.isGitRepo) out.push(r.repo ? { g: "✓", tone: "lime", v: r.repo, k: "github remote" } : { g: "+", tone: "quiet", v: "no GitHub remote", k: "local merges only" });
     const hs = HARNESS_IDS.filter((x) => r.harnesses[x] !== undefined);
     if (hs.length) {
-      const yes = hs.filter((x) => r.harnesses[x]).map((x) => HARNESS_LABELS[x]);
-      const no = hs.filter((x) => !r.harnesses[x]).map((x) => HARNESS_LABELS[x]);
-      out.push({ ok: yes.length > 0, text: `${yes.length ? `${yes.join(", ")} on PATH` : "no harness found"}${no.length ? ` · ${no.join(", ")} not found on this host` : ""}` });
+      const yes = hs.filter((x) => r.harnesses[x]);
+      out.push(yes.length ? { g: "✓", tone: "lime", v: yes.map(harnessKey).join(" · "), k: "harnesses" } : { g: "✕", tone: "rose", v: "no harness", k: "on this host" });
     }
-    if (r.hasFactoryFolder) out.push({ ok: true, text: "already has a .factory/ folder: existing files are kept" });
+    if (r.suggestedChecks.length) out.push({ g: "✓", tone: "lime", v: r.suggestedChecks.join(", "), k: "checks found" });
+    out.push(r.hasFactoryFolder ? { g: "✓", tone: "lime", v: ".factory/", k: "kept as is" } : { g: "+", tone: "quiet", v: "no .factory/", k: "will create" });
     return out;
   };
 
-  return (
-    <div class="page">
-      <PageHeader title="Add a project" sub={<span>The factory's skills and agents stay in the factory. The project only gets a <span class="mono">.factory/</span> folder of markdown.</span>} />
-      <div class="onboard-grid">
-        <form class="stack" onSubmit={submit}>
-          <fieldset class="box card-box">
-            <legend>1 · Where it lives</legend>
-            <div class="host-pick" role="radiogroup" aria-label="Host">
-              <For each={hosts()}>
-                {(x) => (
-                  <button type="button" role="radio" aria-checked={host() === x.name ? "true" : "false"} class={["kind-opt", { on: host() === x.name }]} onClick={() => { setHost(x.name); setInspected(null); }}>
-                    <span class="kind-opt-t"><span class={["dot", x.status === "ok" ? "ok" : x.status === "unreachable" ? "attn" : "mute"]} aria-hidden="true" />{x.kind === "local" ? (x.label ?? "This Mac") : `${x.label ?? x.name} · ssh`}</span>
-                    <span class="kind-opt-d">{x.kind === "local" ? "a local folder" : "harnesses run there"}</span>
-                  </button>
-                )}
-              </For>
-              <button type="button" class="kind-opt dashed" aria-expanded={addingHost() ? "true" : "false"} onClick={() => setAddingHost(!addingHost())}>
-                <span class="kind-opt-t"><Icon name="plus" size={14} />Add a host</span>
-                <span class="kind-opt-d">ssh target + runner check</span>
-              </button>
-            </div>
-            <Show when={addingHost()}><AddHost onAdded={(n) => { setHost(n); setAddingHost(false); setInspected(null); }} /></Show>
-            <label class="field">
-              <span class="field-label">Folder</span>
-              <span class="row">
-                <input type="text" class="mono grow" placeholder="~/dev/api-server" value={path()} spellcheck={false} autocomplete="off"
-                  onInput={(e) => setPath(e.currentTarget.value)} onChange={(e) => void inspect(e.currentTarget.value)} />
-                <button type="button" class="btn" disabled={!path().trim() || inspecting()} onClick={() => void inspect()}>{inspecting() ? "Inspecting…" : "Inspect"}</button>
-              </span>
-            </label>
-            <Show when={inspectErr()}><p class="attn-text small" role="alert">{inspectErr()}</p></Show>
-            <Show when={ins()}>
-              <ul class="found" aria-live="polite">
-                <For each={found()}>{(f) => <li><span class={f.ok ? "ok-text" : "attn-text"} aria-hidden="true">{f.ok ? "✓" : "✕"}</span>{f.text}</li>}</For>
-                <For each={ins()!.problems}>{(pr) => <li class="attn-text"><Icon name="alert" size={14} />{pr}</li>}</For>
-              </ul>
-            </Show>
-            <label class="field">
-              <span class="field-label">Name</span>
-              <input type="text" value={name()} placeholder={ins()?.suggestedName ?? "api-server"} onInput={(e) => setName(e.currentTarget.value)} />
-            </label>
-          </fieldset>
+  const addLabel = () => (busy() ? "Adding…" : `Add ${name().trim() || ins()?.suggestedName || "project"}`);
 
-          <fieldset class="box card-box">
-            <legend>2 · Backlog and merge</legend>
-            <div class="grid2">
-              <label class="field">
-                <span class="field-label">Merge</span>
-                <select value={merge()} onChange={(e) => setMerge(e.currentTarget.value as ProjectSettings["merge"])}>
-                  <option value="pr">Pull request, I approve</option>
-                  <option value="pr-auto">Pull request, auto-merge when green</option>
-                  <option value="pr-merge">Pull request, merged by the factory when the run passes</option>
-                  <option value="local">Local fast-forward</option>
-                </select>
-              </label>
-              <label class="field">
-                <span class="field-label">Base branch</span>
-                <input type="text" class="mono" value={base()} placeholder={ins()?.defaultBranch ?? "main"} onInput={(e) => setBase(e.currentTarget.value)} />
-              </label>
-            </div>
-            <div class="field">
-              <span class="field-label" id="backlog-h">Backlog</span>
-              <div class="host-pick" role="radiogroup" aria-labelledby="backlog-h">
-                <button type="button" role="radio" aria-checked={chosenBacklog() === "local" ? "true" : "false"} class={["kind-opt", { on: chosenBacklog() === "local" }]} onClick={() => setBacklog("local")}>
-                  <span class="kind-opt-t"><Icon name="file" size={14} />Local files</span>
-                  <span class="kind-opt-d">one markdown file per card</span>
+  return (
+    <div class="page ob">
+      <PageHead title="Add project" />
+
+      <ol class="ob-steps" aria-label="Progress">
+        <For each={["where", "check", "write"]}>
+          {(s, i) => <li class={["ob-stepseg", segTone(i())]} aria-current={i() === stage() ? "step" : undefined}><span class="ob-bar" />{s}</li>}
+        </For>
+      </ol>
+
+      <form class="ob-form" onSubmit={submit}>
+        <div class="ob-where">
+          <div class="seg-ctl lg" role="group" aria-label="Host">
+            <For each={hosts()}>
+              {(x) => (
+                <button type="button" aria-pressed={host() === x.name ? "true" : "false"} title={x.status === "unreachable" ? "unreachable" : x.kind === "ssh" ? `ssh ${x.ssh ?? ""}` : undefined}
+                  onClick={() => { setHost(x.name); setInspected(null); }}>
+                  <Show when={x.status === "unreachable"}><span class="dot rose" aria-hidden="true" /></Show>
+                  {x.kind === "local" ? (x.label ?? "this Mac") : (x.label ?? x.name)}
                 </button>
-                <button type="button" role="radio" aria-checked={chosenBacklog() === "github" ? "true" : "false"} class={["kind-opt", { on: chosenBacklog() === "github" }]}
-                  disabled={!canGithub()} title={canGithub() ? undefined : "This repo has no GitHub remote"} onClick={() => setBacklog("github")}>
-                  <span class="kind-opt-t"><Icon name="github" size={14} />GitHub issues</span>
-                  <span class="kind-opt-d">{canGithub() ? (ins()?.repo ? `issues of ${ins()!.repo}, synced every minute` : "synced every minute") : "needs a GitHub remote"}</span>
-                </button>
-              </div>
-            </div>
+              )}
+            </For>
+            <button type="button" aria-label="Add a host" aria-expanded={addingHost() ? "true" : "false"} onClick={() => setAddingHost(!addingHost())}><Icon name="plus" size={13} /></button>
+          </div>
+          <label class="field ob-folder">
+            <span class="field-label">Folder</span>
+            <span class="row">
+              <input type="text" class="mono grow ob-path" placeholder="~/code/notes-app" value={path()} spellcheck={false} autocomplete="off"
+                onInput={(e) => setPath(e.currentTarget.value)} onChange={(e) => void inspect(e.currentTarget.value)} />
+              <button type="button" class="btn" disabled={!path().trim() || inspecting()} onClick={() => void inspect()}>{inspecting() ? "Checking…" : "Check"}</button>
+            </span>
+          </label>
+        </div>
+        <Show when={addingHost()}><AddHost onAdded={(n) => { setHost(n); setAddingHost(false); setInspected(null); }} /></Show>
+        <Show when={inspectErr()}><ErrorNote error={inspectErr()!} /></Show>
+
+        <Show when={ins()}>
+          <section class="ob-found" aria-label="What we found" aria-live="polite">
+            <For each={found()}>
+              {(f) => (
+                <div class="ob-tile">
+                  <span class={["ob-g", f.tone === "lime" ? "t-lime" : f.tone === "rose" ? "t-rose" : "quiet"]} aria-hidden="true">{f.g}</span>
+                  <span class="ob-tv"><span class="ob-v">{f.v}</span><span class="meta">{f.k}</span></span>
+                </div>
+              )}
+            </For>
+          </section>
+          <For each={ins()!.problems}>{(pr) => <ErrorNote error={pr} />}</For>
+        </Show>
+
+        <div class="ob-grid">
+          <label class="field">
+            <span class="field-label">Name</span>
+            <input type="text" value={name()} placeholder={ins()?.suggestedName ?? "notes-app"} onInput={(e) => setName(e.currentTarget.value)} />
+          </label>
+          <label class="field">
+            <span class="field-label">Merge</span>
+            <select value={merge()} onChange={(e) => setMerge(e.currentTarget.value as ProjectSettings["merge"])}>
+              <option value="pr">Pull request, I approve</option>
+              <option value="pr-auto">Pull request, auto-merge when green</option>
+              <option value="pr-merge">Pull request, merged by the factory when the run passes</option>
+              <option value="local">Local fast-forward</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Base branch</span>
+            <input type="text" class="mono" value={base()} placeholder={ins()?.defaultBranch ?? "main"} onInput={(e) => setBase(e.currentTarget.value)} />
+          </label>
+        </div>
+
+        <div class="ob-two">
+          <fieldset class="ob-src">
+            <legend class="label">Cards come from</legend>
+            <label class={["ob-radio", { on: chosenBacklog() === "local" }]}>
+              <input type="radio" name="ob-src" checked={chosenBacklog() === "local"} onChange={() => setBacklog("local")} />
+              <span class="grow">Markdown files</span><span class="meta">backlog/*.md</span>
+            </label>
+            <label class={["ob-radio", { on: chosenBacklog() === "github", off: !canGithub() }]} title={canGithub() ? undefined : "This repo has no GitHub remote"}>
+              <input type="radio" name="ob-src" checked={chosenBacklog() === "github"} disabled={!canGithub()} onChange={() => setBacklog("github")} />
+              <span class="grow">GitHub issues</span><span class="meta">{canGithub() ? `label: ${label().trim() || DEFAULT_BACKLOG_LABEL}` : "needs a GitHub remote"}</span>
+            </label>
             <Show when={chosenBacklog() === "github"} fallback={
-              <p class="muted small">Cards live in <span class="mono">.factory/backlog/</span>. GitHub issues can still come in through the Inbox (“Make a task”).</p>
+              <p class="hint">Cards live in <span class="mono">.factory/backlog/</span>. GitHub issues can still come in through the Inbox (“Make a card”).</p>
             }>
               <label class="field">
                 <span class="field-label">Issue label</span>
                 <input type="text" class="mono" value={label()} placeholder={DEFAULT_BACKLOG_LABEL} maxlength={50} spellcheck={false} onInput={(e) => setLabel(e.currentTarget.value)} />
               </label>
-              <p class="muted small">Open issues with this label become cards in Backlog. Cards you add here open an issue with the label. Closing an issue moves its card to Done, and a card that finishes closes its issue. The label is created if the repo doesn't have it.</p>
+              <p class="hint">Open issues with this label become cards in Backlog{ins()?.repo ? ` (${ins()!.repo}, synced every minute)` : ""}. Cards you add open an issue with the label. Closing an issue moves its card to Done, and a card that finishes closes its issue. The label is created if missing.</p>
             </Show>
+          </fieldset>
+          <section class="ob-write" aria-labelledby="ob-write-h">
+            <span class="label" id="ob-write-h">Will write</span>
+            <pre class="ob-tree"><For each={tree()}>{(t) => <span class="ob-tl"><span class="dim">{t.prefix}</span><span class="quiet">{t.name}</span><Show when={t.note}><span class="ob-note">  {t.note}</span></Show>{"\n"}</span>}</For></pre>
+            <p class="hint">Updating the factory never touches these files. Run state lives in the factory's own data folder.</p>
+          </section>
+        </div>
+
+        <div class="ob-two">
+          <label class="field ob-checks">
+            <span class="field-label">Check commands · checks.md</span>
+            <textarea rows="3" class="mono" value={checks() ?? ""} placeholder="bun test" onInput={(e) => setChecks(e.currentTarget.value)} />
+          </label>
+          <div class="ob-runner" role="group" aria-label="Default runner">
             <label class="field">
-              <span class="field-label">Check commands, one per line (written to checks.md)</span>
-              <textarea rows="3" class="mono" value={checks() ?? ""} placeholder="npm test" onInput={(e) => setChecks(e.currentTarget.value)} />
+              <span class="field-label">Runner</span>
+              <select value={h()} onChange={(e) => setH(e.currentTarget.value as HarnessId)}>
+                <For each={harnesses()}>{(x) => <option value={x.id} selected={h() === x.id}>{x.label}{ins() && ins()!.harnesses[x.id] === false ? " · not on this host" : ""}</option>}</For>
+              </select>
             </label>
-          </fieldset>
-
-          <fieldset class="box card-box">
-            <legend>3 · Default runner</legend>
-            <div class="grid3">
-              <label class="field">
-                <span class="field-label">Harness</span>
-                <select value={h()} onChange={(e) => setH(e.currentTarget.value as HarnessId)}>
-                  <For each={harnesses()}>{(x) => <option value={x.id} selected={h() === x.id}>{x.label}{ins() && ins()!.harnesses[x.id] === false ? " · not on this host" : ""}</option>}</For>
-                </select>
-              </label>
-              <label class="field">
-                <span class="field-label">Model</span>
-                <select value={chosenModel()} onChange={(e) => setModel(e.currentTarget.value)}>
-                  <For each={models()}>{(m) => <option value={m} selected={chosenModel() === m}>{m === "default" ? "default model" : m}</option>}</For>
-                </select>
-              </label>
-              <label class="field">
-                <span class="field-label">Reasoning</span>
-                <select value={efforts().includes(effort()) ? effort() : "high"} onChange={(e) => setEffort(e.currentTarget.value as Effort)}>
-                  <For each={efforts()}>{(x) => <option value={x} selected={effort() === x}>{x}</option>}</For>
-                </select>
-              </label>
-            </div>
-            <p class="muted small">Every dispatch can override this. Steps can pin their own runner in front matter.</p>
-          </fieldset>
-
-          <Show when={err()}><p class="attn-text" role="alert">{err()}</p></Show>
-          <div class="row end">
-            <a class="btn ghost" href={href("/")}>Cancel</a>
-            <button type="submit" class="btn primary" disabled={busy() || !path().trim() || (isCurrent(inspected(), host(), path()) && inspected()!.result.problems.length > 0)}>
-              {busy() ? "Adding…" : "Add project and review steps"}
-            </button>
+            <label class="field">
+              <span class="field-label">Model</span>
+              <select value={chosenModel()} onChange={(e) => setModel(e.currentTarget.value)}>
+                <For each={models()}>{(m) => <option value={m} selected={chosenModel() === m}>{m === "default" ? "default model" : m}</option>}</For>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Effort</span>
+              <select value={efforts().includes(effort()) ? effort() : "high"} onChange={(e) => setEffort(e.currentTarget.value as Effort)}>
+                <For each={efforts()}>{(x) => <option value={x} selected={effort() === x}>{x}</option>}</For>
+              </select>
+            </label>
           </div>
-        </form>
+        </div>
 
-        <aside class="box tree-box" aria-labelledby="tree-h">
-          <h2 id="tree-h">Writes into the repo</h2>
-          <ul class="tree">
-            <For each={tree()}>
-              {(t) => <li style={{ "padding-left": `${t.depth * 16}px` }} class={{ root: t.depth === 0 }}><span class="mono">{t.name}</span><span class="grow" /><span class="faint small">{t.note}</span></li>}
-            </For>
-          </ul>
-          <p class="faint small">Updating the factory never touches these files. Run state lives in the factory's own data folder, not in the repo.</p>
-        </aside>
-      </div>
+        <Show when={err()}><ErrorNote error={err()!} /></Show>
+        <div class="row wrap">
+          <button type="submit" class="btn primary lg" disabled={busy() || !path().trim() || blocked()}>{addLabel()}</button>
+          <a class="btn text lg" href={href("/")}>Cancel</a>
+        </div>
+      </form>
     </div>
   );
 }
@@ -288,8 +314,8 @@ function AddHost(props: { onAdded: (name: string) => void }) {
     }
   }
   return (
-    <div class="row wrap add-host" role="group" aria-label="New host">
-      <label class="field"><span class="field-label">Name</span><input type="text" value={name()} placeholder="devbox" onInput={(e) => setName(e.currentTarget.value)} /></label>
+    <div class="ob-host" role="group" aria-label="New host">
+      <label class="field"><span class="field-label">Host name</span><input type="text" value={name()} placeholder="devbox" onInput={(e) => setName(e.currentTarget.value)} /></label>
       <label class="field grow"><span class="field-label">SSH target</span><input type="text" class="mono" value={ssh()} placeholder="me@devbox" onInput={(e) => setSsh(e.currentTarget.value)} /></label>
       <button type="button" class="btn" disabled={busy() || !name().trim() || !ssh().trim()} onClick={() => void add()}>{busy() ? "Checking…" : "Add and check"}</button>
     </div>

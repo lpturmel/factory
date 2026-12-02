@@ -11,9 +11,12 @@ Everything the system stores is markdown with YAML-ish front matter (plus raw
 harness logs as `.jsonl`). A human can read, grep and hand-edit every piece of
 state, and the app reloads it.
 
-UI design: the Design canvas "Factory multi-project app"
-(https://claude.ai/artifact/H11YuAdZ8SLa6JZdv5AWdF): Board, Run, Dispatch,
-Inbox, Secrets, Usage, Add project, Pipeline.
+UI design: the Design canvas "Factory — Quiet Machine redesign"
+(https://claude.ai/artifact/QrFcN6B1Zh3T8Y59Gmo7oB): Foundations (tokens, type, controls, the
+4-segment state track), Motion, Board, Run, Runs, Inbox, Secrets, Usage,
+Pipeline, Add project, Dispatch. Tokens and primitives live in
+`ui/src/styles/app.css` and `ui/src/components/ui.tsx`; each screen has its own
+sheet in `ui/src/styles/`.
 
 ## Words
 

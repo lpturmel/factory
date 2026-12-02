@@ -1,14 +1,16 @@
-// Secrets: open agent requests on top (grant with a value and a scope), the vault (edit grants,
-// revoke) and recent reads. Values are write-only here: the UI sends them, never shows them.
+// Secrets: open agent requests on top as ember panels (grant with a value and a scope, or deny), the
+// keychain vault (edit grants, revoke) and a LAST READS timeline from the audit log. Values are
+// write-only here: the UI sends them, never shows them.
 import { For, Show, createMemo, createSignal, onSettled, untrack } from "solid-js";
 import type { Project, SecretAuditLine, SecretMeta, SecretRequest } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { ApiError, api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { agoText, clock, harnessLabel, ts } from "../data/format.ts";
+import { ago, clock, harnessKey, ts } from "../data/format.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Ago, Modal, PageHeader, Skeleton } from "../components/ui.tsx";
+import { Ago, IconButton, Modal, PageHead, Skeleton } from "../components/ui.tsx";
+import "../styles/secrets.css";
 
 type Scope = "project" | "some" | "all";
 
@@ -18,6 +20,9 @@ export function grantsFor(scope: Scope, project: string | null, chosen: string[]
   if (scope === "project") return project ? [project] : chosen;
   return [...new Set(chosen)];
 }
+
+/** A read in the last 10 minutes still counts as live. */
+const LIVE_READ = 10 * 60_000;
 
 export default function Secrets() {
   const live = useLive();
@@ -45,78 +50,88 @@ export default function Secrets() {
   }
 
   const projects = () => live.state()?.projects ?? [];
-  const scopeText = (g: string[]) => (g.includes("*") ? "All projects" : g.length ? g.map((x) => live.project(x)?.name ?? x).join(", ") : "Nobody");
-  const scopeTone = (g: string[]) => (g.includes("*") ? "goal" : g.length > 1 ? "run" : g.length ? "mute" : "warn");
-  const expiry = (s: SecretMeta) => {
-    if (!s.expires_at) return { text: "never", tone: "" };
+  const requested = createMemo(() => new Set(live.requests().map((r) => r.name)));
+  const scopeChips = (s: SecretMeta): { label: string; title: string; tone?: "lime" | "ember" }[] => {
+    if (s.grants.includes("*")) return [{ label: "all", title: "all projects", tone: "lime" }];
+    if (!s.grants.length) return requested().has(s.name) ? [{ label: "requested", title: "an agent asked for it", tone: "ember" }] : [{ label: "nobody", title: "granted to no project" }];
+    return s.grants.map((g) => ({ label: live.project(g)?.name ?? g, title: live.project(g)?.name ?? g }));
+  };
+  const expiry = (s: SecretMeta): { text: string; tone?: "rose" | "ember" } | null => {
+    if (!s.expires_at) return null;
     const d = ts(s.expires_at) - live.now();
-    if (d <= 0) return { text: "expired", tone: "attn-text" };
+    if (d <= 0) return { text: "expired", tone: "rose" };
     const days = Math.ceil(d / 86_400_000);
-    return { text: days <= 1 ? "within a day" : `in ${days} days`, tone: days <= 7 ? "warn-text" : "" };
+    return { text: days <= 1 ? "expires today" : `expires in ${days}d`, tone: days <= 7 ? "ember" : undefined };
   };
 
   return (
-    <div class="page">
-      <PageHeader title="Secrets" sub={<span>Values live in the OS keychain. Agents get them through the <span class="mono">factory-secrets</span> skill, never in prompts or logs.</span>}>
-        <button type="button" class="btn primary" onClick={() => setEdit("new")}><Icon name="plus" size={15} stroke={2.2} />Add secret</button>
-      </PageHeader>
+    <div class="page secrets-page">
+      <PageHead title="Secrets" eyebrow="values live in the OS keychain · agents get them as env vars, never in prompts or logs">
+        <button type="button" class="btn" onClick={() => setEdit("new")}><Icon name="plus" size={13} stroke={1.7} />Key</button>
+      </PageHead>
 
       <For each={live.requests()} keyed={(r) => r.id}>
         {(r) => <RequestCard req={r()} projects={projects()} vault={vault() ?? []} onDone={() => { void loadVault(); live.refreshRequests(); live.refreshState(); }} />}
       </For>
 
-      <section class="panel flush" aria-labelledby="vault-h">
-        <div class="panel-head pad">
-          <h2 id="vault-h">Vault</h2>
-          <span class="muted small">{vault() ? `${vault()!.length} secret${vault()!.length === 1 ? "" : "s"}` : ""}</span>
-        </div>
-        <Show when={!vaultErr()} fallback={<p class="attn-text pad">{vaultErr()}</p>}>
-          <Show when={vault()} fallback={<div class="pad"><Skeleton lines={4} label="Loading the vault" /></div>}>
-            <div class="table-scroll">
-              <table class="table">
-                <thead><tr><th scope="col">Name</th><th scope="col">Granted to</th><th scope="col">Last read</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-                <tbody>
-                  <For each={vault()!} fallback={<tr><td colspan={5} class="muted">No secrets yet. Add one, or grant an agent's request when it asks.</td></tr>} keyed={(s) => s.name}>
+      <div class="secrets-split">
+        <section class="secrets-vault" aria-labelledby="vault-h">
+          <h2 id="vault-h" class="label secrets-label">Vault · keychain<Show when={vault()}> · {vault()!.length}</Show></h2>
+          <Show when={!vaultErr()} fallback={<p class="t-rose secrets-pad">{vaultErr()}</p>}>
+            <Show when={vault()} fallback={<div class="secrets-pad"><Skeleton lines={4} label="Loading the vault" /></div>}>
+              <div class="scroll-x">
+                <ul class="secrets-list">
+                  <For each={vault()!} fallback={<li class="secrets-none">No keys yet. Add one, or grant an agent's request when it asks.</li>} keyed={(s) => s.name}>
                     {(s) => (
-                      <tr>
-                        <td><span class="cell-stack"><span class="mono strong">{s().name}</span><span class="faint small">{s().note || (s().hasValue ? "" : "no value stored")}</span></span></td>
-                        <td><span class={["tag", scopeTone(s().grants), "big"]}>{scopeText(s().grants)}</span></td>
-                        <td class="muted">{s().last_read_at ? <>{s().last_read_by ? `${s().last_read_by} · ` : ""}<Ago t={s().last_read_at} /></> : "—"}</td>
-                        <td class={expiry(s()).tone}>{expiry(s()).text}</td>
-                        <td class="actions">
-                          <button type="button" class="btn sm" onClick={() => setEdit(s())}>Edit grants</button>
-                          <button type="button" class="btn sm ghost danger" onClick={() => void revoke(s())}>Revoke</button>
-                        </td>
-                      </tr>
+                      <li class="secrets-row">
+                        <button type="button" class="secrets-name" onClick={() => setEdit(s())} title={s().note || "Edit grants"}>
+                          <span class={["mono", { "t-ember": !s().hasValue && requested().has(s().name) }]}>{s().name}</span>
+                          <Show when={s().note}><span class="secrets-note ellipsis">{s().note}</span></Show>
+                        </button>
+                        <span class="secrets-scope">
+                          <For each={scopeChips(s())}>{(c) => <span class={["chip", "sm", c.tone]} title={c.title}>{c.label}</span>}</For>
+                          <Show when={expiry(s())}><span class={["chip", "sm", "outline", expiry(s())!.tone ? `t-${expiry(s())!.tone}` : null]}>{expiry(s())!.text}</span></Show>
+                        </span>
+                        <span class="secrets-mask">{s().hasValue ? "••••••" : "empty"}</span>
+                        <span class="secrets-read" title={s().last_read_by ?? undefined}>{s().last_read_at ? ago(s().last_read_at, live.now()) : "—"}</span>
+                        <span class="secrets-acts">
+                          <IconButton icon="edit" size="xs" label={`Edit ${s().name}`} onClick={() => setEdit(s())} />
+                          <IconButton icon="trash" size="xs" class="secrets-revoke" label={`Revoke ${s().name}`} onClick={() => void revoke(s())} />
+                        </span>
+                      </li>
                     )}
                   </For>
-                </tbody>
-              </table>
-            </div>
-          </Show>
-        </Show>
-      </section>
-
-      <div class="two-up">
-        <section class="panel" aria-labelledby="how-h">
-          <h2 id="how-h">How agents ask</h2>
-          <pre class="pre">{`factory secret need OPENAI_ADMIN_KEY --why "read org usage"
-# exit 0: already in the env as $OPENAI_ADMIN_KEY
-# exit 75: you get a request here; the agent stops,
-#          and its session resumes with the env set once granted
-factory secret has SENTRY_AUTH_TOKEN   # exit 0 or 1, prints no value`}</pre>
-        </section>
-        <section class="panel" aria-labelledby="audit-h">
-          <h2 id="audit-h">Recent reads</h2>
-          <Show when={audit() !== "na"} fallback={<p class="muted small">This server doesn't report reads yet.</p>}>
-            <Show when={Array.isArray(audit())} fallback={<Skeleton lines={3} />}>
-              <ul class="plain-list audit">
-                <For each={(audit() as SecretAuditLine[]).slice(0, 12)} fallback={<li class="muted small">No reads yet.</li>}>
-                  {(a) => <li><time class="faint" datetime={a.at} title={agoText(a.at, live.now())}>{clock(a.at, false)}</time><span class="mono hi">{a.name}</span><span class="muted">{a.by}</span></li>}
-                </For>
-              </ul>
+                </ul>
+              </div>
             </Show>
           </Show>
+        </section>
+
+        <section class="secrets-reads" aria-labelledby="reads-h">
+          <h2 id="reads-h" class="label">Last reads</h2>
+          <Show when={audit() !== "na"} fallback={<p class="secrets-none">This server doesn't report reads yet.</p>}>
+            <Show when={Array.isArray(audit())} fallback={<Skeleton lines={3} />}>
+              <ol class="secrets-timeline">
+                <For each={(audit() as SecretAuditLine[]).slice(0, 12)} fallback={<li class="secrets-none">No reads yet.</li>}>
+                  {(a) => (
+                    <li class="secrets-tl-item">
+                      <span class={["secrets-tl-dot", { live: live.now() - ts(a.at) < LIVE_READ }]} aria-hidden="true" />
+                      <span class="mono secrets-tl-name">{a.name}</span>
+                      <span class="meta"><time datetime={a.at} title={clock(a.at)}>{a.by} · {ago(a.at, live.now())}</time></span>
+                    </li>
+                  )}
+                </For>
+              </ol>
+            </Show>
+          </Show>
+          <details class="secrets-how">
+            <summary class="label">How agents ask</summary>
+            <pre class="pre">{`factory secret need OPENAI_ADMIN_KEY --why "read org usage"
+# exit 0: already in the env as $OPENAI_ADMIN_KEY
+# exit 75: a request lands here; the agent stops,
+#          and resumes with the env set once granted
+factory secret has SENTRY_AUTH_TOKEN   # exit 0 or 1, prints no value`}</pre>
+          </details>
         </section>
       </div>
 
@@ -130,7 +145,7 @@ factory secret has SENTRY_AUTH_TOKEN   # exit 0 or 1, prints no value`}</pre>
 function ScopePicker(props: { scope: Scope; chosen: string[]; projects: Project[]; project: string | null; onScope: (s: Scope) => void; onChosen: (c: string[]) => void; label: string }) {
   const toggle = (slug: string) => props.onChosen(props.chosen.includes(slug) ? props.chosen.filter((x) => x !== slug) : [...props.chosen, slug]);
   return (
-    <div class="scope-pick">
+    <div class="secrets-scope-pick">
       <label class="field">
         <span class="field-label">{props.label}</span>
         <select value={props.scope} onChange={(e) => props.onScope(e.currentTarget.value as Scope)}>
@@ -140,10 +155,10 @@ function ScopePicker(props: { scope: Scope; chosen: string[]; projects: Project[
         </select>
       </label>
       <Show when={props.scope === "some"}>
-        <fieldset class="checks-grid">
+        <fieldset class="secrets-checks">
           <legend class="sr-only">Projects</legend>
           <For each={props.projects}>
-            {(p) => <label class="check-opt"><input type="checkbox" checked={props.chosen.includes(p.slug)} onChange={() => toggle(p.slug)} />{p.name}</label>}
+            {(p) => <label class={["chip", { on: props.chosen.includes(p.slug) }]}><input type="checkbox" class="sr-only" checked={props.chosen.includes(p.slug)} onChange={() => toggle(p.slug)} />{p.name}</label>}
           </For>
         </fieldset>
       </Show>
@@ -163,6 +178,7 @@ function RequestCard(props: { req: SecretRequest; projects: Project[]; vault: Se
   const task = createMemo(() => live.tasks(r().project)?.find((t) => t.slug === r().task));
   const run = () => (r().run ? live.runs()?.find((x) => x.id === r().run) : undefined);
   const grants = () => grantsFor(scope(), r().project, chosen());
+  const scopeLabel = () => (scope() === "all" ? "all" : scope() === "project" ? live.project(r().project)?.name ?? r().project : `${grants().length} project${grants().length === 1 ? "" : "s"}`);
 
   async function grant(e: Event) {
     e.preventDefault();
@@ -181,31 +197,30 @@ function RequestCard(props: { req: SecretRequest; projects: Project[]; vault: Se
   }
 
   return (
-    <section class="request" aria-labelledby={`req-${r().id}`}>
-      <div class="row wrap">
-        <h2 id={`req-${r().id}`}>Request from an agent</h2>
-        <span class="muted small">
-          {harnessLabel(r().harness)} · {live.project(r().project)?.name ?? r().project}
-          <Show when={task() || run()}> · “{task()?.title ?? run()?.title}”</Show>
-          <Show when={run()}> · <a href={href(`/p/${encodeURIComponent(r().project)}/runs/${encodeURIComponent(run()!.id)}`)}>{run()!.state === "waiting-secrets" ? "paused before start" : "open run"}</a></Show>
-          {" · "}<Ago t={r().created_at} suffix=" ago" />
-        </span>
-      </div>
-      <form class="request-form" onSubmit={grant}>
-        <div class="request-what">
-          <span class="mono request-name">{r().name}</span>
-          <span class="muted">“{r().why}”</span>
+    <section class="secrets-req" aria-labelledby={`req-${r().id}`}>
+      <form class="secrets-req-form" onSubmit={grant}>
+        <span class="secrets-req-icon ping" aria-hidden="true"><Icon name="key" size={20} stroke={1.6} /></span>
+        <div class="secrets-req-what">
+          <h2 id={`req-${r().id}`} class="mono secrets-req-name">{r().name}</h2>
+          <span class="secrets-req-meta">
+            {r().harness ? harnessKey(r().harness) : "agent"} · {task()?.title ?? run()?.title ?? r().task ?? live.project(r().project)?.name ?? r().project}
+            {" · "}{run()?.state === "waiting-secrets" ? "paused before start" : "paused"} <Ago t={r().created_at} />
+            <Show when={run()}> · <a href={href(`/p/${encodeURIComponent(r().project)}/runs/${encodeURIComponent(run()!.id)}`)}>open run</a></Show>
+          </span>
+          <Show when={r().why}><span class="secrets-req-why">“{r().why}”</span></Show>
         </div>
-        <Show when={!stored()} fallback={<p class="muted small request-stored">A value is stored already. Granting adds this project to it.</p>}>
-          <label class="field">
-            <span class="field-label">Value</span>
-            <input type="password" autocomplete="off" spellcheck={false} placeholder="Paste the value" value={value()} onInput={(e) => setValue(e.currentTarget.value)} />
-          </label>
-        </Show>
-        <ScopePicker label="Grant to" scope={scope()} chosen={chosen()} projects={props.projects} project={r().project} onScope={setScope} onChosen={setChosen} />
-        <div class="row">
-          <button type="submit" class="btn warn solid" disabled={!!busy() || (!stored() && !value()) || !grants().length}>{busy() === "grant" ? "Granting…" : run() ? "Grant and resume" : "Grant"}</button>
-          <button type="button" class="btn ghost" disabled={!!busy()} onClick={() => void deny()}>Deny</button>
+        <div class="secrets-req-inputs">
+          <Show when={!stored()} fallback={<p class="secrets-req-stored">A value is stored already. Granting adds this scope to it.</p>}>
+            <label class="field secrets-req-value">
+              <span class="field-label">Value</span>
+              <input type="password" class="mono" autocomplete="off" spellcheck={false} placeholder="Paste the value" value={value()} onInput={(e) => setValue(e.currentTarget.value)} />
+            </label>
+          </Show>
+          <ScopePicker label="Grant to" scope={scope()} chosen={chosen()} projects={props.projects} project={r().project} onScope={setScope} onChosen={setChosen} />
+        </div>
+        <div class="secrets-req-btns">
+          <button type="submit" class="btn approve" disabled={!!busy() || (!stored() && !value()) || !grants().length}>{busy() === "grant" ? "Granting…" : `Grant · ${scopeLabel()}`}</button>
+          <button type="button" class="btn text" disabled={!!busy()} onClick={() => void deny()}>Deny</button>
         </div>
       </form>
     </section>
@@ -243,10 +258,10 @@ function SecretDialog(props: { secret: SecretMeta | null; projects: Project[]; o
   }
 
   return (
-    <Modal title={isNew() ? "Add a secret" : <>Edit <span class="mono">{props.secret!.name}</span></>} onClose={props.onClose}
+    <Modal sub="vault · keychain" title={isNew() ? "Add a key" : <span class="mono">{props.secret!.name}</span>} onClose={props.onClose}
       footer={<>
         <span class="grow" />
-        <button type="button" class="btn ghost" onClick={() => props.onClose()}>Cancel</button>
+        <button type="button" class="btn text" onClick={() => props.onClose()}>Cancel</button>
         <button type="submit" form="secret-form" class="btn primary" disabled={busy() || (isNew() && (!name().trim() || !value()))}>{busy() ? "Saving…" : "Save"}</button>
       </>}>
       <form id="secret-form" class="stack" onSubmit={save}>
@@ -258,16 +273,16 @@ function SecretDialog(props: { secret: SecretMeta | null; projects: Project[]; o
           </label>
         </Show>
         <label class="field">
-          <span class="field-label">{isNew() ? "Value" : "Replace the value (leave empty to keep it)"}</span>
-          <input type="password" autocomplete="new-password" spellcheck={false} value={value()} placeholder={isNew() ? "Paste the value" : "••••••••"} onInput={(e) => setValue(e.currentTarget.value)} />
+          <span class="field-label">{isNew() ? "Value" : "Replace the value"}</span>
+          <input type="password" class="mono" autocomplete="new-password" spellcheck={false} value={value()} placeholder={isNew() ? "Paste the value" : "leave empty to keep it"} onInput={(e) => setValue(e.currentTarget.value)} />
           <span class="hint">Write-only: the app never shows a stored value.</span>
         </label>
         <ScopePicker label="Granted to" scope={scope()} chosen={chosen()} projects={props.projects} project={null} onScope={setScope} onChosen={setChosen} />
-        <div class="grid2">
+        <div class="secrets-grid2">
           <label class="field"><span class="field-label">Note</span><input type="text" value={note()} placeholder="what it is for" onInput={(e) => setNote(e.currentTarget.value)} /></label>
           <label class="field"><span class="field-label">Expires</span><input type="date" value={expires()} onInput={(e) => setExpires(e.currentTarget.value)} /></label>
         </div>
-        <Show when={err()}><p class="attn-text" role="alert">{err()}</p></Show>
+        <Show when={err()}><p class="t-rose" role="alert">{err()}</p></Show>
       </form>
     </Modal>
   );

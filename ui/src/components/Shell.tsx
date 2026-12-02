@@ -1,13 +1,14 @@
-// App shell: left sidebar (nav, projects, usage meters) and the main area. Below 900px the sidebar
-// becomes a drawer behind a top bar.
+// App shell: the Quiet Machine sidebar (mark, nav, projects with progress rings, usage meters, hosts
+// footer) and the main area. Below 900px the sidebar becomes a drawer behind a top bar.
 import { For, Loading, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useLive } from "../data/store.tsx";
 import { useTheme } from "../data/theme.tsx";
 import { MOCK, href } from "../data/mode.ts";
-import { nameColor, pctTone, resetLabel } from "../data/format.ts";
-import { Icon, type IconName } from "./icons.tsx";
-import { ErrorNote, Skeleton } from "./ui.tsx";
+import { HARNESS_KEYS, resetLabel } from "../data/format.ts";
+import { doneShare, meterTone } from "../data/track.ts";
+import { Icon, Mark, type IconName } from "./icons.tsx";
+import { Dot, ErrorNote, Ring, Skeleton } from "./ui.tsx";
 
 const LAST = "factory-last-project";
 
@@ -52,6 +53,7 @@ export function Shell(props: { pathname: string; children?: JSX.Element }) {
   const current = useCurrentProject(() => props.pathname);
   const nav = createMemo(() => activeNav(props.pathname));
   const needsYou = () => (live.state()?.counts.needsYou ?? 0) + (live.state()?.counts.secretRequests ?? 0);
+  let menuBtn!: HTMLButtonElement;
 
   // Close the drawer on navigation.
   createEffect(() => props.pathname, () => { setOpen(false); });
@@ -61,26 +63,27 @@ export function Shell(props: { pathname: string; children?: JSX.Element }) {
     if (!o) return;
     const side = document.getElementById("sidebar");
     requestAnimationFrame(() => side?.querySelector<HTMLElement>(".nav-item")?.focus());
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); document.querySelector<HTMLElement>(".topbar .icon-btn")?.focus(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); menuBtn?.focus(); } };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   });
+  const close = () => { setOpen(false); menuBtn?.focus(); };
 
   return (
     <div class={["app", { "drawer-open": open() }]}>
       <a class="skip" href="#main">Skip to content</a>
       <header class="topbar">
-        <button type="button" class="icon-btn" aria-label="Open navigation" aria-expanded={open() ? "true" : "false"} aria-controls="sidebar" onClick={() => setOpen(true)}>
-          <Icon name="menu" size={20} />
+        <button type="button" ref={menuBtn} class="icon-btn" aria-label="Open navigation" aria-expanded={open() ? "true" : "false"} aria-controls="sidebar" onClick={() => setOpen(true)}>
+          <Icon name="menu" />
         </button>
-        <a class="brand" href={href(current() ? `/p/${encodeURIComponent(current()!)}` : "/")}><span class="brand-mark" aria-hidden="true" />factory</a>
-        <span class="spacer" />
+        <a class="brand" href={href(current() ? `/p/${encodeURIComponent(current()!)}` : "/")}><Mark />factory</a>
+        <span class="grow" />
         <Show when={needsYou() > 0}>
-          <a class="pill warn" href={href(live.state()?.counts.secretRequests ? "/secrets" : "/runs")}><Icon name="alert" size={13} />{needsYou()} need you</a>
+          <a class="chip ember" href={href(live.state()?.counts.secretRequests ? "/secrets" : "/runs")}><span class="ping" aria-hidden="true" />{needsYou()} need you</a>
         </Show>
       </header>
-      <div class="scrim" onClick={() => setOpen(false)} aria-hidden="true" />
-      <Sidebar active={nav()} current={current()} pathname={props.pathname} onClose={() => setOpen(false)} />
+      <div class="scrim" onClick={close} aria-hidden="true" />
+      <Sidebar active={nav()} current={current()} onClose={close} />
       <main id="main" class="main" tabindex="-1">
         <Show when={live.error() && live.state()}>
           <div class="errbar"><ErrorNote error={`Can't refresh: ${live.error()} Showing the last data.`} onRetry={live.reload} /></div>
@@ -91,46 +94,38 @@ export function Shell(props: { pathname: string; children?: JSX.Element }) {
   );
 }
 
-function Sidebar(props: { active: NavKey | "onboard" | null; current: string | null; pathname: string; onClose: () => void }) {
+function Sidebar(props: { active: NavKey | "onboard" | null; current: string | null; onClose: () => void }) {
   const live = useLive();
   const theme = useTheme();
   const counts = () => live.state()?.counts;
   const projects = () => live.state()?.projects ?? [];
   const hosts = () => live.state()?.hosts ?? [];
-  const hostTag = (name: string) => {
-    const h = hosts().find((x) => x.name === name);
-    return h?.kind === "local" ? "local" : name;
-  };
+  const hostsOk = () => hosts().filter((h) => h.status === "ok").length;
   const cur = () => (props.current ? `/p/${encodeURIComponent(props.current)}` : "/");
-  const items = createMemo((): { key: NavKey; label: string; icon: IconName; to: string; badge?: string; tone?: "run" | "warn" }[] => {
+  const items = createMemo((): { key: NavKey; label: string; icon: IconName; to: string; n?: number; nTone?: "lime"; dot?: string }[] => {
     const c = counts();
     return [
       { key: "board", label: "Board", icon: "board", to: cur() },
-      { key: "runs", label: "Runs", icon: "runs", to: "/runs", badge: c?.running ? String(c.running) : undefined, tone: "run" },
-      { key: "inbox", label: "Inbox", icon: "inbox", to: "/inbox", badge: c?.inboxUnread ? String(c.inboxUnread) : undefined, tone: "run" },
-      { key: "secrets", label: "Secrets", icon: "secrets", to: "/secrets", badge: c?.secretRequests ? `${c.secretRequests} request${c.secretRequests === 1 ? "" : "s"}` : undefined, tone: "warn" },
+      { key: "runs", label: "Runs", icon: "runs", to: "/runs", n: c?.running || undefined, nTone: "lime" },
+      { key: "inbox", label: "Inbox", icon: "inbox", to: "/inbox", n: c?.inboxUnread || undefined },
+      { key: "secrets", label: "Secrets", icon: "key", to: "/secrets", dot: c?.secretRequests ? `${c.secretRequests} open request${c.secretRequests === 1 ? "" : "s"}` : undefined },
       { key: "usage", label: "Usage", icon: "usage", to: "/usage" },
       { key: "pipeline", label: "Pipeline", icon: "pipeline", to: props.current ? `${cur()}/pipeline` : "/" },
     ];
   });
   const meters = createMemo(() => (live.usage()?.harnesses ?? []).filter((h) => h.available).map((h) => {
     const w = h.windows[0];
-    return { harness: h.harness, label: h.label, pct: w?.usedPercent ?? null, reset: w ? resetLabel(w.resetsAt, live.now()) || w.detail || w.label : h.reason ?? "" };
+    const pct = w?.usedPercent ?? null;
+    return { harness: h.harness, key: HARNESS_KEYS[h.harness], label: h.label, pct, tone: meterTone(pct),
+      title: `${h.label}: ${pct == null ? "unknown" : `${Math.round(pct)}%`} of ${w?.label ?? "the current window"}${w ? ` · ${resetLabel(w.resetsAt, live.now()) || w.detail || ""}` : ""}` };
   }));
-  const hostsOk = () => hosts().filter((h) => h.status !== "unreachable").length;
 
   return (
     <nav id="sidebar" class="sidebar" aria-label="Factory">
       <div class="side-brand">
-        <span class="brand-mark" aria-hidden="true" />
-        <span class="brand-name">factory</span>
-        <span class="spacer" />
-        <Show when={hosts().length}>
-          <span class="pill host-pill" title={hosts().map((h) => `${h.label ?? h.name}: ${h.status ?? "unknown"}`).join("\n")}>
-            <span class={["dot", hostsOk() === hosts().length ? "ok" : "warn"]} aria-hidden="true" />{hosts().length} host{hosts().length === 1 ? "" : "s"}
-          </span>
-        </Show>
-        <button type="button" class="icon-btn sm drawer-close" aria-label="Close navigation" onClick={() => props.onClose()}><Icon name="x" /></button>
+        <Mark />
+        <span class="name grow">factory</span>
+        <button type="button" class="icon-btn sm drawer-close" aria-label="Close navigation" onClick={() => props.onClose()}><Icon name="x" size={12} stroke={1.6} /></button>
       </div>
 
       <div class="side-nav">
@@ -139,7 +134,8 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
             <a href={href(n().to)} class={["nav-item", { on: props.active === n().key }]} aria-current={props.active === n().key ? "page" : undefined}>
               <Icon name={n().icon} />
               <span class="grow">{n().label}</span>
-              <Show when={n().badge}><span class={["nav-badge", n().tone ?? "run"]}>{n().badge}</span></Show>
+              <Show when={n().n}><span class={["nav-n", n().nTone]} aria-label={`${n().n} ${n().key === "runs" ? "running" : "unread"}`}>{n().n}</span></Show>
+              <Show when={n().dot}><Dot tone="ember" label={n().dot} /></Show>
             </a>
           )}
         </For>
@@ -147,37 +143,39 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
 
       <div class="side-projects">
         <div class="side-label">
-          <span class="grow">Projects</span>
-          <a href={href("/projects/new")} class="icon-btn sm" aria-label="Add project" title="Add project"><Icon name="plus" size={14} stroke={2.2} /></a>
+          <span class="label">Projects</span>
+          <a href={href("/projects/new")} class="side-add" aria-label="Add project" title="Add project"><Icon name="plus" size={12} stroke={1.6} /></a>
         </div>
         <For each={projects()} keyed={(p) => p.slug}>
-          {(p) => (
-            <a href={href(`/p/${encodeURIComponent(p().slug)}`)} class={["proj-item", { on: props.current === p().slug && (props.active === "board" || props.active === "pipeline") }]}
-              aria-current={props.current === p().slug && props.active === "board" ? "page" : undefined}>
-              <span class="proj-dot" style={{ background: nameColor(p().slug) }} aria-hidden="true" />
-              <span class="grow ellipsis">{p().name}</span>
-              <Show when={p().counts.needsYou}><span class="dot warn" title={`${p().counts.needsYou} need you`} aria-label={`${p().counts.needsYou} need you`} /></Show>
-              <span class="host-tag">{hostTag(p().host)}</span>
-              <Show when={p().counts.running}><span class="run-count" aria-label={`${p().counts.running} running`}>{p().counts.running}</span></Show>
-            </a>
-          )}
+          {(p) => {
+            const share = () => doneShare(p());
+            const on = () => props.current === p().slug && (props.active === "board" || props.active === "pipeline");
+            return (
+              <a href={href(`/p/${encodeURIComponent(p().slug)}`)} class={["proj-item", { on: on() }]} aria-current={props.current === p().slug && props.active === "board" ? "page" : undefined}
+                title={`${p().name} · ${Math.round(share() * 100)}% of cards done`}>
+                <Ring share={share()} tone={p().counts.running ? "lime" : "quiet"} />
+                <span class="grow ellipsis">{p().name}</span>
+                <Show when={p().counts.needsYou}><Dot tone="ember" label={`${p().counts.needsYou} need you`} /></Show>
+                <Show when={p().counts.running}><Dot tone="lime" label={`${p().counts.running} running`} /></Show>
+              </a>
+            );
+          }}
         </For>
         <Show when={live.settled() && !projects().length}>
-          <a href={href("/projects/new")} class="add-project"><Icon name="plus" size={14} />Add project</a>
+          <a href={href("/projects/new")} class="side-empty">Add your first project →</a>
         </Show>
       </div>
 
       <span class="grow" />
 
       <Show when={meters().length}>
-        <a href={href("/usage")} class="usage-card">
-          <span class="side-label"><span class="grow">Usage limits</span><span class="usage-win">current window</span></span>
+        <a href={href("/usage")} class="side-meters" aria-label="Usage limits">
           <For each={meters()} keyed={(m) => m.harness}>
             {(m) => (
-              <span class="meter">
-                <span class="meter-row"><span class="grow">{m().label}</span><span class={["meter-pct", pctTone(m().pct)]}>{m().pct == null ? "—" : `${Math.round(m().pct!)}%`}</span></span>
-                <span class="meter-bar"><span class={["meter-fill", pctTone(m().pct)]} style={{ width: `${Math.min(100, m().pct ?? 0)}%` }} /></span>
-                <span class="meter-reset">{m().reset}</span>
+              <span class="side-meter" title={m().title}>
+                <span>{m().key}</span>
+                <span class={["meter-bar", m().tone]}><span style={{ width: `${Math.min(100, m().pct ?? 0)}%` }} /></span>
+                <span class={["pct", m().tone]}>{m().pct == null ? "—" : `${Math.round(m().pct!)}%`}</span>
               </span>
             )}
           </For>
@@ -185,13 +183,14 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
       </Show>
 
       <div class="side-foot">
-        <span class={["conn", { on: live.connected() }]} title={live.connected() ? "Live updates connected" : "Live updates down: polling"}>
-          <span class="dot" aria-hidden="true" />{live.connected() ? "Live" : "Reconnecting"}
+        <span class={["dot", "sm", live.connected() ? "lime" : "off"]} aria-hidden="true" />
+        <span title={live.connected() ? "Live updates connected" : "Live updates down: polling"}>
+          {live.connected() ? "live" : "polling"} · {hostsOk()} host{hostsOk() === 1 ? "" : "s"}
         </span>
-        <Show when={MOCK}><span class="pill mock" title="Demo data in memory. Open the app without ?mock for the real server.">Mock data</span></Show>
-        <span class="spacer" />
-        <button type="button" class="icon-btn sm" onClick={() => theme.toggle()} aria-label={theme.name() === "dark" ? "Switch to light theme" : "Switch to dark theme"} title="Theme">
-          <Icon name={theme.name() === "dark" ? "sun" : "moon"} />
+        <Show when={MOCK}><span class="mock-chip" title="Demo data in memory. Open the app without ?mock for the real server.">· mock</span></Show>
+        <span class="grow" />
+        <button type="button" class="icon-btn xs" onClick={() => theme.toggle()} aria-label={theme.name() === "dark" ? "Switch to light theme" : "Switch to dark theme"} title="Theme">
+          <Icon name={theme.name() === "dark" ? "sun" : "moon"} size={14} />
         </button>
       </div>
     </nav>
