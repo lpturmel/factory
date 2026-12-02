@@ -33,7 +33,7 @@
 .dp-h:hover:not(:disabled) { border-color: var(--line-hover); }
 .dp-h.on { border-color: var(--lime); background: var(--raise); }
 .dp-h:disabled { opacity: .45; }
-.dp-h-k { flex: none; font-family: var(--mono); font-size: 18px; }
+.dp-h-k { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; }
 .dp-h-t { display: flex; flex-direction: column; min-width: 0; }
 .dp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
 

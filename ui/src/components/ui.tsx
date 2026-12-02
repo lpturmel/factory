@@ -5,10 +5,10 @@ import type { JSX } from "@solidjs/web";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import type { RunState, Runner } from "../shared/model.ts";
-import { RUN_STATE, ago, runnerMeta, shortRunner } from "../data/format.ts";
+import { RUN_STATE, ago, shortRunner } from "../data/format.ts";
 import { type TrackTone, ringDash } from "../data/track.ts";
 import { useLive } from "../data/store.tsx";
-import { Icon, type IconName } from "./icons.tsx";
+import { HarnessLogo, Icon, type IconName } from "./icons.tsx";
 
 // ---------- state shapes ----------
 
@@ -59,8 +59,16 @@ export const Chip = (props: { tone?: ChipTone; sm?: boolean; title?: string; chi
   <span class={["chip", props.tone, { sm: props.sm }]} title={props.title}>{props.children}</span>
 );
 
-/** Mono runner chip: "CC · opus · high". */
-export const RunnerChip = (props: { runner: Runner }) => <Chip title={shortRunner(props.runner)}>{runnerMeta(props.runner)}</Chip>;
+/** Runner line: harness logo, then " · model · effort"; the default model is left out ("<logo> · high"). */
+export const RunnerMeta = (props: { runner: Runner; size?: number }) => (
+  <span class="runner-meta">
+    <HarnessLogo harness={props.runner.harness} size={props.size} />
+    <span>{props.runner.model === "default" ? `· ${props.runner.effort}` : `· ${props.runner.model} · ${props.runner.effort}`}</span>
+  </span>
+);
+
+/** Mono runner chip: "<logo> · opus · high". */
+export const RunnerChip = (props: { runner: Runner }) => <Chip title={shortRunner(props.runner)}><RunnerMeta runner={props.runner} /></Chip>;
 
 /** A run state as a word in its signal colour, with a breathing dot while it runs. */
 export function StateWord(props: { state: RunState }) {

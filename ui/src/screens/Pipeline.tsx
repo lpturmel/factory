@@ -2,15 +2,16 @@
 // rail, plus verify.md, checks.md and project.md. Edit here (PUT files) or in your editor.
 import "../styles/pipeline.css";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useParams } from "@solidjs/router";
 import type { Step } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { runnerMeta, slugify } from "../data/format.ts";
+import { slugify } from "../data/format.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Empty, ErrorNote, PageHead, Skeleton } from "../components/ui.tsx";
+import { Empty, ErrorNote, PageHead, RunnerMeta, Skeleton } from "../components/ui.tsx";
 
 const EXTRA = [
   { rel: "verify.md", what: "the goal-loop checklist" },
@@ -134,10 +135,10 @@ export default function Pipeline() {
   const front = createMemo(() => {
     const s = selStep();
     if (!s) return [];
-    const rows: { k: string; v: string; tone?: "iris" | "ember" | "rose" }[] = [
+    const rows: { k: string; v: JSX.Element; tone?: "iris" | "ember" | "rose" }[] = [
       { k: "kind", v: s.kind, tone: s.kind === "human" ? "ember" : undefined },
       { k: "role", v: s.role || "—" },
-      { k: "runner", v: s.runner === "inherit" ? "inherit" : runnerMeta(s.runner) },
+      { k: "runner", v: s.runner === "inherit" ? "inherit" : <RunnerMeta runner={s.runner} size={12} /> },
     ];
     if (s.writes) rows.push({ k: "writes", v: s.writes });
     if (s.verdict.length) rows.push({ k: "verdict", v: s.verdict.join(" · ") });
