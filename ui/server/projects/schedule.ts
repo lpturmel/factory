@@ -5,7 +5,7 @@
 import { ACTIVE_RUN_STATES, type RunSummary } from "../../src/shared/model.ts";
 import type { SchedulerService, Services } from "../core/services.ts";
 import { listEntries } from "./registry.ts";
-import { parseSchedule, readCards } from "./tasks.ts";
+import { isoOrNull, parseSchedule, readCards } from "./tasks.ts";
 import { errMsg } from "./util.ts";
 
 export const SCHEDULE_TICK_MS = 30_000;
@@ -47,8 +47,8 @@ export function createScheduler(s: Services, opts: SchedulerOptions = {}): Sched
     for (const c of due) {
       const slug = c.task.slug;
       try {
-        // A hand-written schedule without a baseline starts counting now.
-        if (c.data.schedule_since === undefined && c.data.schedule_last_at === undefined) {
+        // A hand-written schedule without a (valid) baseline starts counting now.
+        if (isoOrNull(c.data.schedule_since) === null && isoOrNull(c.data.schedule_last_at) === null) {
           await s.tasks.setMeta(project, slug, { schedule_since: t.toISOString() });
           continue;
         }

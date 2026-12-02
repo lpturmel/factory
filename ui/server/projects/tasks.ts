@@ -20,7 +20,7 @@ const isCardFile = (n: string) => n.endsWith(".md") && !n.startsWith(".") && SLU
 /** Front-matter keys of a card's schedule (all removed together). */
 export const SCHEDULE_KEYS = ["schedule", "schedule_enabled", "schedule_since", "schedule_last_at", "schedule_last"] as const;
 
-const isoOrNull = (v: unknown): string | null => {
+export const isoOrNull = (v: unknown): string | null => {
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
   const s = strOrNull(v);
   return s && !Number.isNaN(Date.parse(s)) ? s : null;

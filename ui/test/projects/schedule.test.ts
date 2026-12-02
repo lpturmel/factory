@@ -131,6 +131,17 @@ describe("scheduler tick", () => {
     expect(dispatched).toHaveLength(1);
   });
 
+  it("a null or garbage baseline is restamped instead of never firing", async () => {
+    card("nul", `schedule: "*/5 * * * *"\nschedule_enabled: true\nschedule_since: null\n`);
+    card("junk", `schedule: "*/5 * * * *"\nschedule_enabled: true\nschedule_since: soon\n`);
+    clock = at(9, 3);
+    await sched.tick();
+    expect([fm("nul").schedule_since, fm("junk").schedule_since]).toEqual([at(9, 3).toISOString(), at(9, 3).toISOString()]);
+    clock = at(9, 5);
+    await sched.tick();
+    expect(dispatched.map((d) => d.req.task).sort()).toEqual(["junk", "nul"]);
+  });
+
   it("an unreachable or broken project does not stop the tick", async () => {
     mkdirSync(h.s.paths.projects, { recursive: true });
     writeFileSync(join(h.s.paths.projects, "away.md"), "---\nname: away\nhost: devbox\npath: /srv/away\n---\n");
