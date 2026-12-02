@@ -66,7 +66,7 @@ export const RunnerChip = (props: { runner: Runner }) => <Chip title={shortRunne
 export function StateWord(props: { state: RunState }) {
   const tone = () => ({ running: "lime", "needs-you": "ember", "waiting-secrets": "ember", failed: "rose" } as Partial<Record<RunState, string>>)[props.state];
   return (
-    <span class={["state-word", tone() ? `t-${tone()}` : "ash"]} style={{ display: "inline-flex", "align-items": "center", gap: "8px" }}>
+    <span class={["state-word", tone() ? `t-${tone()}` : "ash"]}>
       <Show when={props.state === "running"} fallback={<Show when={tone() === "ember"}><Ping /></Show>}><Dot tone="lime" breathe /></Show>
       {RUN_STATE[props.state].label.toLowerCase()}
     </span>
@@ -249,7 +249,7 @@ export function Empty(props: { icon?: IconName; title: string; children?: JSX.El
     <div class="empty">
       <span class="empty-mark" aria-hidden="true"><Icon name={props.icon ?? "board"} size={18} /></span>
       <div class="empty-text">
-        <h2 style={{ color: "var(--bone)" }}>{props.title}</h2>
+        <h2>{props.title}</h2>
         <Show when={props.children}><div>{props.children}</div></Show>
       </div>
     </div>

@@ -395,7 +395,7 @@ function BoardView(props: { project: Project }) {
                     <h2 id={`col-${c.key}`} class="label">{c.label}</h2>
                     <span class="col-n">{cols()[c.key].length}</span>
                     <span class="grow" />
-                    <button type="button" class="col-add" aria-label={`Add a card to ${c.label}`} title={`Add a card to ${c.label}`}
+                    <button type="button" class="icon-btn xs" aria-label={`Add a card to ${c.label}`} title={`Add a card to ${c.label}`}
                       onClick={() => setDispatch({ kind: filter() === "goal" ? "goal" : "task", status: c.key })}><Icon name="plus" size={12} stroke={1.6} /></button>
                   </div>
                   <div class="col-cards">

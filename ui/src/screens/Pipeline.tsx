@@ -180,7 +180,7 @@ export default function Pipeline() {
                   )}
                 </For>
               </Show>
-              <li><button type="button" class="pl-add" onClick={() => void addStep()}><Icon name="plus" size={13} />step</button></li>
+              <li><button type="button" class="btn" onClick={() => void addStep()}><Icon name="plus" size={13} />step</button></li>
             </ol>
             <div class="pl-extra">
               <span class="label">Outside steps/</span>
