@@ -189,9 +189,9 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
       footer={
         <>
           <span class="dp-summary" aria-live="polite">{summary()}</span>
-          <button type="button" class="btn text" onClick={() => props.onClose()}>Cancel</button>
+          <button type="button" class="btn text lg" onClick={() => props.onClose()}>Cancel</button>
           <Show when={isNew() && !createdSlug()}>
-            <button type="button" class="btn" disabled={!!busy()} onClick={() => void save()}>{busy() === "save" ? "Saving…" : `Save to ${colLabel(props.open.status ?? "backlog")}`}</button>
+            <button type="button" class="btn lg" disabled={!!busy()} onClick={() => void save()}>{busy() === "save" ? "Saving…" : `Save to ${colLabel(props.open.status ?? "backlog")}`}</button>
           </Show>
           <button type="button" class="btn primary lg" disabled={!!busy() || (isNew() && !createdSlug() && !what().trim())} onClick={() => void go()}>
             {busy() === "go" ? "Starting…" : goLabel()}<Icon name="arrow" size={14} stroke={1.8} />

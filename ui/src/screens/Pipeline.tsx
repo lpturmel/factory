@@ -9,7 +9,6 @@ import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
 import { runnerMeta, slugify } from "../data/format.ts";
 import { useToasts } from "../components/toast.tsx";
-import { Icon } from "../components/icons.tsx";
 import { Empty, ErrorNote, PageHead, Skeleton } from "../components/ui.tsx";
 
 const EXTRA = [
@@ -134,8 +133,8 @@ export default function Pipeline() {
   const front = createMemo(() => {
     const s = selStep();
     if (!s) return [];
-    const rows: { k: string; v: string; tone?: "iris" | "ember" | "rose" }[] = [
-      { k: "kind", v: s.kind, tone: s.kind === "human" ? "ember" : undefined },
+    const rows: { k: string; v: string; tone?: "iris" | "rose" }[] = [
+      { k: "kind", v: s.kind },
       { k: "role", v: s.role || "—" },
       { k: "runner", v: s.runner === "inherit" ? "inherit" : runnerMeta(s.runner) },
     ];
@@ -173,14 +172,14 @@ export default function Pipeline() {
                       </button>
                       <Show when={isReview(s()) && lanes().length}>
                         <span class="pl-lanes" aria-label="Review lanes">
-                          <For each={lanes()}>{(l) => <span class="chip outline sm">{l}</span>}</For>
+                          <For each={lanes()}>{(l) => <span class="chip outline pl-lane">{l}</span>}</For>
                         </span>
                       </Show>
                     </li>
                   )}
                 </For>
               </Show>
-              <li><button type="button" class="btn" onClick={() => void addStep()}><Icon name="plus" size={13} />step</button></li>
+              <li><button type="button" class="btn dashed" onClick={() => void addStep()}>+ step</button></li>
             </ol>
             <div class="pl-extra">
               <span class="label">Outside steps/</span>
