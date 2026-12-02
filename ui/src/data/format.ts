@@ -153,13 +153,10 @@ export function clip(text: string, max: number): string {
   return `${cut.replace(/[\s,;:.\-–—]+$/, "")}…`;
 }
 
-/** Two-letter harness key used in meta lines and tiles: CC, CX, AG. */
-export const HARNESS_KEYS: Record<HarnessId, string> = { "claude-code": "CC", codex: "CX", antigravity: "AG" };
-export const harnessKey = (h: HarnessId | null | undefined): string => (h ? HARNESS_KEYS[h] ?? h.slice(0, 2).toUpperCase() : "—");
-
 /** CSS class that sets a harness's identity colours (--hx, --hx-bg, --hx-edge, --hx-track); null for an unknown harness (neutral chip colours). */
+const HARNESS_CLASSES: Record<HarnessId, string> = { "claude-code": "h-cc", codex: "h-cx", antigravity: "h-ag" };
 export const harnessClass = (h: HarnessId | string | null | undefined): string | null =>
-  h && h in HARNESS_KEYS ? `h-${HARNESS_KEYS[h as HarnessId].toLowerCase()}` : null;
+  h && Object.hasOwn(HARNESS_CLASSES, h) ? HARNESS_CLASSES[h as HarnessId] : null;
 
 /**
  * Markdown to HTML (not yet sanitized: the caller runs DOMPurify on the result). Task-list boxes are
@@ -173,6 +170,3 @@ const md = new Marked({
   },
 });
 export const markdownHtml = (text: string): string => md.parse(text ?? "", { async: false }) as string;
-
-/** Mono runner line: "CC · opus · high"; the default model is left out: "CX · high". */
-export const runnerMeta = (r: Runner): string => (r.model === "default" ? `${harnessKey(r.harness)} · ${r.effort}` : `${harnessKey(r.harness)} · ${r.model} · ${r.effort}`);

@@ -8,10 +8,10 @@ import { EFFORTS, HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { COLUMNS } from "../data/board.ts";
-import { harnessKey, runnerMeta, sameRunner, shortRunner, splitWhat } from "../data/format.ts";
+import { sameRunner, shortRunner, splitWhat } from "../data/format.ts";
 import { useToasts } from "./toast.tsx";
-import { Icon } from "./icons.tsx";
-import { Clamp, Modal } from "./ui.tsx";
+import { HarnessLogo, Icon } from "./icons.tsx";
+import { Clamp, Modal, RunnerMeta } from "./ui.tsx";
 
 export interface DispatchOpen {
   kind: TaskKind;
@@ -175,7 +175,7 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
   };
   const summary = () => [
     kind() === "goal" ? `goal · max ${maxIters()} loops` : `task · max ${maxIters()} iterations`,
-    runnerMeta(runner()),
+    shortRunner(runner()),
     host() !== props.project.host ? (live.state()?.hosts.find((h) => h.name === host())?.label ?? host()) : null,
     budget().trim() ? `stop at ${budget().trim().startsWith("$") ? budget().trim() : `$${budget().trim()}`}` : null,
   ].filter(Boolean).join(" · ");
@@ -189,11 +189,11 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
       footer={
         <>
           <span class="dp-summary" aria-live="polite">{summary()}</span>
-          <button type="button" class="btn text lg" onClick={() => props.onClose()}>Cancel</button>
+          <button type="button" class="btn text" onClick={() => props.onClose()}>Cancel</button>
           <Show when={isNew() && !createdSlug()}>
-            <button type="button" class="btn lg" disabled={!!busy()} onClick={() => void save()}>{busy() === "save" ? "Saving…" : `Save to ${colLabel(props.open.status ?? "backlog")}`}</button>
+            <button type="button" class="btn" disabled={!!busy()} onClick={() => void save()}>{busy() === "save" ? "Saving…" : `Save to ${colLabel(props.open.status ?? "backlog")}`}</button>
           </Show>
-          <button type="button" class="btn primary lg" disabled={!!busy() || (isNew() && !createdSlug() && !what().trim())} onClick={() => void go()}>
+          <button type="button" class="btn primary" disabled={!!busy() || (isNew() && !createdSlug() && !what().trim())} onClick={() => void go()}>
             {busy() === "go" ? "Starting…" : goLabel()}<Icon name="arrow" size={14} stroke={1.8} />
           </button>
         </>
@@ -254,7 +254,7 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
               {(h) => (
                 <button type="button" class={["dp-h", { on: harness() === h().id }]} aria-pressed={harness() === h().id ? "true" : "false"} disabled={!h().installed}
                   title={h().installed ? undefined : `${h().label} is not installed`} onClick={() => pickHarness(h().id)}>
-                  <span class="dp-h-k">{harnessKey(h().id)}</span>
+                  <span class="dp-h-k"><HarnessLogo harness={h().id} size={20} label={false} /></span>
                   <span class="dp-h-t">
                     <span class="ellipsis">{h().label}</span>
                     <span class="meta ellipsis">{!h().installed ? "not installed" : harness() === h().id ? model() : h().id === projectRunner().harness ? projectRunner().model : h().models[0] ?? "default"}</span>
@@ -292,7 +292,7 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
             </div>
           </div>
           <p class="meta">
-            <Show when={overridden()} fallback={<>project default · {runnerMeta(projectRunner())}</>}>
+            <Show when={overridden()} fallback={<>project default · <RunnerMeta runner={projectRunner()} size={12} /></>}>
               override · project default is {shortRunner(projectRunner())}; only this dispatch changes
             </Show>
           </p>

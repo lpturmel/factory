@@ -10,7 +10,7 @@ The UI has these screens:
 - **Pipeline** (`/p/:project/pipeline`): edit the project's markdown step files.
 - **Add project** (`/projects/new`).
 
-The approved design is the Design canvas "Factory — Quiet Machine redesign" (https://claude.ai/artifact/QrFcN6B1Zh3T8Y59Gmo7oB). Read it with the Artifact tool; no copy is kept in the repo. Tokens, motion and shared primitives are in `src/styles/app.css` and `src/components/ui.tsx`; each screen has its own sheet in `src/styles/`. A harness is always shown with `HarnessTile` and its `--h-cc/cx/ag` tokens (the `h-cc`/`h-cx`/`h-ag` classes set them for a subtree).
+The approved design is the Design canvas "Factory — Quiet Machine redesign" (https://claude.ai/artifact/QrFcN6B1Zh3T8Y59Gmo7oB). Read it with the Artifact tool; no copy is kept in the repo. Tokens, motion and shared primitives are in `src/styles/app.css` and `src/components/ui.tsx`; each screen has its own sheet in `src/styles/`. A harness on its own is shown with `HarnessTile` (its logo on a tinted tile) and its `--h-cc/cx/ag` tokens (the `h-cc`/`h-cx`/`h-ag` classes set them for a subtree); inline in meta lines it is a bare `HarnessLogo` or `RunnerMeta`.
 
 ## Run it
 

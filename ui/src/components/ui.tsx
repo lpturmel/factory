@@ -4,10 +4,10 @@ import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import DOMPurify from "dompurify";
 import type { HarnessId, RunState, Runner } from "../shared/model.ts";
-import { RUN_STATE, ago, harnessClass, harnessKey, harnessLabel, markdownHtml, runnerMeta, shortRunner } from "../data/format.ts";
+import { RUN_STATE, ago, harnessClass, harnessLabel, markdownHtml, shortRunner } from "../data/format.ts";
 import { type TrackTone, ringDash } from "../data/track.ts";
 import { useLive } from "../data/store.tsx";
-import { Icon, type IconName } from "./icons.tsx";
+import { HarnessLogo, Icon, type IconName } from "./icons.tsx";
 
 // ---------- state shapes ----------
 
@@ -62,12 +62,15 @@ export const Chip = (props: { tone?: ChipTone; sm?: boolean; title?: string; chi
 );
 
 /**
- * A harness's tinted 2-letter tile (CC, CX, AG): the one way a harness is shown. sm 20px (sidebar meters),
- * md 22px (board cards), lg 44px (Usage). An unknown harness gets neutral chip colours.
+ * A harness's tinted tile with its logo inside: the one way a harness is shown on its own. sm 20px (sidebar
+ * meters), md 22px (board cards), lg 44px (Usage). An unknown harness gets neutral chip colours and glyph.
  */
+const TILE_LOGO = { sm: 12, md: 12, lg: 24 } as const;
 export const HarnessTile = (props: { harness: HarnessId | string; size?: "sm" | "md" | "lg"; class?: string }) => (
   <span class={["harness-tile", harnessClass(props.harness), props.size === "md" ? null : props.size ?? null, props.class]}
-    role="img" aria-label={harnessLabel(props.harness as HarnessId)} title={harnessLabel(props.harness as HarnessId)}>{harnessKey(props.harness as HarnessId)}</span>
+    role="img" aria-label={harnessLabel(props.harness as HarnessId)} title={harnessLabel(props.harness as HarnessId)}>
+    <HarnessLogo harness={props.harness as HarnessId} size={TILE_LOGO[props.size ?? "md"]} label={false} />
+  </span>
 );
 
 export type PillTone = "lime" | "ember" | "iris" | "rose" | "outline";
@@ -81,8 +84,16 @@ export const Pill = (props: { tone?: PillTone; mark?: "dot" | "breathe" | "ping"
   </span>
 );
 
-/** Mono runner chip: "CC · opus · high". */
-export const RunnerChip = (props: { runner: Runner }) => <Chip title={shortRunner(props.runner)}>{runnerMeta(props.runner)}</Chip>;
+/** Runner line: harness logo, then " · model · effort"; the default model is left out ("<logo> · high"). */
+export const RunnerMeta = (props: { runner: Runner; size?: number }) => (
+  <span class="runner-meta">
+    <HarnessLogo harness={props.runner.harness} size={props.size} />
+    <span>{props.runner.model === "default" ? `· ${props.runner.effort}` : `· ${props.runner.model} · ${props.runner.effort}`}</span>
+  </span>
+);
+
+/** Mono runner chip: "<logo> · opus · high". */
+export const RunnerChip = (props: { runner: Runner }) => <Chip title={shortRunner(props.runner)}><RunnerMeta runner={props.runner} /></Chip>;
 
 /** A run state as a word in its signal colour, with a breathing dot while it runs. */
 export function StateWord(props: { state: RunState }) {

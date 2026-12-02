@@ -6,9 +6,9 @@ import type { Project, SecretAuditLine, SecretMeta, SecretRequest } from "../sha
 import { useLive } from "../data/store.tsx";
 import { ApiError, api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { ago, clock, harnessKey, ts } from "../data/format.ts";
+import { ago, clock, ts } from "../data/format.ts";
 import { useToasts } from "../components/toast.tsx";
-import { Icon } from "../components/icons.tsx";
+import { HarnessLogo, Icon } from "../components/icons.tsx";
 import { Ago, IconButton, Modal, PageHead, Skeleton } from "../components/ui.tsx";
 import "../styles/secrets.css";
 
@@ -203,7 +203,7 @@ function RequestCard(props: { req: SecretRequest; projects: Project[]; vault: Se
         <div class="secrets-req-what">
           <h2 id={`req-${r().id}`} class="mono secrets-req-name">{r().name}</h2>
           <span class="secrets-req-meta">
-            {r().harness ? harnessKey(r().harness) : "agent"} · {task()?.title ?? run()?.title ?? r().task ?? live.project(r().project)?.name ?? r().project}
+            <Show when={r().harness} fallback="agent"><HarnessLogo harness={r().harness!} size={12} /></Show> · {task()?.title ?? run()?.title ?? r().task ?? live.project(r().project)?.name ?? r().project}
             {" · "}{run()?.state === "waiting-secrets" ? "paused before start" : "paused"} <Ago t={r().created_at} />
             <Show when={run()}> · <a href={href(`/p/${encodeURIComponent(r().project)}/runs/${encodeURIComponent(run()!.id)}`)}>open run</a></Show>
           </span>

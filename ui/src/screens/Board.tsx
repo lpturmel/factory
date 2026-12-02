@@ -5,6 +5,7 @@
 // in the inspector sheet.
 import "../styles/board.css";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { type CronPreset, WEEKDAYS, cronToPreset, describeCron, presetToCron } from "../shared/cron.ts";
 import { useNavigate, useParams } from "@solidjs/router";
 import type { BacklogSyncStatus, HarnessId, Project, Step, Task, TaskKind, TaskStatus } from "../shared/model.ts";
@@ -12,11 +13,11 @@ import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
 import { BOARD_FILTERS, type BoardFilter, COLUMNS, type Move, applyMove, attention, awaitsApproval, cardHarness, groupColumns, isActiveRun, keyboardMove, liveTile } from "../data/board.ts";
-import { agoText, duration, harnessKey, runnerMeta, safeUrl, ts } from "../data/format.ts";
+import { agoText, duration, safeUrl, ts } from "../data/format.ts";
 import { runTrack, trackWord } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
-import { Icon } from "../components/icons.tsx";
-import { Empty, Front, HarnessTile, IconButton, Markdown, Ping, Segmented, Sheet, Skeleton, Track } from "../components/ui.tsx";
+import { HarnessLogo, Icon } from "../components/icons.tsx";
+import { Empty, Front, HarnessTile, IconButton, Markdown, Ping, RunnerMeta, Segmented, Sheet, Skeleton, Track } from "../components/ui.tsx";
 import { DispatchDialog, type DispatchOpen } from "../components/Dispatch.tsx";
 
 const FILTER_KEY = "factory-board-filter";
@@ -378,7 +379,7 @@ function BoardView(props: { project: Project }) {
               <a class="live-tile" href={href("/secrets")} title={q().why}>
                 <span class="live-title"><span class="grow ellipsis mono">{q().name}</span><Ping label="Needs you" /></span>
                 <Track segs={["needs", "todo", "todo", "todo"]} label="waiting on a secret" />
-                <span class="live-meta"><span class="grow ellipsis t-ember">grant key</span><span>{harnessKey(q().harness)}</span></span>
+                <span class="live-meta"><span class="grow ellipsis t-ember">grant key</span><Show when={q().harness}><HarnessLogo harness={q().harness!} size={12} /></Show></span>
               </a>
             )}
           </For>
@@ -578,12 +579,12 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
   const sourceUrl = () => safeUrl(t().sourceUrl);
   const prUrl = () => safeUrl(r()?.pr?.url);
   const rows = createMemo(() => {
-    const out: { k: string; v: string; tone?: "lime" | "rose" | "iris" | "ember" }[] = [
+    const out: { k: string; v: JSX.Element; tone?: "lime" | "rose" | "iris" | "ember" }[] = [
       { k: "kind", v: t().kind, tone: t().kind === "goal" ? "iris" : undefined },
       { k: "status", v: t().status },
     ];
     const runner = t().runner ?? props.project.settings?.runner;
-    if (runner) out.push({ k: "runner", v: `${runnerMeta(runner)}${t().runner ? "" : " (default)"}` });
+    if (runner) out.push({ k: "runner", v: <><RunnerMeta runner={runner} size={12} />{t().runner ? "" : " (default)"}</> });
     if (t().secrets.length) out.push({ k: "secrets", v: t().secrets.join(", ") });
     if (t().source) out.push({ k: "source", v: t().source! });
     if (t().author) out.push({ k: "author", v: t().author! });

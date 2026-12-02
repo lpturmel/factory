@@ -1,4 +1,10 @@
 // Line icons from the Quiet Machine canvas (16-unit grid, currentColor, 1.5 stroke). Decorative: always aria-hidden.
+// Harness logos (below) are the exception: filled marks, labelled unless their name is shown beside them.
+import { Show } from "solid-js";
+import type { HarnessId } from "../shared/model.ts";
+import { HARNESS_LABELS } from "../shared/model.ts";
+import { harnessLogoPath } from "../data/harness-logos.ts";
+
 type Glyph = { d: string; fill?: boolean };
 
 const G = {
@@ -60,6 +66,21 @@ export function Mark(props: { size?: number }) {
       <rect class="off" x="10" y="1" width="7" height="7" rx="1.5" />
       <rect class="off" x="1" y="10" width="7" height="7" rx="1.5" />
       <rect class="off" x="10" y="10" width="7" height="7" rx="1.5" />
+    </svg>
+  );
+}
+
+// ---------- harness logos ----------
+
+/** A harness's logo. Labelled (role="img", named) by default; `label={false}` when its name sits next to it. */
+export function HarnessLogo(props: { harness: HarnessId; size?: number; label?: boolean; class?: string }) {
+  const name = () => HARNESS_LABELS[props.harness] ?? props.harness;
+  const labelled = () => props.label !== false;
+  return (
+    <svg class={["harness-logo", props.class]} width={props.size ?? 14} height={props.size ?? 14} viewBox="0 0 24 24" fill="currentColor"
+      role={labelled() ? "img" : undefined} aria-label={labelled() ? name() : undefined} aria-hidden={labelled() ? undefined : "true"}>
+      <Show when={labelled()}><title>{name()}</title></Show>
+      <path d={harnessLogoPath(props.harness)} />
     </svg>
   );
 }

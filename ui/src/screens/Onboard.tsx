@@ -2,16 +2,16 @@
 // markdown onboarding puts in the repo), with merge, backlog source and the default runner.
 import "../styles/onboard.css";
 import { For, Show, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useNavigate } from "@solidjs/router";
 import type { BacklogSource, Effort, HarnessId, InspectResult, ProjectSettings } from "../shared/model.ts";
 import { DEFAULT_BACKLOG_LABEL, EFFORTS, HARNESS_IDS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { canSubmit, isCurrent, type Inspected } from "../data/onboard.ts";
-import { harnessKey } from "../data/format.ts";
 import { href } from "../data/mode.ts";
 import { useToasts } from "../components/toast.tsx";
-import { Icon } from "../components/icons.tsx";
+import { HarnessLogo, Icon } from "../components/icons.tsx";
 import { ErrorNote, PageHead } from "../components/ui.tsx";
 
 const DEFAULT_WRITES = [".factory/project.md", ".factory/verify.md", ".factory/checks.md", ".factory/steps/", ".factory/backlog/"];
@@ -50,7 +50,7 @@ function treeLines(rows: ReturnType<typeof fileTree>): { prefix: string; name: s
   });
 }
 
-type Found = { g: "✓" | "+" | "✕"; tone: "lime" | "quiet" | "rose"; v: string; k: string };
+type Found = { g: "✓" | "+" | "✕"; tone: "lime" | "quiet" | "rose"; v: JSX.Element; k: string };
 
 export default function Onboard() {
   const live = useLive();
@@ -149,7 +149,7 @@ export default function Onboard() {
     const hs = HARNESS_IDS.filter((x) => r.harnesses[x] !== undefined);
     if (hs.length) {
       const yes = hs.filter((x) => r.harnesses[x]);
-      out.push(yes.length ? { g: "✓", tone: "lime", v: yes.map(harnessKey).join(" · "), k: "harnesses" } : { g: "✕", tone: "rose", v: "no harness", k: "on this host" });
+      out.push(yes.length ? { g: "✓", tone: "lime", v: <span class="runner-meta">{yes.map((x) => <HarnessLogo harness={x} size={14} />)}</span>, k: "harnesses" } : { g: "✕", tone: "rose", v: "no harness", k: "on this host" });
     }
     if (r.suggestedChecks.length) out.push({ g: "✓", tone: "lime", v: r.suggestedChecks.join(", "), k: "checks found" });
     out.push(r.hasFactoryFolder ? { g: "✓", tone: "lime", v: ".factory/", k: "kept as is" } : { g: "+", tone: "quiet", v: "no .factory/", k: "will create" });
