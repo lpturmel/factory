@@ -59,20 +59,86 @@ export type MergeResult =
   | { ok: true; note: string; pr?: { number: number; url: string }; merged: boolean }
   | { ok: false; note: string };
 
+/** `git push --force-with-lease -u origin <branch>`. Never throws. */
+export async function pushBranch(conn: HostConn, wt: string, branch: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const r = await git(conn, wt, ["push", "--force-with-lease", "-u", "origin", branch], { timeoutMs: 300_000 });
+    if (r.code !== 0) return { ok: false, error: `push failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: `push failed: ${(e as Error).message}` };
+  }
+}
+
+/** The branch's open PR, from `gh pr view <branch>`; null when there is none or gh fails. Never throws. */
+export async function findOpenPr(conn: HostConn, wt: string, branch: string): Promise<{ number: number; url: string; draft: boolean } | null> {
+  try {
+    const found = await conn.exec(["gh", "pr", "view", branch, "--json", "number,url,state,isDraft"], { cwd: wt, timeoutMs: 60_000 });
+    if (found.code !== 0) return null;
+    const j = JSON.parse(found.stdout) as { number: number; url: string; state: string; isDraft: boolean };
+    return j.state === "OPEN" && Number.isInteger(j.number) ? { number: j.number, url: j.url, draft: !!j.isDraft } : null;
+  } catch { return null; }
+}
+
+/** `gh pr create`; returns the new PR or why it failed. */
+async function createPr(conn: HostConn, wt: string, o: { base: string; branch: string; title: string; body: string; draft: boolean }): Promise<{ ok: true; pr: { number: number; url: string } } | { ok: false; error: string }> {
+  const r = await conn.exec(["gh", "pr", "create", ...(o.draft ? ["--draft"] : []), "--base", o.base, "--head", o.branch, "--title", o.title, "--body-file", "-"], { cwd: wt, stdin: o.body, timeoutMs: 120_000 });
+  const url = r.stdout.trim().split("\n").pop() ?? "";
+  const m = /\/pull\/(\d+)/.exec(url);
+  if (r.code !== 0 || !m) return { ok: false, error: `gh pr create${o.draft ? " --draft" : ""} failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
+  return { ok: true, pr: { number: Number(m[1]), url } };
+}
+
+/**
+ * Opens the run's draft PR early, while the steps still run: reuses the branch's open PR when there is one
+ * (and rewrites its description), else `gh pr create --draft`. Never throws.
+ */
+export async function openDraftPr(conn: HostConn, wt: string, o: { base: string; branch: string; title: string; body: string }): Promise<{ ok: true; pr: { number: number; url: string }; created: boolean; note: string } | { ok: false; error: string }> {
+  try {
+    const found = await findOpenPr(conn, wt, o.branch);
+    if (found) {
+      const e = await editPrBody(conn, wt, found.number, o.body);
+      return { ok: true, pr: { number: found.number, url: found.url }, created: false, note: e.ok ? "" : `description not updated: ${e.error}` };
+    }
+    const c = await createPr(conn, wt, { ...o, draft: true });
+    return c.ok ? { ok: true, pr: c.pr, created: true, note: "" } : c;
+  } catch (e) {
+    return { ok: false, error: `opening the draft PR failed: ${(e as Error).message}` };
+  }
+}
+
+/**
+ * Whether HEAD merges cleanly into `ref`, without touching the worktree or the index
+ * (`git merge-tree --write-tree`). Throws GitError when git cannot tell.
+ */
+export async function conflictsWith(conn: HostConn, wt: string, ref: string): Promise<{ clean: true } | { clean: false; files: string[] }> {
+  const r = await git(conn, wt, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", ref]);
+  if (r.code === 0) return { clean: true };
+  if (r.code !== 1) throw new GitError(`git merge-tree HEAD ${ref}: ${(r.stderr || r.stdout).trim().slice(-400)}`);
+  // Exit 1: the first line is the tree, then one conflicted path per line.
+  const files = [...new Set(r.stdout.split("\n").slice(1).map((l) => l.trim()).filter(Boolean))];
+  return { clean: false, files };
+}
+
+/** Aborts a merge left in progress in the worktree (no-op when there is none). Never throws. */
+export async function abortMerge(conn: HostConn, wt: string): Promise<boolean> {
+  try {
+    const head = await git(conn, wt, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+    if (head.code !== 0) return false;
+    await git(conn, wt, ["merge", "--abort"]);
+    return true;
+  } catch { return false; }
+}
+
 /** Push the branch and open (or reuse) a PR; `auto` turns on auto-merge, `now` squash-merges it at once. */
 export async function mergePr(conn: HostConn, wt: string, o: { base: string; branch: string; title: string; body: string; existing: { number: number; url: string } | null; how: "open" | "auto" | "now" }): Promise<MergeResult> {
-  const push = await git(conn, wt, ["push", "--force-with-lease", "-u", "origin", o.branch], { timeoutMs: 300_000 });
-  if (push.code !== 0) return { ok: false, note: `push failed: ${(push.stderr || push.stdout).trim().slice(-300)}` };
+  const push = await pushBranch(conn, wt, o.branch);
+  if (!push.ok) return { ok: false, note: push.error };
   let pr = o.existing;
-  // A step may already have opened a (draft) PR for this branch, e.g. so CI runs on it.
+  // The engine opened a draft PR while the steps ran (or a step did): reuse it and mark it ready.
   let draft = false;
-  const found = await conn.exec(["gh", "pr", "view", o.branch, "--json", "number,url,state,isDraft"], { cwd: wt, timeoutMs: 60_000 });
-  if (found.code === 0) {
-    try {
-      const j = JSON.parse(found.stdout) as { number: number; url: string; state: string; isDraft: boolean };
-      if (j.state === "OPEN") { pr = { number: j.number, url: j.url }; draft = j.isDraft; }
-    } catch { /* not JSON: treat as no PR */ }
-  }
+  const found = await findOpenPr(conn, wt, o.branch);
+  if (found) { pr = { number: found.number, url: found.url }; draft = found.draft; }
   let editNote = "";
   if (pr) {
     // A reused PR keeps its old description unless it is rewritten; a failure here never stops the merge.
@@ -84,11 +150,9 @@ export async function mergePr(conn: HostConn, wt: string, o: { base: string; bra
     if (r.code !== 0) return { ok: false, note: `gh pr ready #${pr.number} failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
   }
   if (!pr) {
-    const r = await conn.exec(["gh", "pr", "create", "--base", o.base, "--head", o.branch, "--title", o.title, "--body-file", "-"], { cwd: wt, stdin: o.body, timeoutMs: 120_000 });
-    const url = r.stdout.trim().split("\n").pop() ?? "";
-    const m = /\/pull\/(\d+)/.exec(url);
-    if (r.code !== 0 || !m) return { ok: false, note: `gh pr create failed: ${(r.stderr || r.stdout).trim().slice(-300)}` };
-    pr = { number: Number(m[1]), url };
+    const c = await createPr(conn, wt, { base: o.base, branch: o.branch, title: o.title, body: o.body, draft: false });
+    if (!c.ok) return { ok: false, note: c.error };
+    pr = c.pr;
   }
   if (o.how === "now") {
     const r = await conn.exec(["gh", "pr", "merge", String(pr.number), "--squash"], { cwd: wt, timeoutMs: 300_000 });

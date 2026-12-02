@@ -1,6 +1,6 @@
 // A fake harness CLI for engine tests. Prints canned Claude-style stream-json and does what the
 // plan says for the current step (env FACTORY_STEP, or `<step>#<lane>` for a review lane): write the output file, commit, ask for a
-// secret, sleep, or fail. Usage: bun fake-agent.ts <plan.json> [--resume <session>] [--read-only] -- <prompt>
+// secret, run a shell command, sleep, or fail. Usage: bun fake-agent.ts <plan.json> [--resume <session>] [--read-only] -- <prompt>
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -13,6 +13,8 @@ export interface FakeAction {
   extra?: string;
   /** Create a file and commit it in the worktree. */
   commit?: string;
+  /** A shell command run in the cwd (after `commit`, before writing the output), e.g. to resolve a merge. */
+  sh?: string;
   /** File a secret request for this name and stop without writing, unless the env already has it. */
   needSecret?: string;
   /** Print this text as an assistant message (secret values here test redaction). */
@@ -83,6 +85,12 @@ if (readOnly) {
     const git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: process.cwd() });
     git("add", "-A");
     git("-c", "user.email=fake@example.com", "-c", "user.name=fake", "commit", "-q", "-m", `fake: ${act.commit}`);
+  }
+  if (act.sh) {
+    Bun.spawnSync(["sh", "-c", act.sh], {
+      cwd: process.cwd(), stdout: "ignore", stderr: "ignore",
+      env: { ...process.env, GIT_AUTHOR_NAME: "fake", GIT_AUTHOR_EMAIL: "fake@example.com", GIT_COMMITTER_NAME: "fake", GIT_COMMITTER_EMAIL: "fake@example.com" },
+    });
   }
   if (writes && (act.write !== undefined || act.verdict)) {
     const it = process.env.FACTORY_ITERATION ?? "1";

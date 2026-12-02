@@ -8,7 +8,11 @@ import { summaryBullets } from "./parse.ts";
 export const PR_BODY_MAX = 60_000;
 const LIST_CAP = 50;
 
-export type PrStatus = { phase: "ready" } | { phase: "updating"; step: string | null; iteration: number };
+export type PrStatus =
+  | { phase: "ready" }
+  | { phase: "updating"; step: string | null; iteration: number }
+  /** The draft PR the engine opens while the run still builds, before it ever reached merge. */
+  | { phase: "building"; step: string | null; iteration: number };
 
 export interface PrBodyInput {
   id: string;
@@ -54,9 +58,12 @@ function capLines(lines: string[], noun: string): string[] {
 
 export function buildPrBody(i: PrBodyInput): string {
   const out: string[] = [];
+  const where = (st: { step: string | null; iteration: number }) => `${st.step ? `step \`${st.step}\`` : "all steps done, about to merge"}, iteration ${st.iteration}`;
   out.push(i.status.phase === "ready"
     ? "**Status: ready for your review.** Every step passed; this is what the run did."
-    : `**Status: updating.** The run is working again (${i.status.step ? `step \`${i.status.step}\`` : "all steps done, about to merge"}, iteration ${i.status.iteration}); this description is refreshed as it goes, and the diff updates at the next merge.`);
+    : i.status.phase === "building"
+      ? `**Status: draft, still building.** The run is at work (${where(i.status)}); its commits are pushed after each step and this description is refreshed as it goes. The PR is marked ready when every step has passed.`
+      : `**Status: updating.** The run is working again (${where(i.status)}); this description is refreshed as it goes, and the diff updates at the next merge.`);
   out.push("");
   if (i.issue) out.push(`Closes #${i.issue}`, "");
 

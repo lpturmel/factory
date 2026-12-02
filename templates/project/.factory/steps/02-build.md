@@ -23,7 +23,11 @@ You build one iteration of this run in the worktree, and commit.
 - Work only inside the worktree, on its branch. Commit your work (several
   commits are fine) and leave the worktree clean.
 - Never push, never open or merge PRs, never switch branches, never touch the
-  main checkout or other worktrees.
+  main checkout or other worktrees. The engine pushes your commits after each
+  step (and, in the PR merge modes, opens a draft PR early).
+- Don't merge or rebase the base branch into the run's branch, and don't stop
+  over conflicts with the base: the factory resolves those in a separate
+  session before it merges.
 - Don't change the factory's own files under `.factory/` (steps, checks,
   verify list, settings).
 - Update tests as the feature needs; never weaken, skip or special-case a test

@@ -45,6 +45,15 @@ describe("buildPrBody", () => {
     expect(b.split("\n")[0]).toContain("iteration 3");
   });
 
+  it("a building status says the draft is still in progress and names the step", () => {
+    const b = buildPrBody(base({ status: { phase: "building", step: "03-review.md", iteration: 1 } }));
+    const first = b.split("\n")[0];
+    expect(first).toContain("draft, still building");
+    expect(first).toContain("03-review.md");
+    expect(first).toContain("iteration 1");
+    expect(first).not.toContain("ready for your review");
+  });
+
   it("blockers come before review notes, build notes, risk, assumptions and out of scope", () => {
     const b = buildPrBody(base({
       checks: { passed: 1, total: 3 },
