@@ -153,6 +153,17 @@ export interface Task {
   updated_at: string;
   /** Set when the card's file can't be parsed; such a card is shown but not moved or edited by the app. */
   error?: string | null;
+  /** Recurring dispatch (front matter `schedule`, `schedule_enabled`, ...); null when the card has none. */
+  schedule: TaskSchedule | null;
+}
+
+export interface TaskSchedule {
+  cron: string;                 // 5-field cron, server local time
+  enabled: boolean;
+  next_at: string | null;       // next due time (in the past when overdue); null when the cron is invalid or can't match
+  last_at: string | null;       // last firing
+  last: string | null;          // "dispatched <run-id>" | "skipped: <reason>" | "failed: <message>"
+  error: string | null;         // set when the cron is invalid
 }
 
 export interface TaskPatch {
@@ -163,6 +174,8 @@ export interface TaskPatch {
   runner?: Runner | null;
   secrets?: string[];
   body?: string;
+  /** Sets the card's schedule; null removes it. */
+  schedule?: { cron: string; enabled: boolean } | null;
 }
 
 // ---------- runs ----------

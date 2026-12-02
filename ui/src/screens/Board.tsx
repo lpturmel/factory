@@ -5,6 +5,7 @@
 // in the inspector sheet.
 import "../styles/board.css";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
+import { type CronPreset, WEEKDAYS, cronToPreset, describeCron, presetToCron } from "../shared/cron.ts";
 import { useNavigate, useParams } from "@solidjs/router";
 import type { BacklogSyncStatus, Project, Step, Task, TaskKind, TaskStatus } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
@@ -496,6 +497,11 @@ function Card(props: CardProps) {
         <Show when={waitingKey()}><Icon name="key" size={14} class="t-ember" /><span class="sr-only">waiting on a secret</span></Show>
         <Show when={props.task.status === "done"}><Icon name="check" size={13} stroke={1.7} /><span class="sr-only">done</span></Show>
         <Show when={props.task.error}><span class="t-rose" title={props.task.error!}>unreadable</span></Show>
+        <Show when={props.task.schedule}>
+          <span class={["card-sched", { off: !props.task.schedule!.enabled || !!props.task.schedule!.error }]} title={scheduleTitle(props.task.schedule!)}>
+            <Icon name="clock" size={13} /><span class="sr-only">{scheduleTitle(props.task.schedule!)}</span>
+          </span>
+        </Show>
         <span class="grow ellipsis">{src()}</span>
         <Show when={harness()}><span>{harnessKey(harness())}</span></Show>
       </span>
@@ -595,6 +601,7 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
       <Show when={r() && (attention(r()) || awaitsApproval(r()))}>
         <p class="note needs"><Icon name="alert" /><span>{attention(r())!.headline}</span></p>
       </Show>
+      <Show when={!t().error}><ScheduleSection task={t()} project={props.project.slug} /></Show>
       <Show when={t().body.trim()} fallback={<p class="md">No body yet. Edit {t().file} to add detail.</p>}>
         <Markdown text={t().body} />
       </Show>
@@ -605,5 +612,180 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
         </div>
       </Show>
     </Sheet>
+  );
+}
+
+// ---------- schedule ----------
+
+type PresetKind = CronPreset["kind"];
+const PRESETS: { key: PresetKind; label: string }[] = [
+  { key: "minutes", label: "Every N minutes" },
+  { key: "hours", label: "Every N hours" },
+  { key: "daily", label: "Daily at…" },
+  { key: "weekly", label: "Weekly on…" },
+  { key: "custom", label: "Custom cron" },
+];
+
+const whenText = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function scheduleTitle(s: NonNullable<Task["schedule"]>): string {
+  if (s.error) return `Schedule: ${s.error}`;
+  return `${describeCron(s.cron)}${s.enabled ? "" : " (off)"}`;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const clampInt = (v: string, lo: number, hi: number, dflt: number) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && v.trim() !== "" ? Math.min(hi, Math.max(lo, n)) : dflt;
+};
+
+/** The card's recurring dispatch: preset picker that builds a cron, On/Off, Save and Remove. */
+function ScheduleSection(props: { task: Task; project: string }) {
+  const toasts = useToasts();
+  const sc = () => props.task.schedule;
+  const [adding, setAdding] = createSignal(false);
+  const [kind, setKind] = createSignal<PresetKind>("daily");
+  const [everyMin, setEveryMin] = createSignal("15");
+  const [everyHour, setEveryHour] = createSignal("2");
+  const [time, setTime] = createSignal("09:00");
+  const [day, setDay] = createSignal(1);
+  const [custom, setCustom] = createSignal("");
+  const [enabled, setEnabled] = createSignal(true);
+  const [busy, setBusy] = createSignal(false);
+  const [err, setErr] = createSignal<string | null>(null);
+
+  // Load the saved schedule into the form (again when another card opens or the saved schedule changes).
+  createEffect(() => [props.task.slug, sc()?.cron ?? null, sc()?.enabled ?? null] as const, ([, cron, on]) => {
+    setAdding(false);
+    setErr(null);
+    setEnabled(on ?? true);
+    const p = cronToPreset(cron ?? "0 9 * * *");
+    setKind(p.kind);
+    setCustom(cron ?? "");
+    if (p.kind === "minutes") setEveryMin(String(p.every));
+    if (p.kind === "hours") setEveryHour(String(p.every));
+    if (p.kind === "daily" || p.kind === "weekly") setTime(`${pad2(p.hour)}:${pad2(p.minute)}`);
+    if (p.kind === "weekly") setDay(p.day);
+  });
+
+  const cron = createMemo(() => {
+    const [hh, mm] = time().split(":").map((x) => Number(x));
+    const hour = Number.isFinite(hh) ? hh : 9, minute = Number.isFinite(mm) ? mm : 0;
+    switch (kind()) {
+      case "minutes": return presetToCron({ kind: "minutes", every: clampInt(everyMin(), 1, 59, 15) });
+      case "hours": return presetToCron({ kind: "hours", every: clampInt(everyHour(), 1, 23, 2) });
+      case "daily": return presetToCron({ kind: "daily", hour, minute });
+      case "weekly": return presetToCron({ kind: "weekly", day: day(), hour, minute });
+      case "custom": return custom().trim();
+    }
+  });
+
+  const pickKind = (k: PresetKind) => {
+    if (k === "custom" && !custom().trim()) setCustom(cron());
+    setKind(k);
+  };
+
+  async function save(next: { cron: string; enabled: boolean } | null) {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.patchTask(props.project, props.task.slug, { schedule: next });
+      if (!next) toasts.show("Schedule removed");
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const editing = () => !!sc() || adding();
+  const nextText = () => {
+    const s = sc();
+    if (!s || !s.enabled || s.error) return null;
+    if (!s.next_at) return "never (no matching date)";
+    return Date.parse(s.next_at) <= Date.now() ? "due now" : whenText(s.next_at);
+  };
+
+  return (
+    <section class="sched" aria-label="Schedule">
+      <div class="row">
+        <span class="label grow">Schedule</span>
+        <Show when={sc()}>
+          <span class={["chip", "sm", sc()!.enabled && !sc()!.error ? "lime" : "outline"]}>{sc()!.error ? "invalid" : sc()!.enabled ? "on" : "off"}</span>
+        </Show>
+      </div>
+      <Show when={editing()} fallback={
+        <div class="row wrap">
+          <button type="button" class="btn sm" onClick={() => setAdding(true)}><Icon name="clock" size={14} />Add schedule</button>
+          <span class="hint">Dispatch this card by itself every few minutes, hours, or on set days.</span>
+        </div>
+      }>
+        <Show when={sc()}>
+          <dl class="front">
+            <dt>runs</dt><dd>{sc()!.error ? sc()!.cron : describeCron(sc()!.cron)}</dd>
+            <Show when={sc()!.error}><dt>error</dt><dd class="rose">{sc()!.error}</dd></Show>
+            <Show when={nextText()}><dt>next</dt><dd>{nextText()}</dd></Show>
+            <Show when={sc()!.last_at}>
+              <dt>last</dt>
+              <dd class={sc()!.last?.startsWith("failed") ? "rose" : sc()!.last?.startsWith("skipped") ? "ember" : undefined}>
+                {whenText(sc()!.last_at!)}{sc()!.last ? ` · ${sc()!.last}` : ""}
+              </dd>
+            </Show>
+          </dl>
+        </Show>
+        <div class="sched-form">
+          <label class="field">
+            <span class="field-label">Repeat</span>
+            <select value={kind()} onChange={(e) => pickKind(e.currentTarget.value as PresetKind)}>
+              <For each={PRESETS}>{(o) => <option value={o.key}>{o.label}</option>}</For>
+            </select>
+          </label>
+          <Show when={kind() === "minutes"}>
+            <label class="field">
+              <span class="field-label">Minutes</span>
+              <input type="number" min="1" max="59" class="mono" value={everyMin()} onInput={(e) => setEveryMin(e.currentTarget.value)} />
+            </label>
+          </Show>
+          <Show when={kind() === "hours"}>
+            <label class="field">
+              <span class="field-label">Hours</span>
+              <input type="number" min="1" max="23" class="mono" value={everyHour()} onInput={(e) => setEveryHour(e.currentTarget.value)} />
+            </label>
+          </Show>
+          <Show when={kind() === "weekly"}>
+            <label class="field">
+              <span class="field-label">Day</span>
+              <select value={String(day())} onChange={(e) => setDay(Number(e.currentTarget.value))}>
+                <For each={[1, 2, 3, 4, 5, 6, 0]}>{(d) => <option value={String(d)}>{WEEKDAYS[d]}</option>}</For>
+              </select>
+            </label>
+          </Show>
+          <Show when={kind() === "daily" || kind() === "weekly"}>
+            <label class="field">
+              <span class="field-label">At</span>
+              <input type="time" class="mono" value={time()} onInput={(e) => setTime(e.currentTarget.value)} />
+            </label>
+          </Show>
+          <Show when={kind() === "custom"}>
+            <label class="field sched-cron">
+              <span class="field-label">Cron · min hour day month weekday</span>
+              <input type="text" class="mono" spellcheck={false} autocomplete="off" placeholder="*/30 9-17 * * 1-5" value={custom()} onInput={(e) => setCustom(e.currentTarget.value)} />
+            </label>
+          </Show>
+        </div>
+        <Show when={kind() !== "custom"}><span class="hint">cron <span class="mono">{cron()}</span> · server time</span></Show>
+        <Show when={err()}><p class="note fail" role="alert"><Icon name="alert" /><span>{err()}</span></p></Show>
+        <div class="row wrap">
+          <Segmented label="Schedule on or off" value={enabled() ? "on" : "off"} options={[{ key: "on", label: "On" }, { key: "off", label: "Off" }]}
+            onChange={(k) => setEnabled(k === "on")} />
+          <span class="grow" />
+          <Show when={sc()} fallback={<button type="button" class="btn sm text" onClick={() => { setAdding(false); setErr(null); }}>Cancel</button>}>
+            <button type="button" class="btn sm text danger" disabled={busy()} onClick={() => void save(null)}>Remove</button>
+          </Show>
+          <button type="button" class="btn sm primary" disabled={busy() || !cron()} onClick={() => void save({ cron: cron(), enabled: enabled() })}>Save</button>
+        </div>
+      </Show>
+    </section>
   );
 }

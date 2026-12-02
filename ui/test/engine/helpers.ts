@@ -210,7 +210,7 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
     addTask(slug, t = {}) {
       const task: Task = {
         slug, project: "demo", file: `.factory/backlog/${slug}.md`, title: t.title ?? `Task ${slug}`, status: "backlog", kind: "task", order: 0,
-        runner: null, secrets: [], source: null, sourceUrl: null, author: null, body: "Make it so.", doneWhen: [], run: null, updated_at: "", ...t,
+        runner: null, secrets: [], source: null, sourceUrl: null, author: null, body: "Make it so.", doneWhen: [], run: null, updated_at: "", schedule: null, ...t,
       };
       tasks.set(slug, task);
       const doneWhen = task.doneWhen.length ? `\n\n## Done when\n\n${task.doneWhen.map((x) => `- [ ] ${x}`).join("\n")}\n` : "";

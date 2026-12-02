@@ -219,6 +219,16 @@ export interface BacklogService {
   stop(): void;
 }
 
+// ---------- scheduled cards (ui/server/projects/schedule.ts) ----------
+
+export interface SchedulerService {
+  /** Begins the 30 s loop. */
+  start(): void;
+  stop(): void;
+  /** One pass over every project's scheduled cards (tests call it directly). Skipped while one is running. */
+  tick(): Promise<void>;
+}
+
 // ---------- wiring ----------
 
 export interface Services {
@@ -233,6 +243,7 @@ export interface Services {
   inbox: InboxService;
   usage: UsageService;
   backlog: BacklogService;
+  scheduler: SchedulerService;
   /** Main port: the UI and every /api route except /api/agent/*. */
   port: number;
   /** Agent port: only /api/agent/* (run token required). FACTORY_URL and ssh reverse tunnels use it. */
