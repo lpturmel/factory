@@ -1,37 +1,74 @@
-// Small shared pieces: tags, chips, badges, header, modal, markdown, empty and loading states.
+// Shared Quiet Machine primitives: state track, ring, ping, chips, inspector sheet, modal, markdown,
+// tabs, empty/loading/error states. Class names live in styles/app.css.
 import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import type { HarnessId, RunState, Runner, TaskKind } from "../shared/model.ts";
-import { RUN_STATE, ago, shortRunner } from "../data/format.ts";
+import type { RunState, Runner } from "../shared/model.ts";
+import { RUN_STATE, ago, runnerMeta, shortRunner } from "../data/format.ts";
+import { type TrackTone, ringDash } from "../data/track.ts";
 import { useLive } from "../data/store.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 
-export function KindTag(props: { kind: TaskKind; big?: boolean }) {
-  return <span class={["kind-tag", props.kind, { big: props.big }]}>{props.kind === "goal" ? "Goal loop" : "Task"}</span>;
-}
+// ---------- state shapes ----------
 
-export const HarnessDot = (props: { harness: HarnessId }) => <span class={["hdot", props.harness]} aria-hidden="true" />;
+const TONE_WORD: Record<TrackTone, string> = { done: "done", live: "running", needs: "needs you", goal: "goal loop", paused: "paused", fail: "failed", todo: "to do" };
 
-export function RunnerChip(props: { runner: Runner; title?: string }) {
+/** The 4-segment state track. */
+export function Track(props: { segs: TrackTone[]; label?: string; thick?: boolean; class?: string }) {
+  const label = () => props.label ?? props.segs.map((s) => TONE_WORD[s]).join(", ");
   return (
-    <span class="runner-chip" title={props.title ?? shortRunner(props.runner)}>
-      <HarnessDot harness={props.runner.harness} />{shortRunner(props.runner)}
+    <span class={["track", props.class, { thick: props.thick }]} role="img" aria-label={label()}>
+      <For each={props.segs} keyed={false}>{(s) => <span class={["seg", s()]} />}</For>
     </span>
   );
 }
 
-export const Ping = (props: { tone?: "run" | "warn" | "ok" | "attn"; label?: string }) => (
-  <span class={["ping", props.tone ?? "run"]} role={props.label ? "img" : undefined} aria-label={props.label} aria-hidden={props.label ? undefined : "true"} />
+/** A progress ring: `share` 0..1. `children` sits in the middle. */
+export function Ring(props: { share: number; size?: number; stroke?: number; tone?: "lime" | "ember" | "bone" | "quiet"; soft?: boolean; label?: string; children?: JSX.Element }) {
+  const size = () => props.size ?? 16;
+  const sw = () => props.stroke ?? 2;
+  const r = () => (size() - sw()) / 2;
+  const c = () => size() / 2;
+  return (
+    <span class={["ring", props.tone && props.tone !== "quiet" ? props.tone : null, { soft: props.soft }]} style={{ width: `${size()}px`, height: `${size()}px` }}
+      role={props.label ? "img" : undefined} aria-label={props.label} aria-hidden={props.label ? undefined : "true"}>
+      <svg width={size()} height={size()} viewBox={`0 0 ${size()} ${size()}`} aria-hidden="true">
+        <circle class="ring-bg" cx={c()} cy={c()} r={r()} fill="none" stroke-width={sw()} />
+        <Show when={props.share > 0}>
+          <circle class="ring-fg" cx={c()} cy={c()} r={r()} fill="none" stroke-width={sw()} stroke-linecap="round"
+            stroke-dasharray={ringDash(props.share, r())} transform={`rotate(-90 ${c()} ${c()})`} />
+        </Show>
+      </svg>
+      {props.children}
+    </span>
+  );
+}
+
+/** The needs-you ping: the only thing that pulls the eye. */
+export const Ping = (props: { label?: string }) => (
+  <span class="ping" role={props.label ? "img" : undefined} aria-label={props.label} aria-hidden={props.label ? undefined : "true"} />
 );
 
-export function StateBadge(props: { state: RunState }) {
-  const s = () => RUN_STATE[props.state];
+export const Dot = (props: { tone?: "lime" | "ember" | "iris" | "rose"; breathe?: boolean; label?: string; class?: string }) => (
+  <span class={["dot", props.tone, props.class, { breathe: props.breathe }]} role={props.label ? "img" : undefined} aria-label={props.label} aria-hidden={props.label ? undefined : "true"} />
+);
+
+export type ChipTone = "iris" | "ember" | "lime" | "rose" | "outline";
+export const Chip = (props: { tone?: ChipTone; sm?: boolean; title?: string; children: JSX.Element }) => (
+  <span class={["chip", props.tone, { sm: props.sm }]} title={props.title}>{props.children}</span>
+);
+
+/** Mono runner chip: "CC · opus · high". */
+export const RunnerChip = (props: { runner: Runner }) => <Chip title={shortRunner(props.runner)}>{runnerMeta(props.runner)}</Chip>;
+
+/** A run state as a word in its signal colour, with a breathing dot while it runs. */
+export function StateWord(props: { state: RunState }) {
+  const tone = () => ({ running: "lime", "needs-you": "ember", "waiting-secrets": "ember", failed: "rose" } as Partial<Record<RunState, string>>)[props.state];
   return (
-    <span class={["state-badge", s().tone]}>
-      <Show when={props.state === "running"} fallback={<span class="dot" aria-hidden="true" />}><Ping /></Show>
-      {s().label}
+    <span class={["state-word", tone() ? `t-${tone()}` : "ash"]} style={{ display: "inline-flex", "align-items": "center", gap: "8px" }}>
+      <Show when={props.state === "running"} fallback={<Show when={tone() === "ember"}><Ping /></Show>}><Dot tone="lime" breathe /></Show>
+      {RUN_STATE[props.state].label.toLowerCase()}
     </span>
   );
 }
@@ -42,13 +79,15 @@ export function Ago(props: { t: string | number | null | undefined; suffix?: str
   return <time datetime={typeof props.t === "string" ? props.t : undefined} title={typeof props.t === "string" ? new Date(props.t).toLocaleString() : undefined}>{ago(props.t, live.now())}{props.suffix ?? ""}</time>;
 }
 
-export function Segmented<K extends string>(props: { label: string; value: K; options: { key: K; label: string; count?: number }[]; onChange: (k: K) => void }) {
+// ---------- controls ----------
+
+export function Segmented<K extends string>(props: { label: string; value: K; options: { key: K; label: JSX.Element; count?: number }[]; onChange: (k: K) => void; lg?: boolean }) {
   return (
-    <div class="seg" role="group" aria-label={props.label}>
+    <div class={["seg-ctl", { lg: props.lg }]} role="group" aria-label={props.label}>
       <For each={props.options} keyed={(o) => o.key}>
         {(o) => (
           <button type="button" aria-pressed={props.value === o().key ? "true" : "false"} onClick={() => props.onChange(o().key)}>
-            {o().label}<Show when={o().count}><span class="seg-n">{o().count}</span></Show>
+            {o().label}<Show when={o().count != null}><span class="n">{o().count}</span></Show>
           </button>
         )}
       </For>
@@ -56,24 +95,89 @@ export function Segmented<K extends string>(props: { label: string; value: K; op
   );
 }
 
-export function PageHeader(props: { title: JSX.Element; sub?: JSX.Element; children?: JSX.Element; crumbs?: JSX.Element }) {
+/** Underline filter tabs. */
+export function Tabs<K extends string>(props: { label: string; value: K; options: { key: K; label: string; count?: number }[]; onChange: (k: K) => void }) {
+  return (
+    <div class="tabs" role="tablist" aria-label={props.label}>
+      <For each={props.options} keyed={(o) => o.key}>
+        {(o) => (
+          <button type="button" role="tab" aria-selected={props.value === o().key ? "true" : "false"} onClick={() => props.onChange(o().key)}>
+            {o().label}<Show when={o().count != null}><span class="n">{o().count}</span></Show>
+          </button>
+        )}
+      </For>
+    </div>
+  );
+}
+
+export function IconButton(props: { icon: IconName; label: string; onClick?: () => void; size?: "sm" | "xs"; disabled?: boolean; pressed?: boolean; iconSize?: number; class?: string }) {
+  return (
+    <button type="button" class={["icon-btn", props.size, props.class]} aria-label={props.label} title={props.label} disabled={props.disabled}
+      aria-pressed={props.pressed == null ? undefined : props.pressed ? "true" : "false"} onClick={() => props.onClick?.()}>
+      <Icon name={props.icon} size={props.iconSize ?? (props.size ? 12 : 16)} stroke={props.size ? 1.6 : 1.5} />
+    </button>
+  );
+}
+
+// ---------- page ----------
+
+export function PageHead(props: { title: JSX.Element; eyebrow?: JSX.Element; children?: JSX.Element }) {
   return (
     <header class="page-head">
-      <Show when={props.crumbs}><nav class="crumbs" aria-label="Breadcrumb">{props.crumbs}</nav></Show>
-      <div class="page-head-row">
-        <div class="page-head-text"><h1>{props.title}</h1></div>
-        <Show when={props.children}><div class="page-actions">{props.children}</div></Show>
+      <div class="page-title">
+        <Show when={props.eyebrow}><span class="eyebrow">{props.eyebrow}</span></Show>
+        <h1>{props.title}</h1>
       </div>
-      <Show when={props.sub}><div class="page-sub">{props.sub}</div></Show>
+      {props.children}
     </header>
   );
 }
+
+// ---------- inspector sheet ----------
+
+/**
+ * The inspector side sheet: mono path header, optional actions, close button, then content.
+ * Escape closes it; focus moves in on open and back to the opener on close.
+ */
+export function Sheet(props: { path: JSX.Element; label: string; onClose: () => void; actions?: JSX.Element; children: JSX.Element }) {
+  let box!: HTMLElement;
+  const opener = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+  onSettled(() => {
+    requestAnimationFrame(() => box?.querySelector<HTMLElement>(".sheet-close")?.focus());
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); props.onClose(); } };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); opener?.focus?.(); };
+  });
+  return (
+    <aside ref={box} class="sheet" role="dialog" aria-label={props.label}>
+      <div class="sheet-head">
+        <span class="sheet-path">{props.path}</span>
+        {props.actions}
+        <button type="button" class="icon-btn sm sheet-close" aria-label="Close" onClick={() => props.onClose()}><Icon name="x" size={12} stroke={1.6} /></button>
+      </div>
+      {props.children}
+    </aside>
+  );
+}
+
+/** Front-matter grid: key / value rows in mono. */
+export function Front(props: { rows: { k: string; v: JSX.Element; tone?: "lime" | "rose" | "iris" | "ember" }[] }) {
+  return (
+    <Show when={props.rows.length}>
+      <dl class="front">
+        <For each={props.rows}>{(r) => <><dt>{r.k}</dt><dd class={r.tone}>{r.v}</dd></>}</For>
+      </dl>
+    </Show>
+  );
+}
+
+// ---------- modal ----------
 
 /**
  * Native modal dialog, shown on mount: focus trap, Escape and backdrop click close it,
  * focus returns to the opener. Render it under a <Show>.
  */
-export function Modal(props: { title: JSX.Element; onClose: () => void; children: JSX.Element; footer?: JSX.Element; wide?: boolean; class?: string; labelId?: string }) {
+export function Modal(props: { title: JSX.Element; sub?: JSX.Element; onClose: () => void; children: JSX.Element; footer?: JSX.Element; wide?: boolean; class?: string; labelId?: string }) {
   let dialog!: HTMLDialogElement;
   const opener = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
   const id = props.labelId ?? `dlg-${Math.random().toString(36).slice(2, 8)}`;
@@ -93,8 +197,8 @@ export function Modal(props: { title: JSX.Element; onClose: () => void; children
     <dialog ref={dialog} class={["modal", props.class, { wide: props.wide }]} aria-labelledby={id}>
       <div class="modal-in">
         <div class="modal-head">
-          <h2 id={id}>{props.title}</h2>
-          <button type="button" class="icon-btn" aria-label="Close" onClick={() => dialog.close()}><Icon name="x" /></button>
+          <h2 id={id}><Show when={props.sub}><span class="modal-sub">{props.sub}</span></Show>{props.title}</h2>
+          <button type="button" class="icon-btn sm" aria-label="Close" onClick={() => dialog.close()}><Icon name="x" size={12} stroke={1.6} /></button>
         </div>
         <div class="modal-body">{props.children}</div>
         <Show when={props.footer}><div class="modal-foot">{props.footer}</div></Show>
@@ -103,43 +207,13 @@ export function Modal(props: { title: JSX.Element; onClose: () => void; children
   );
 }
 
-/** Sanitized markdown: step outputs and inbox bodies can quote text anyone wrote. */
+// ---------- text ----------
+
+/** Sanitized, muted markdown: step outputs and inbox bodies can quote text anyone wrote. */
 export function Markdown(props: { text: string; class?: string }) {
   const html = createMemo(() => DOMPurify.sanitize(marked.parse(props.text ?? "", { async: false }) as string));
   return <div class={["md", props.class]} innerHTML={html()} />;
 }
-
-export function Empty(props: { icon?: IconName; title: string; children?: JSX.Element }) {
-  return (
-    <div class="empty">
-      <div class="empty-ill" aria-hidden="true"><span><Icon name={props.icon ?? "board"} size={26} /></span></div>
-      <div class="empty-text">
-        <h2>{props.title}</h2>
-        <Show when={props.children}><div class="muted">{props.children}</div></Show>
-      </div>
-    </div>
-  );
-}
-
-export function Skeleton(props: { lines?: number; label?: string }) {
-  return (
-    <div class="skel-block" role="status" aria-label={props.label ?? "Loading"}>
-      <For each={Array.from({ length: props.lines ?? 3 }, (_, i) => i)}>{(i) => <span class="skel" style={{ width: `${[72, 56, 64, 48][i % 4]}%` }} />}</For>
-    </div>
-  );
-}
-
-export function ErrorNote(props: { error: string; onRetry?: () => void }) {
-  return (
-    <div class="note attn" role="alert">
-      <Icon name="alert" />
-      <span>{props.error}</span>
-      <Show when={props.onRetry}><button type="button" class="linkish" onClick={() => props.onRetry?.()}>Retry</button></Show>
-    </div>
-  );
-}
-
-export const Mono = (props: { children: JSX.Element }) => <span class="mono">{props.children}</span>;
 
 /**
  * Clamps its content to `lines` lines (CSS line-clamp). A "more"/"less" toggle shows only when the
@@ -161,9 +235,41 @@ export function Clamp(props: { lines: number; children: JSX.Element; class?: str
     <div class={["clamp-wrap", props.class]}>
       <div ref={box} class={["lclamp", { open: expanded() }]} style={{ "--lines": String(props.lines) }} title={props.title}>{props.children}</div>
       <Show when={overflows() || expanded()}>
-        <button type="button" class="linkish clamp-more" aria-expanded={expanded() ? "true" : "false"}
-          onClick={(e) => { e.stopPropagation(); setExpanded(!expanded()); }}>{expanded() ? "less" : "more"}</button>
+        <button type="button" class="linkish small" aria-expanded={expanded() ? "true" : "false"}
+          onClick={(e) => { e.stopPropagation(); setExpanded(!expanded()); }}>{expanded() ? "less ▴" : "more ▾"}</button>
       </Show>
+    </div>
+  );
+}
+
+// ---------- empty, loading, errors ----------
+
+export function Empty(props: { icon?: IconName; title: string; children?: JSX.Element }) {
+  return (
+    <div class="empty">
+      <span class="empty-mark" aria-hidden="true"><Icon name={props.icon ?? "board"} size={18} /></span>
+      <div class="empty-text">
+        <h2 style={{ color: "var(--bone)" }}>{props.title}</h2>
+        <Show when={props.children}><div>{props.children}</div></Show>
+      </div>
+    </div>
+  );
+}
+
+export function Skeleton(props: { lines?: number; label?: string }) {
+  return (
+    <div class="skel-block" role="status" aria-label={props.label ?? "Loading"}>
+      <For each={Array.from({ length: props.lines ?? 3 }, (_, i) => i)}>{(i) => <span class="skel" style={{ width: `${[72, 56, 64, 48][i % 4]}%` }} />}</For>
+    </div>
+  );
+}
+
+export function ErrorNote(props: { error: string; onRetry?: () => void }) {
+  return (
+    <div class="note fail" role="alert">
+      <Icon name="alert" />
+      <span>{props.error}</span>
+      <Show when={props.onRetry}><button type="button" class="linkish" onClick={() => props.onRetry?.()}>Retry</button></Show>
     </div>
   );
 }

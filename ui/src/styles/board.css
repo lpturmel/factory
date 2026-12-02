@@ -1,0 +1,57 @@
+/* Board: live-now strip + quiet kanban. */
+.board-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: -14px; }
+
+.live-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.live-tile {
+  display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; min-width: 0;
+  border-radius: 12px; background: var(--raise); border: 1px solid var(--line-soft); color: var(--bone);
+  transition: border-color var(--quick) ease, background var(--quick) ease;
+}
+.live-tile:hover { color: var(--bone); border-color: var(--line-hover); background: var(--raise-hi); }
+.live-tile.needs { border-color: var(--ember-line); }
+.live-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
+.live-meta { display: flex; gap: 10px; min-width: 0; font-family: var(--mono); font-size: 11px; color: var(--ash); }
+
+.board-scroll { overflow-x: auto; overscroll-behavior-x: contain; margin: 0 -4px; padding: 0 4px 8px; }
+.board-grid { display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: 14px; align-items: start; min-width: 900px; }
+.col { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 120px; padding: 2px; border-radius: 12px; transition: background var(--quick) ease; }
+.col.over { background: var(--slab); }
+.col-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 6px; }
+.col-head h2 { font-size: 10.5px; }
+.col-n { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+.col-add { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dim); opacity: .7; align-self: center; transition: color var(--quick) ease, background var(--quick) ease, opacity var(--quick) ease; }
+.col-add:hover, .col-add:focus-visible { color: var(--bone); background: var(--chip); opacity: 1; }
+.col-cards { display: flex; flex-direction: column; gap: 8px; min-height: 40px; }
+.col-empty { padding: 10px 2px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+.drop-line { height: 2px; margin: -3px 2px; border-radius: 1px; background: var(--lime); }
+
+.card {
+  position: relative; display: flex; flex-direction: column; min-width: 0; padding: 13px 14px; border-radius: var(--r-ctl);
+  background: var(--raise); border: 1px solid var(--line-soft); color: var(--bone); font-size: 13.5px; line-height: 1.4;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none;
+  transition: border-color var(--quick) ease, background var(--quick) ease, opacity var(--quick) ease;
+}
+.card:hover, .card.selected { border-color: var(--line-hover); background: var(--raise-hi); }
+.card.idea { background: transparent; border: 1px dashed var(--dash); color: var(--stone); }
+.card.idea:hover, .card.idea.selected { background: var(--slab); border-color: var(--line-strong); }
+.card.done { background: transparent; border-color: var(--chip); color: var(--ash); }
+.card.done:hover, .card.done.selected { background: var(--slab); }
+.card.needs { border-color: var(--ember-line); }
+.card.broken { border-style: dashed; border-color: var(--rose); }
+.card.dragging { opacity: .35; }
+.card.ghost { position: fixed; left: 0; top: 0; z-index: 70; margin: 0; pointer-events: none; opacity: 1; background: var(--chip); border-color: var(--line-hover); box-shadow: var(--shadow-lift); will-change: transform; }
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
+.card-open { all: unset; display: block; padding-right: 22px; cursor: pointer; color: inherit; overflow-wrap: anywhere; }
+.card-open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.card-open:focus-visible { outline: none; }
+.card:has(.card-open:focus-visible) { outline: 2px solid var(--lime); outline-offset: 2px; }
+.card-menu { position: absolute; top: 6px; right: 6px; z-index: 2; opacity: 0; transition: opacity var(--quick) ease; }
+.card:hover .card-menu, .card:focus-within .card-menu, .card-menu.open { opacity: 1; }
+@media (hover: none) { .card-menu { opacity: 1; } }
+.card-menu .icon-btn.xs { width: 24px; height: 24px; color: var(--ash); }
+.card-track { margin-top: 12px; position: relative; z-index: 1; pointer-events: none; }
+.card-meta { position: relative; z-index: 1; pointer-events: none; display: flex; align-items: center; gap: 8px; margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--ash); min-height: 14px; }
+.card.done .card-meta svg { color: var(--ash); }
+
+.board-help { margin-top: -10px; }
+@media (hover: none) { .board-help { display: none; } }

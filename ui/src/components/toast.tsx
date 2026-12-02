@@ -33,7 +33,7 @@ export function ToastProvider(props: { children: JSX.Element }) {
             <div class={["toast", `toast-${t.tone}`]}>
               <Icon name={t.tone === "error" ? "alert" : t.tone === "ok" ? "check" : "info"} size={15} />
               <span>{t.text}</span>
-              <button type="button" class="icon-btn sm" aria-label="Dismiss" onClick={() => dismiss(t.id)}><Icon name="x" size={14} /></button>
+              <button type="button" class="icon-btn xs" aria-label="Dismiss" onClick={() => dismiss(t.id)}><Icon name="x" size={12} stroke={1.6} /></button>
             </div>
           )}
         </For>

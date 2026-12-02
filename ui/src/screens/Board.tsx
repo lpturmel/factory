@@ -1,17 +1,21 @@
-// One project's kanban: ideas → backlog → doing → review → done. Pointer-event drag and drop
-// (mouse, pen, long-press on touch) with an optimistic PATCH {status, order}, rollback and a toast
-// on error. Keyboard: Alt+arrows on a card, or its menu's "Move to".
+// One project's board: a "Live now" strip of the project's active runs, then the quiet kanban
+// (ideas → backlog → doing → review → done). Pointer-event drag and drop (mouse, pen, long-press on
+// touch) with an optimistic PATCH {status, order}, rollback and a toast on error; the card settles on
+// drop. Keyboard: Alt+arrows on a card, or its menu's "Move to". Clicking a card opens its backlog file
+// in the inspector sheet.
+import "../styles/board.css";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
 import type { BacklogSyncStatus, Project, Step, Task, TaskKind, TaskStatus } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { BOARD_FILTERS, type BoardFilter, COLUMNS, type Move, applyMove, attention, awaitsApproval, cardProgress, cardTone, groupColumns, isActiveRun, keyboardMove } from "../data/board.ts";
-import { duration, harnessLabel, plural, safeUrl, shortRunner, ts } from "../data/format.ts";
+import { BOARD_FILTERS, type BoardFilter, COLUMNS, type Move, applyMove, attention, awaitsApproval, groupColumns, isActiveRun, keyboardMove } from "../data/board.ts";
+import { agoText, duration, harnessKey, runnerMeta, safeUrl, ts } from "../data/format.ts";
+import { runTrack, trackWord } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Ago, Clamp, Empty, KindTag, Ping, RunnerChip, Segmented, Skeleton } from "../components/ui.tsx";
+import { Empty, Front, IconButton, Markdown, Ping, Segmented, Sheet, Skeleton, Track } from "../components/ui.tsx";
 import { DispatchDialog, type DispatchOpen } from "../components/Dispatch.tsx";
 
 const FILTER_KEY = "factory-board-filter";
@@ -39,27 +43,27 @@ export default function Board() {
   );
 }
 
-/** Header line: where the cards come from; for GitHub issues, the last sync and a Sync button. */
-function BacklogSource(props: { project: Project }) {
+/** GitHub issues backlog: status for the header line, and the sync action. */
+function useBacklog(project: () => Project) {
   const live = useLive();
   const toasts = useToasts();
   const [st, setSt] = createSignal<BacklogSyncStatus | null>(null);
   const [busy, setBusy] = createSignal(false);
-  const github = () => props.project.settings?.backlog === "github";
-  const load = (slug: string) => api.backlog(slug).then((x) => { if (x.project === props.project.slug) setSt(x); }, () => {});
+  const github = () => project().settings?.backlog === "github";
+  const load = (slug: string) => api.backlog(slug).then((x) => { if (x.project === project().slug) setSt(x); }, () => {});
 
-  createEffect(() => [props.project.slug, github()] as const, ([slug, gh]) => {
+  createEffect(() => [project().slug, github()] as const, ([slug, gh]) => {
     setSt(null);
     if (gh) void load(slug);
   });
   onSettled(() => live.subscribe((ev) => {
-    if (ev.type === "backlog" && ev.project === props.project.slug && github()) void load(ev.project);
+    if (ev.type === "backlog" && ev.project === project().slug && github()) void load(ev.project);
   }));
 
   async function sync() {
     setBusy(true);
     try {
-      const x = await api.syncBacklog(props.project.slug);
+      const x = await api.syncBacklog(project().slug);
       setSt(x);
       if (x.error) toasts.error(`Sync: ${x.error}`);
       else if (x.last) {
@@ -70,24 +74,15 @@ function BacklogSource(props: { project: Project }) {
     finally { setBusy(false); }
   }
 
-  const repo = () => st()?.repo ?? props.project.repo;
-  const label = () => st()?.label ?? props.project.settings?.backlog_label ?? "factory";
+  const repo = () => st()?.repo ?? project().repo;
+  const label = () => st()?.label ?? project().settings?.backlog_label ?? "factory";
   const issuesUrl = () => (repo() ? safeUrl(`https://github.com/${repo()}/issues?q=${encodeURIComponent(`is:issue is:open label:"${label()}"`)}`) : null);
-
-  return (
-    <Show when={github()} fallback={<span>Backlog <span class="mono">.factory/backlog/*.md</span></span>}>
-      <span class="backlog-src">
-        <Icon name="github" size={13} />
-        <Show when={issuesUrl()} fallback={<span>GitHub issues</span>}><a href={issuesUrl()!} target="_blank" rel="noreferrer">{repo()} issues</a></Show>
-        <span class="mono faint">label:{label()}</span>
-        <Show when={st()?.syncing || busy()} fallback={
-          <Show when={st()?.last_sync_at} fallback={<span class="faint">not synced yet</span>}><span class="faint">synced <Ago t={st()!.last_sync_at} /></span></Show>
-        }><span class="faint">syncing…</span></Show>
-        <Show when={st()?.error}><span class="attn-text" title={st()!.error!}><Icon name="alert" size={13} />sync failed</span></Show>
-        <button type="button" class="btn ghost sm backlog-sync" disabled={busy()} onClick={() => void sync()} aria-label="Sync the backlog with GitHub issues now"><Icon name="refresh" size={13} />Sync</button>
-      </span>
-    </Show>
-  );
+  const status = () => {
+    if (st()?.syncing || busy()) return "syncing…";
+    if (st()?.error) return "sync failed";
+    return st()?.last_sync_at ? `synced ${agoText(st()!.last_sync_at, live.now())}` : "not synced yet";
+  };
+  return { github, busy, sync, repo, label, issuesUrl, status, error: () => st()?.error ?? null };
 }
 
 interface DragState { slug: string; from: TaskStatus; offX: number; offY: number; ghost: HTMLElement }
@@ -99,11 +94,14 @@ function BoardView(props: { project: Project }) {
   const p = () => props.project.slug;
   const [filter, setFilterRaw] = createSignal<BoardFilter>(readFilter());
   const setFilter = (f: BoardFilter) => { setFilterRaw(f); try { localStorage.setItem(FILTER_KEY, f); } catch { /* storage blocked */ } };
+  const [showFilter, setShowFilter] = createSignal(readFilter() !== "all");
   const [dispatch, setDispatch] = createSignal<DispatchOpen | null>(null);
+  const [inspect, setInspect] = createSignal<string | null>(null);
   const [drag, setDrag] = createSignal<DragState | null>(null);
   const [over, setOver] = createSignal<{ status: TaskStatus; before: string | null } | null>(null);
   const [dropped, setDropped] = createSignal<string | null>(null);
   const [said, setSaid] = createSignal("");
+  const backlog = useBacklog(() => props.project);
 
   const tasks = () => live.tasks(p());
   const steps = () => live.steps(p());
@@ -112,6 +110,8 @@ function BoardView(props: { project: Project }) {
     const all = tasks() ?? [];
     return Object.fromEntries(BOARD_FILTERS.map((f) => [f.key, all.filter((t) => f.key === "all" || t.kind === f.key).length])) as Record<BoardFilter, number>;
   });
+  const inspected = () => (inspect() ? tasks()?.find((t) => t.slug === inspect()) ?? null : null);
+  const runHref = (t: Task) => href(`/p/${encodeURIComponent(p())}/runs/${encodeURIComponent(t.run!.id)}`);
 
   // ---------- moves ----------
 
@@ -126,10 +126,10 @@ function BoardView(props: { project: Project }) {
     const end = live.beginWrite(p());
     live.setTasks(p(), res.tasks);
     setDropped(m.slug);
-    setTimeout(() => setDropped((d) => (d === m.slug ? null : d)), 320);
+    setTimeout(() => setDropped((d) => (d === m.slug ? null : d)), 400);
     const n = res.tasks.filter((x) => x.status === m.status).length;
     setSaid(`Moved “${t.title}” to ${colLabel(m.status)}, position ${res.patch.order + 1} of ${n}.`);
-    if (focusAfter) requestAnimationFrame(() => (document.querySelector(`[data-card="${CSS.escape(m.slug)}"] .card-title`) as HTMLElement | null)?.focus());
+    if (focusAfter) requestAnimationFrame(() => (document.querySelector(`[data-card="${CSS.escape(m.slug)}"] .card-open`) as HTMLElement | null)?.focus());
     try {
       await api.patchTask(p(), m.slug, res.patch);
     } catch (e) {
@@ -191,7 +191,7 @@ function BoardView(props: { project: Project }) {
 
   function placeGhost() {
     const d = drag();
-    if (d) d.ghost.style.transform = `translate3d(${pointer.x - d.offX}px, ${pointer.y - d.offY}px, 0) rotate(-1.2deg) scale(1.03)`;
+    if (d) d.ghost.style.transform = `translate3d(${pointer.x - d.offX}px, ${pointer.y - d.offY}px, 0) rotate(-3deg) scale(1.04)`;
   }
 
   function hitTest() {
@@ -242,7 +242,7 @@ function BoardView(props: { project: Project }) {
   function onPointerDown(e: PointerEvent, t: Task) {
     if (e.button !== 0 || drag()) return;
     const target = e.target as HTMLElement;
-    if (target.closest("button, a, input, textarea, select, [role=menu]")) return;
+    if (target.closest("button:not(.card-open), a, input, textarea, select, [role=menu]")) return;
     const el = e.currentTarget as HTMLElement;
     const touch = e.pointerType === "touch";
     pending = { slug: t.slug, x: e.clientX, y: e.clientY, el, pointerId: e.pointerId, touch };
@@ -304,77 +304,83 @@ function BoardView(props: { project: Project }) {
     };
   });
 
-  // ---------- waiting on you ----------
+  // ---------- live now ----------
 
-  const waits = createMemo(() => {
-    const out: { key: string; text: string; title?: string; to: string; action: string }[] = [];
-    const list = tasks() ?? [];
-    for (const r of live.requests()) {
-      if (r.project !== p()) continue;
-      const t = list.find((x) => x.slug === r.task);
-      out.push({ key: `req-${r.id}`, text: `${harnessLabel(r.harness)} wants ${r.name}${t ? ` for “${t.title}”` : ""}`, to: "/secrets", action: "Review request" });
-    }
-    for (const t of list) {
-      const r = t.run;
-      if (!r || r.state !== "needs-you") continue;
-      const a = attention(r);
-      if (!a) continue;
-      out.push({ key: `run-${r.id}`, title: t.title, text: a.headline, to: `/p/${encodeURIComponent(p())}/runs/${encodeURIComponent(r.id)}`, action: a.action === "approve" ? "Review" : "Open run" });
-    }
-    return out;
+  const liveNow = createMemo(() => {
+    const list = (tasks() ?? []).filter((t) => isActiveRun(t.run));
+    const rank = (t: Task) => (t.run!.state === "needs-you" || t.run!.state === "waiting-secrets" ? 0 : t.run!.state === "running" ? 1 : 2);
+    return list.sort((a, b) => rank(a) - rank(b) || ts(b.run!.updated_at) - ts(a.run!.updated_at));
+  });
+  /** Secret requests for this project that no live tile already covers. */
+  const looseRequests = createMemo(() => {
+    const covered = new Set(liveNow().map((t) => t.slug));
+    return live.requests().filter((r) => r.project === p() && !(r.task && covered.has(r.task)));
   });
 
-  const runner = () => props.project.settings?.runner;
-  const stepCount = () => steps()?.length;
-  const colHint = (s: TaskStatus) => {
-    const list = cols()[s];
-    if (s === "doing") { const n = list.filter((t) => t.run?.state === "running").length; return n ? `${n} running` : ""; }
-    if (s === "review") { const n = list.filter((t) => awaitsApproval(t.run)).length; return n ? `${n} to approve` : ""; }
-    if (s === "backlog") return list.length ? "ready" : "";
-    return "";
-  };
+  const host = () => live.state()?.hosts.find((h) => h.name === props.project.host)?.label ?? props.project.host;
 
   return (
-    <div class="board-page">
-      <header class="page-head board-head">
-        <div class="page-head-row">
-          <div class="page-head-text">
-            <div class="title-line">
-              <h1>{props.project.name}</h1>
-              <span class="mono faint path">{props.project.displayPath}</span>
-              <span class="pill"><span class={["dot", props.project.status === "ok" ? "ok" : "attn"]} aria-hidden="true" />{live.state()?.hosts.find((h) => h.name === props.project.host)?.label ?? props.project.host}</span>
-            </div>
-            <div class="page-sub">
-              <Show when={runner()}><span>Default runner <strong>{shortRunner(runner()!)}</strong></span></Show>
-              <BacklogSource project={props.project} />
-              <span>Steps <a href={href(`/p/${encodeURIComponent(p())}/pipeline`)}>{stepCount() == null ? "markdown files" : plural(stepCount()!, "markdown file")}</a></span>
-              <Show when={props.project.error}><span class="attn-text">{props.project.error}</span></Show>
-            </div>
-          </div>
-          <div class="page-actions">
-            <Segmented label="Filter cards" value={filter()} onChange={setFilter} options={BOARD_FILTERS.map((f) => ({ ...f, count: counts()[f.key] }))} />
-            <button type="button" class="btn" onClick={() => setDispatch({ kind: "goal" })}><Icon name="loop" size={15} />Goal loop</button>
-            <button type="button" class="btn primary" onClick={() => setDispatch({ kind: "task" })}><Icon name="plus" size={15} stroke={2.2} />New task</button>
-          </div>
+    <div class="page board-page">
+      <header class="page-head">
+        <div class="page-title">
+          <span class="eyebrow">
+            {props.project.displayPath} · {host()}
+            <Show when={backlog.github()}>
+              {" · "}<Show when={backlog.issuesUrl()} fallback={<span>GitHub issues</span>}><a href={backlog.issuesUrl()!} target="_blank" rel="noreferrer">{backlog.repo()} issues</a></Show>
+              {" "}label:{backlog.label()} · <span class={{ "t-rose": !!backlog.error() }} title={backlog.error() ?? undefined}>{backlog.status()}</span>
+            </Show>
+          </span>
+          <h1>{props.project.name}</h1>
+          <Show when={props.project.error}><span class="meta t-rose">{props.project.error}</span></Show>
         </div>
+        <IconButton icon="search" label="Filter cards" pressed={showFilter()} onClick={() => { const next = !showFilter(); setShowFilter(next); if (!next) setFilter("all"); }} />
+        <Show when={backlog.github()}>
+          <IconButton icon="sync" label="Sync the backlog with GitHub issues now" disabled={backlog.busy()} onClick={() => void backlog.sync()} />
+        </Show>
+        <button type="button" class="btn primary" onClick={() => setDispatch({ kind: "task" })}><Icon name="plus" size={13} stroke={1.8} />Card</button>
       </header>
 
-      <Show when={waits().length}>
-        <div class="wait-strip" role="region" aria-label="Waiting on you">
-          <Ping tone="warn" />
-          <strong>{waits().length === 1 ? "1 thing waits on you" : `${waits().length} things wait on you`}</strong>
-          <ul>
-            <For each={waits()} keyed={(w) => w.key}>{(w) => (
-              <li>
-                <Show when={w().title} fallback={<span class="wait-text">{w().text}</span>}>
-                  <span class="wait-title" title={w().title}>{w().title}</span>
-                  <span class="wait-text">{w().text}</span>
-                </Show>
-                <a href={href(w().to)}>{w().action}</a>
-              </li>
-            )}</For>
-          </ul>
+      <Show when={showFilter()}>
+        <div class="board-filter">
+          <Segmented label="Show cards" value={filter()} onChange={setFilter} options={BOARD_FILTERS.map((f) => ({ ...f, count: counts()[f.key] }))} />
+          <a class="meta" href={href(`/p/${encodeURIComponent(p())}/pipeline`)}>{steps()?.length ?? "—"} step files →</a>
         </div>
+      </Show>
+
+      <Show when={liveNow().length || looseRequests().length}>
+        <section class="live-strip" aria-label="Live now">
+          <For each={liveNow()} keyed={(t) => t.slug}>
+            {(t) => {
+              const r = () => t().run!;
+              const needs = () => r().state === "needs-you" || r().state === "waiting-secrets";
+              const word = () => trackWord(r());
+              const att = () => attention(r());
+              const meta = () => (r().kind === "goal" ? `↻ ${r().iteration}/${r().max_iterations}` : r().pr ? `PR ${r().pr!.number}` : duration(live.now() - ts(r().started_at)));
+              return (
+                <a class={["live-tile", { needs: needs() }]} href={runHref(t())} title={att()?.headline ?? r().note}>
+                  <span class="live-title">
+                    <span class="grow ellipsis">{t().title}</span>
+                    <Show when={needs()}><Ping label="Needs you" /></Show>
+                  </span>
+                  <Track segs={runTrack(r(), steps())} />
+                  <span class="live-meta">
+                    <span class={["grow", "ellipsis", needs() ? "t-ember" : null]}>{needs() ? (att()?.action === "secrets" ? "waiting · key" : word().text) : word().text}</span>
+                    <span class={{ "t-iris": r().kind === "goal" }}>{meta()}</span>
+                  </span>
+                </a>
+              );
+            }}
+          </For>
+          <For each={looseRequests()} keyed={(r) => r.id}>
+            {(q) => (
+              <a class="live-tile needs" href={href("/secrets")} title={q().why}>
+                <span class="live-title"><span class="grow ellipsis mono">{q().name}</span><Ping label="Needs you" /></span>
+                <Track segs={["needs", "todo", "todo", "todo"]} label="waiting on a secret" />
+                <span class="live-meta"><span class="grow ellipsis t-ember">grant key</span><span>{harnessKey(q().harness)}</span></span>
+              </a>
+            )}
+          </For>
+        </section>
       </Show>
 
       <p class="sr-only" aria-live="polite">{said()}</p>
@@ -386,21 +392,22 @@ function BoardView(props: { project: Project }) {
               {(c) => (
                 <section class={["col", `col-${c.key}`, { over: !!drag() && over()?.status === c.key }]} data-col={c.key} aria-labelledby={`col-${c.key}`}>
                   <div class="col-head">
-                    <span class={["col-dot", c.key]} aria-hidden="true" />
-                    <h2 id={`col-${c.key}`}>{c.label}</h2>
+                    <h2 id={`col-${c.key}`} class="label">{c.label}</h2>
                     <span class="col-n">{cols()[c.key].length}</span>
                     <span class="grow" />
-                    <span class="col-hint">{colHint(c.key)}</span>
+                    <button type="button" class="col-add" aria-label={`Add a card to ${c.label}`} title={`Add a card to ${c.label}`}
+                      onClick={() => setDispatch({ kind: filter() === "goal" ? "goal" : "task", status: c.key })}><Icon name="plus" size={12} stroke={1.6} /></button>
                   </div>
                   <div class="col-cards">
                     <For each={cols()[c.key]} keyed={(t: Task) => t.slug}>
                       {(t) => (
                         <>
                           <Show when={over()?.status === c.key && over()?.before === t().slug && drag()?.slug !== t().slug}><div class="drop-line" aria-hidden="true" /></Show>
-                          <Card task={t()} project={p()} steps={steps()} now={live.now()}
+                          <Card task={t()} steps={steps()} selected={inspect() === t().slug}
                             dragging={drag()?.slug === t().slug} dropped={dropped() === t().slug}
                             onPointerDown={(e) => onPointerDown(e, t())} onKey={(e) => onCardKey(e, t())}
-                            onOpen={() => t().run ? navigate(href(`/p/${encodeURIComponent(p())}/runs/${encodeURIComponent(t().run!.id)}`)) : setDispatch({ kind: t().kind, task: t().slug })}
+                            onOpen={() => setInspect(t().slug)}
+                            onRun={() => t().run && navigate(runHref(t()))}
                             onDispatch={(kind) => setDispatch({ kind, task: t().slug })}
                             onMove={(s) => void move({ slug: t().slug, status: s, before: null }, true)}
                             onDelete={() => void remove(t())} />
@@ -409,19 +416,21 @@ function BoardView(props: { project: Project }) {
                     </For>
                     <Show when={over()?.status === c.key && over()?.before === null}><div class="drop-line" aria-hidden="true" /></Show>
                     <Show when={!cols()[c.key].length && !(over()?.status === c.key)}>
-                      <p class="col-empty">{filter() === "all" ? "Nothing here" : "No matching cards"}</p>
+                      <p class="col-empty">{filter() === "all" ? "—" : "no matching cards"}</p>
                     </Show>
                   </div>
-                  <button type="button" class="col-add" onClick={() => setDispatch({ kind: filter() === "goal" ? "goal" : "task", status: c.key })}>
-                    <Icon name="plus" size={14} />Add<span class="sr-only"> to {c.label}</span>
-                  </button>
                 </section>
               )}
             </For>
           </div>
         </Show>
       </div>
-      <p class="board-help faint">Drag cards between columns, or focus a card and press <kbd>Alt</kbd> + arrow keys.</p>
+      <p class="meta board-help">Drag cards between columns, or focus a card and press <kbd>Alt</kbd> + arrows.</p>
+
+      <Show when={inspected()}>
+        <CardSheet task={inspected()!} project={props.project} onClose={() => setInspect(null)}
+          onDispatch={(kind) => { setInspect(null); setDispatch({ kind, task: inspected()!.slug }); }} runHref={runHref} />
+      </Show>
 
       <Show when={dispatch()}>
         <DispatchDialog project={props.project} open={dispatch()!} onClose={() => setDispatch(null)}
@@ -440,78 +449,61 @@ function readFilter(): BoardFilter {
 
 interface CardProps {
   task: Task;
-  project: string;
   steps: Step[] | undefined;
-  now: number;
+  selected: boolean;
   dragging: boolean;
   dropped: boolean;
   onPointerDown: (e: PointerEvent) => void;
   onKey: (e: KeyboardEvent) => void;
   onOpen: () => void;
+  onRun: () => void;
   onDispatch: (kind: TaskKind) => void;
   onMove: (s: TaskStatus) => void;
   onDelete: () => void;
 }
 
 function Card(props: CardProps) {
-  const tone = createMemo(() => cardTone(props.task));
-  const prog = createMemo(() => cardProgress(props.task, props.steps));
   const run = () => props.task.run;
-  const ref = () => props.task.source ?? `backlog/${props.task.slug}.md`;
-  const runner = () => run()?.runner ?? props.task.runner;
-  const meta = () => {
-    const t = props.task;
+  const kind = () => (props.task.status === "ideas" ? "idea" : props.task.status === "done" ? "done" : "active");
+  const showTrack = () => !!run() && props.task.status !== "done" && run()!.state !== "done";
+  const waitingKey = () => !!run() && (run()!.state === "waiting-secrets" || !!run()!.waiting_on?.secrets?.length);
+  const needs = () => !!run() && (run()!.state === "needs-you" || run()!.state === "waiting-secrets");
+  const src = () => {
     const r = run();
-    if (r && (r.state === "running" || r.state === "queued")) return duration(props.now - ts(r.started_at));
-    if (r?.state === "waiting-secrets" || (r?.state === "needs-you" && !awaitsApproval(r))) return "you";
-    if (t.status === "done") return null;
-    if (t.secrets.length && !r) return `needs ${plural(t.secrets.length, "secret")}`;
-    if (t.kind === "goal" && t.doneWhen.length && !r) return plural(t.doneWhen.length, "check");
-    if (t.author) return `from ${t.author}`;
-    return null;
+    if (r?.pr) return `PR ${r.pr.number}`;
+    const s = props.task.source;
+    return s ? s.replace(/^gh#/, "#") : null;
   };
-  const prUrl = () => safeUrl(run()?.pr?.url);
-  const doneMeta = () => (props.task.status === "done" ? props.task.updated_at : null);
+  const harness = () => (run()?.runner ?? props.task.runner)?.harness;
+  const label = () => {
+    const r = run();
+    const state = r ? `, ${r.state === "done" ? "done" : trackWord(r).text}` : "";
+    return `${props.task.title}${props.task.kind === "goal" ? ", goal loop" : ""}${state}`;
+  };
 
   return (
-    <article class={["card", tone(), { dragging: props.dragging, dropped: props.dropped, done: props.task.status === "done" }]}
-      data-card={props.task.slug} onPointerDown={(e) => props.onPointerDown(e)} onKeyDown={(e) => props.onKey(e)}
-      aria-label={`${props.task.title}${run() ? `, ${run()!.note}` : ""}`}>
-      <div class="card-top">
-        <KindTag kind={props.task.kind} />
-        <span class="card-ref mono">{ref()}</span>
-        <span class="grow" />
-        <Show when={tone() === "running"}><Ping label="Running" /></Show>
-        <CardMenu task={props.task} onDispatch={props.onDispatch} onMove={props.onMove} onDelete={props.onDelete} onOpen={props.onOpen} />
-      </div>
-      <h3><button type="button" class="card-title" onClick={() => props.onOpen()}>{props.task.title}</button></h3>
-      <Show when={run() && isActiveRun(run()) ? run()!.note : run()?.state === "failed" ? run()!.note : null}>
-        <Clamp lines={2} class={["card-status", tone()].join(" ")} title={run()!.note}>{run()!.note}</Clamp>
+    <article class={["card", kind(), { dragging: props.dragging, "qm-settle": props.dropped, selected: props.selected, needs: needs(), broken: !!props.task.error }]}
+      data-card={props.task.slug} onPointerDown={(e) => props.onPointerDown(e)} onKeyDown={(e) => props.onKey(e)}>
+      <button type="button" class="card-open" aria-label={label()} onClick={() => props.onOpen()}>
+        <span class="card-title">{props.task.title}</span>
+      </button>
+      <CardMenu task={props.task} onDispatch={props.onDispatch} onMove={props.onMove} onDelete={props.onDelete} onOpen={props.onOpen} onRun={props.onRun} />
+      <Show when={showTrack()}>
+        <Track segs={runTrack(run(), props.steps)} class="card-track" />
       </Show>
-      <Show when={prog()}>
-        <div class="card-prog">
-          <div class="pips" role="img" aria-label={`${prog()!.label}: ${prog()!.count}`}>
-            <For each={prog()!.segs} keyed={false}>{(s) => <span class={["pip", s()]} />}</For>
-          </div>
-          <div class="card-prog-label"><span class="grow ellipsis">{prog()!.label}</span><span class="num">{prog()!.count}</span></div>
-        </div>
-      </Show>
-      <div class="card-foot">
-        <Show when={runner()}><RunnerChip runner={runner()!} /></Show>
-        <span class="grow" />
-        <Show when={prUrl()}>
-          <a class="pr-link" href={prUrl()!} target="_blank" rel="noreferrer" title={`Open pull request #${run()!.pr!.number} on GitHub`} onClick={(e) => e.stopPropagation()}>
-            <Icon name="github" size={13} />PR #{run()!.pr!.number}
-          </a>
-        </Show>
-        <Show when={meta()}><span class="card-meta">{meta()}</span></Show>
-        <Show when={doneMeta()}><span class="card-meta">done <Ago t={doneMeta()} suffix=" ago" /></span></Show>
-      </div>
+      <span class="card-meta">
+        <Show when={props.task.kind === "goal"}><Icon name="loop" size={14} class="t-iris" /><span class="sr-only">goal loop</span></Show>
+        <Show when={waitingKey()}><Icon name="key" size={14} class="t-ember" /><span class="sr-only">waiting on a secret</span></Show>
+        <Show when={props.task.status === "done"}><Icon name="check" size={13} stroke={1.7} /><span class="sr-only">done</span></Show>
+        <Show when={props.task.error}><span class="t-rose" title={props.task.error!}>unreadable</span></Show>
+        <span class="grow ellipsis">{src()}</span>
+        <Show when={harness()}><span>{harnessKey(harness())}</span></Show>
+      </span>
     </article>
   );
 }
 
-function CardMenu(props: { task: Task; onDispatch: (k: TaskKind) => void; onMove: (s: TaskStatus) => void; onDelete: () => void; onOpen: () => void }) {
+function CardMenu(props: { task: Task; onDispatch: (k: TaskKind) => void; onMove: (s: TaskStatus) => void; onDelete: () => void; onOpen: () => void; onRun: () => void }) {
   const [open, setOpen] = createSignal(false);
   let btn!: HTMLButtonElement;
   let menu: HTMLDivElement | undefined;
@@ -538,15 +530,16 @@ function CardMenu(props: { task: Task; onDispatch: (k: TaskKind) => void; onMove
   const pick = (fn: () => void) => () => { close(); fn(); };
 
   return (
-    <div class="menu-wrap">
-      <button type="button" ref={btn} class="icon-btn sm card-menu-btn" aria-haspopup="menu" aria-expanded={open() ? "true" : "false"}
+    <div class={["menu-wrap", "card-menu", { open: open() }]}>
+      <button type="button" ref={btn} class="icon-btn xs" aria-haspopup="menu" aria-expanded={open() ? "true" : "false"}
         aria-label={`Actions for ${props.task.title}`} onClick={() => setOpen(!open())}>
-        <Icon name="dots" size={16} stroke={3} />
+        <Icon name="dots" size={16} stroke={2.4} />
       </button>
       <Show when={open()}>
         <div class="menu" role="menu" ref={(el) => { menu = el; }} onKeyDown={onKey} aria-label={`Actions for ${props.task.title}`}>
+          <button type="button" role="menuitem" onClick={pick(props.onOpen)}><Icon name="file" size={14} />Open card file</button>
           <Show when={props.task.run}>
-            <button type="button" role="menuitem" onClick={pick(props.onOpen)}><Icon name="runs" size={14} />Open run</button>
+            <button type="button" role="menuitem" onClick={pick(props.onRun)}><Icon name="runs" size={14} />Open run</button>
           </Show>
           <Show when={!active()}>
             <button type="button" role="menuitem" onClick={pick(() => props.onDispatch("task"))}><Icon name="play" size={14} />Dispatch as task…</button>
@@ -555,7 +548,7 @@ function CardMenu(props: { task: Task; onDispatch: (k: TaskKind) => void; onMove
           <div class="menu-sep" role="separator" />
           <span class="menu-label">Move to</span>
           <For each={COLUMNS.filter((c) => c.key !== props.task.status)}>
-            {(c) => <button type="button" role="menuitem" onClick={pick(() => props.onMove(c.key))}><span class={["col-dot", c.key]} aria-hidden="true" />{c.label}</button>}
+            {(c) => <button type="button" role="menuitem" onClick={pick(() => props.onMove(c.key))}>{c.label}</button>}
           </For>
           <div class="menu-sep" role="separator" />
           <button type="button" role="menuitem" class="danger" disabled={active()} onClick={pick(props.onDelete)}><Icon name="trash" size={14} />Delete card</button>
@@ -565,3 +558,52 @@ function CardMenu(props: { task: Task; onDispatch: (k: TaskKind) => void; onMove
   );
 }
 
+// ---------- inspector ----------
+
+/** The card's backlog file: front matter, then its body as muted markdown. */
+function CardSheet(props: { task: Task; project: Project; onClose: () => void; onDispatch: (k: TaskKind) => void; runHref: (t: Task) => string }) {
+  const t = () => props.task;
+  const r = () => t().run;
+  const active = () => isActiveRun(r());
+  const sourceUrl = () => safeUrl(t().sourceUrl);
+  const prUrl = () => safeUrl(r()?.pr?.url);
+  const rows = createMemo(() => {
+    const out: { k: string; v: string; tone?: "lime" | "rose" | "iris" | "ember" }[] = [
+      { k: "kind", v: t().kind, tone: t().kind === "goal" ? "iris" : undefined },
+      { k: "status", v: t().status },
+    ];
+    const runner = t().runner ?? props.project.settings?.runner;
+    if (runner) out.push({ k: "runner", v: `${runnerMeta(runner)}${t().runner ? "" : " (default)"}` });
+    if (t().secrets.length) out.push({ k: "secrets", v: t().secrets.join(", ") });
+    if (t().source) out.push({ k: "source", v: t().source! });
+    if (t().author) out.push({ k: "author", v: t().author! });
+    if (r()) {
+      const w = trackWord(r()!);
+      out.push({ k: "run", v: `${r()!.state}${r()!.state === "running" && w.text ? ` · ${w.text}` : ""}`, tone: r()!.state === "running" ? "lime" : r()!.state === "failed" ? "rose" : r()!.state === "needs-you" || r()!.state === "waiting-secrets" ? "ember" : undefined });
+    }
+    if (t().error) out.push({ k: "error", v: t().error!, tone: "rose" });
+    return out;
+  });
+  return (
+    <Sheet label={`Card file: ${t().title}`} path={t().file} onClose={props.onClose}
+      actions={<>
+        <Show when={r()}><a class="btn sm" href={props.runHref(t())}>Open run</a></Show>
+        <Show when={!active() && !t().error}><button type="button" class="btn sm" onClick={() => props.onDispatch(t().kind)}>Dispatch</button></Show>
+      </>}>
+      <h2 class="sheet-title">{t().title}</h2>
+      <Front rows={rows()} />
+      <Show when={r() && (attention(r()) || awaitsApproval(r()))}>
+        <p class="note needs"><Icon name="alert" /><span>{attention(r())!.headline}</span></p>
+      </Show>
+      <Show when={t().body.trim()} fallback={<p class="md">No body yet. Edit {t().file} to add detail.</p>}>
+        <Markdown text={t().body} />
+      </Show>
+      <Show when={sourceUrl() || prUrl()}>
+        <div class="row wrap">
+          <Show when={sourceUrl()}><a class="chip outline" href={sourceUrl()!} target="_blank" rel="noreferrer"><Icon name="github" size={12} />{t().source ?? "source"} ↗</a></Show>
+          <Show when={prUrl()}><a class="chip outline" href={prUrl()!} target="_blank" rel="noreferrer"><Icon name="github" size={12} />PR #{r()!.pr!.number} ↗</a></Show>
+        </div>
+      </Show>
+    </Sheet>
+  );
+}

@@ -1,0 +1,26 @@
+/* Usage: ring per window, bar list by project. */
+.usage-page { gap: 32px; }
+.usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; }
+.usage-card { gap: 22px; padding: 24px; }
+.usage-card-head { display: flex; align-items: baseline; gap: 10px; }
+.usage-card-head h2 { flex: 1; font-size: 17px; }
+.usage-windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
+.usage-window { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.usage-pct { font-size: 28px; font-weight: 500; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.usage-pct-sign { font-size: 14px; color: var(--ash); }
+.usage-win-label { font-family: var(--mono); font-size: 11px; color: var(--ash); text-align: center; line-height: 1.6; }
+.usage-na { color: var(--ash); font-size: 12.5px; line-height: 1.6; }
+.usage-foot { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.usage-by { display: flex; flex-direction: column; gap: 14px; max-width: 720px; }
+.usage-by-row { display: grid; grid-template-columns: minmax(0, 130px) minmax(0, 1fr) 56px 56px; align-items: center; gap: 16px; font-family: var(--mono); font-size: 12px; }
+.usage-by-name { color: var(--stone); }
+.usage-by-bar { display: block; height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; }
+.usage-by-bar > span { display: block; height: 100%; border-radius: 4px; background: var(--seg-done); }
+.usage-by-bar > span.top { background: var(--stone); }
+.usage-by-n { text-align: right; }
+.usage-by-runs { text-align: right; color: var(--ash); }
+@media (max-width: 520px) {
+  .usage-by-row { grid-template-columns: minmax(0, 1fr) 56px; gap: 6px 12px; }
+  .usage-by-bar { grid-column: 1 / -1; order: 3; }
+  .usage-by-runs { display: none; }
+}

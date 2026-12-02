@@ -13,8 +13,9 @@ its backlog). Update the factory with `git pull` and a restart; no project
 needs re-installing.
 
 Design: [docs/architecture.md](docs/architecture.md). UI design canvas:
-"Factory multi-project app" (Board, Run, Dispatch, Inbox, Secrets, Usage, Add
-project, Pipeline).
+"Factory — Quiet Machine redesign" (https://claude.ai/artifact/QrFcN6B1Zh3T8Y59Gmo7oB): Foundations,
+Motion, Board, Run, Runs, Inbox, Secrets, Usage, Pipeline, Add project,
+Dispatch.
 
 ## What it does
 
