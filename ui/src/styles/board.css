@@ -8,35 +8,48 @@
   transition: border-color var(--quick) ease, background var(--quick) ease;
 }
 .live-tile:hover { color: var(--bone); border-color: var(--line-hover); background: var(--raise-hi); }
-.live-tile.needs { border-color: var(--ember-line); }
+.live-tile.edge { border-color: var(--ember-line); }
 .live-title { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-weight: 500; }
 .live-meta { display: flex; gap: var(--sp-2); min-width: 0; font-family: var(--mono); font-size: 11px; color: var(--ash); }
 
-.board-scroll { overflow-x: auto; overscroll-behavior-x: contain; margin: 0 -4px; padding: 0 var(--sp-1) var(--sp-2); }
-.board-grid { display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: var(--sp-3); align-items: start; min-width: 900px; }
-.col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; min-height: 120px; padding: 2px; border-radius: 12px; transition: background var(--quick) ease; }
-.col.over { background: var(--slab); }
-.col-head { display: flex; align-items: baseline; gap: var(--sp-2); padding: 0 2px 6px; }
-.col-head h2 { font-size: 10.5px; }
-.col-n { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
-.col-head .icon-btn { align-self: center; color: var(--dim); }
-.col-head .icon-btn:hover:not(:disabled) { color: var(--bone); }
+/* lanes: one slab per column, snapping sideways when the board scrolls */
+.board-scroll { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; margin: 0 -4px; padding: 0 var(--sp-1) var(--sp-2); }
+body.is-dragging .board-scroll { scroll-snap-type: none; }
+.board-grid { display: grid; grid-template-columns: repeat(5, minmax(210px, 1fr)); gap: var(--sp-3); align-items: start; }
+.col {
+  display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; min-height: 120px; padding: var(--sp-2); scroll-snap-align: start;
+  border-radius: 14px; background: var(--slab); border: 1px solid var(--sel); transition: background var(--quick) ease, border-color var(--quick) ease;
+}
+.col-doing { border-top: 2px solid var(--lime); }
+.col-review { border-top: 2px solid var(--ember); }
+.col.over { background: var(--raise); border-color: var(--line); }
+.col-doing.over { border-top-color: var(--lime); }
+.col-review.over { border-top-color: var(--ember); }
+.col-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 6px 2px; }
+.col-head h2 { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--bone); }
+.col-done .col-head h2 { color: var(--stone); }
+.col-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.col-dot.ideas { border: 1.5px dashed var(--ash); }
+.col-dot.backlog { border: 2px solid var(--stone); }
+.col-dot.doing { background: var(--lime); }
+.col-dot.review { background: var(--ember); }
+.col-dot.done { background: var(--seg-done); }
+.col-n { display: inline-grid; place-items: center; flex: none; min-width: 24px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--chip); font-size: 12px; color: var(--stone); font-variant-numeric: tabular-nums; }
 .col-cards { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 40px; }
-.col-empty { padding: var(--sp-3) 2px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+.col-empty { padding: var(--sp-3) 6px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+.col > .btn.block { color: var(--ash); font-size: 13px; }
 .drop-line { height: 2px; margin: -4px 2px; border-radius: 1px; background: var(--lime); }
 
+/* cards: raised on the lane; ideas dashed and open, done sunk and muted; one hover for all */
 .card {
-  position: relative; display: flex; flex-direction: column; min-width: 0; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-ctl);
-  background: var(--raise); border: 1px solid var(--line-soft); color: var(--bone); font-size: 13.5px; line-height: 1.4;
+  position: relative; display: flex; flex-direction: column; min-width: 0; padding: var(--sp-3); border-radius: var(--r-ctl);
+  background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-card); color: var(--bone); font-size: 14px; line-height: 1.4;
   touch-action: manipulation; user-select: none; -webkit-user-select: none;
   transition: border-color var(--quick) ease, background var(--quick) ease, opacity var(--quick) ease;
 }
-.card:hover, .card.selected { border-color: var(--line-hover); background: var(--raise-hi); }
-.card.idea { background: transparent; border: 1px dashed var(--dash); color: var(--stone); }
-.card.idea:hover, .card.idea.selected { background: var(--slab); border-color: var(--line-strong); }
-.card.done { background: transparent; border-color: var(--chip); color: var(--ash); }
-.card.done:hover, .card.done.selected { background: var(--slab); }
-.card.needs { border-color: var(--ember-line); }
+.card.idea { background: transparent; border: 1px dashed var(--line-strong); box-shadow: none; color: var(--stone); }
+.card.done { background: var(--card-done); border-color: var(--sel); box-shadow: none; color: var(--ash); }
+.card:hover, .card.selected, .card.idea:hover, .card.idea.selected, .card.done:hover, .card.done.selected { border-color: var(--line-hover); background: var(--raise-hi); }
 .card.broken { border-style: dashed; border-color: var(--rose); }
 .card.dragging { opacity: .35; }
 .card.ghost { position: fixed; left: 0; top: 0; z-index: 70; margin: 0; pointer-events: none; opacity: 1; background: var(--chip); border-color: var(--line-hover); box-shadow: var(--shadow-lift); will-change: transform; }
@@ -50,8 +63,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 @media (hover: none) { .card-menu { opacity: 1; } }
 .card-menu .icon-btn { color: var(--ash); }
 .card-track { margin-top: var(--sp-3); position: relative; z-index: 1; pointer-events: none; }
-.card-meta { position: relative; z-index: 1; pointer-events: none; display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-family: var(--mono); font-size: 11px; color: var(--ash); min-height: 14px; }
-.card.done .card-meta svg { color: var(--ash); }
+.card-meta { position: relative; z-index: 1; pointer-events: none; display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); font-size: 12px; color: var(--ash); min-height: 14px; }
 .card-sched { display: inline-flex; color: var(--lime); }
 .card-sched.off { color: var(--dim); }
 

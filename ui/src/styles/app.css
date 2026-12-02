@@ -368,7 +368,6 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--lime); }
 }
 .sheet-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .sheet-path { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; color: var(--ash); overflow-wrap: anywhere; }
-.sheet-title { font-size: 18px; letter-spacing: -.01em; }
 .front { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 6px var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-ctl); background: var(--well); font-family: var(--mono); font-size: 11.5px; }
 .front dt { color: var(--ash); margin: 0; }
 .front dd { color: var(--stone); margin: 0; overflow-wrap: anywhere; }

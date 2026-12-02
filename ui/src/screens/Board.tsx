@@ -7,16 +7,16 @@ import "../styles/board.css";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import { type CronPreset, WEEKDAYS, cronToPreset, describeCron, presetToCron } from "../shared/cron.ts";
 import { useNavigate, useParams } from "@solidjs/router";
-import type { BacklogSyncStatus, Project, Step, Task, TaskKind, TaskStatus } from "../shared/model.ts";
+import type { BacklogSyncStatus, HarnessId, Project, Step, Task, TaskKind, TaskStatus } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { BOARD_FILTERS, type BoardFilter, COLUMNS, type Move, applyMove, attention, awaitsApproval, groupColumns, isActiveRun, keyboardMove } from "../data/board.ts";
+import { BOARD_FILTERS, type BoardFilter, COLUMNS, type Move, applyMove, attention, awaitsApproval, cardHarness, groupColumns, isActiveRun, keyboardMove, liveTile } from "../data/board.ts";
 import { agoText, duration, harnessKey, runnerMeta, safeUrl, ts } from "../data/format.ts";
 import { runTrack, trackWord } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Empty, Front, IconButton, Markdown, Ping, Segmented, Sheet, Skeleton, Track } from "../components/ui.tsx";
+import { Empty, Front, HarnessTile, IconButton, Markdown, Ping, Segmented, Sheet, Skeleton, Track } from "../components/ui.tsx";
 import { DispatchDialog, type DispatchOpen } from "../components/Dispatch.tsx";
 
 const FILTER_KEY = "factory-board-filter";
@@ -353,12 +353,13 @@ function BoardView(props: { project: Project }) {
           <For each={liveNow()} keyed={(t) => t.slug}>
             {(t) => {
               const r = () => t().run!;
-              const needs = () => r().state === "needs-you" || r().state === "waiting-secrets";
+              const tile = () => liveTile(r());
+              const needs = () => tile().needs;
               const word = () => trackWord(r());
               const att = () => attention(r());
               const meta = () => (r().kind === "goal" ? `↻ ${r().iteration}/${r().max_iterations}` : r().pr ? `PR ${r().pr!.number}` : duration(live.now() - ts(r().started_at)));
               return (
-                <a class={["live-tile", { needs: needs() }]} href={runHref(t())} title={att()?.headline ?? r().note}>
+                <a class={["live-tile", { edge: tile().edge }]} href={runHref(t())} title={att()?.headline ?? r().note}>
                   <span class="live-title">
                     <span class="grow ellipsis">{t().title}</span>
                     <Show when={needs()}><Ping label="Needs you" /></Show>
@@ -374,7 +375,7 @@ function BoardView(props: { project: Project }) {
           </For>
           <For each={looseRequests()} keyed={(r) => r.id}>
             {(q) => (
-              <a class="live-tile needs" href={href("/secrets")} title={q().why}>
+              <a class="live-tile" href={href("/secrets")} title={q().why}>
                 <span class="live-title"><span class="grow ellipsis mono">{q().name}</span><Ping label="Needs you" /></span>
                 <Track segs={["needs", "todo", "todo", "todo"]} label="waiting on a secret" />
                 <span class="live-meta"><span class="grow ellipsis t-ember">grant key</span><span>{harnessKey(q().harness)}</span></span>
@@ -393,18 +394,16 @@ function BoardView(props: { project: Project }) {
               {(c) => (
                 <section class={["col", `col-${c.key}`, { over: !!drag() && over()?.status === c.key }]} data-col={c.key} aria-labelledby={`col-${c.key}`}>
                   <div class="col-head">
-                    <h2 id={`col-${c.key}`} class="label">{c.label}</h2>
-                    <span class="col-n">{cols()[c.key].length}</span>
-                    <span class="grow" />
-                    <button type="button" class="icon-btn xs" aria-label={`Add a card to ${c.label}`} title={`Add a card to ${c.label}`}
-                      onClick={() => setDispatch({ kind: filter() === "goal" ? "goal" : "task", status: c.key })}><Icon name="plus" size={12} stroke={1.6} /></button>
+                    <span class={["col-dot", c.key]} aria-hidden="true" />
+                    <h2 id={`col-${c.key}`}>{c.label}</h2>
+                    <span class="col-n" aria-label={`${cols()[c.key].length} cards`}>{cols()[c.key].length}</span>
                   </div>
                   <div class="col-cards">
                     <For each={cols()[c.key]} keyed={(t: Task) => t.slug}>
                       {(t) => (
                         <>
                           <Show when={over()?.status === c.key && over()?.before === t().slug && drag()?.slug !== t().slug}><div class="drop-line" aria-hidden="true" /></Show>
-                          <Card task={t()} steps={steps()} selected={inspect() === t().slug}
+                          <Card task={t()} steps={steps()} selected={inspect() === t().slug} harness={cardHarness(t(), props.project.settings?.runner)}
                             dragging={drag()?.slug === t().slug} dropped={dropped() === t().slug}
                             onPointerDown={(e) => onPointerDown(e, t())} onKey={(e) => onCardKey(e, t())}
                             onOpen={() => setInspect(t().slug)}
@@ -420,6 +419,10 @@ function BoardView(props: { project: Project }) {
                       <p class="col-empty">{filter() === "all" ? "—" : "no matching cards"}</p>
                     </Show>
                   </div>
+                  <Show when={c.key === "ideas" || c.key === "backlog"}>
+                    <button type="button" class="btn text block" aria-label={`Add a card to ${c.label}`}
+                      onClick={() => setDispatch({ kind: filter() === "goal" ? "goal" : "task", status: c.key })}>+ Add</button>
+                  </Show>
                 </section>
               )}
             </For>
@@ -451,6 +454,8 @@ function readFilter(): BoardFilter {
 interface CardProps {
   task: Task;
   steps: Step[] | undefined;
+  /** run → card → project default (cardHarness) */
+  harness: HarnessId | null;
   selected: boolean;
   dragging: boolean;
   dropped: boolean;
@@ -468,14 +473,12 @@ function Card(props: CardProps) {
   const kind = () => (props.task.status === "ideas" ? "idea" : props.task.status === "done" ? "done" : "active");
   const showTrack = () => !!run() && props.task.status !== "done" && run()!.state !== "done";
   const waitingKey = () => !!run() && (run()!.state === "waiting-secrets" || !!run()!.waiting_on?.secrets?.length);
-  const needs = () => !!run() && (run()!.state === "needs-you" || run()!.state === "waiting-secrets");
   const src = () => {
     const r = run();
     if (r?.pr) return `PR ${r.pr.number}`;
     const s = props.task.source;
     return s ? s.replace(/^gh#/, "#") : null;
   };
-  const harness = () => (run()?.runner ?? props.task.runner)?.harness;
   const label = () => {
     const r = run();
     const state = r ? `, ${r.state === "done" ? "done" : trackWord(r).text}` : "";
@@ -483,7 +486,7 @@ function Card(props: CardProps) {
   };
 
   return (
-    <article class={["card", kind(), { dragging: props.dragging, "qm-settle": props.dropped, selected: props.selected, needs: needs(), broken: !!props.task.error }]}
+    <article class={["card", kind(), { dragging: props.dragging, "qm-settle": props.dropped, selected: props.selected, broken: !!props.task.error }]}
       data-card={props.task.slug} onPointerDown={(e) => props.onPointerDown(e)} onKeyDown={(e) => props.onKey(e)}>
       <button type="button" class="card-open" aria-label={label()} onClick={() => props.onOpen()}>
         <span class="card-title">{props.task.title}</span>
@@ -492,10 +495,10 @@ function Card(props: CardProps) {
       <Show when={showTrack()}>
         <Track segs={runTrack(run(), props.steps)} class="card-track" />
       </Show>
+      <Show when={props.task.kind === "goal" || waitingKey() || src() || props.harness || props.task.error || props.task.schedule}>
       <span class="card-meta">
         <Show when={props.task.kind === "goal"}><Icon name="loop" size={14} class="t-iris" /><span class="sr-only">goal loop</span></Show>
         <Show when={waitingKey()}><Icon name="key" size={14} class="t-ember" /><span class="sr-only">waiting on a secret</span></Show>
-        <Show when={props.task.status === "done"}><Icon name="check" size={13} stroke={1.7} /><span class="sr-only">done</span></Show>
         <Show when={props.task.error}><span class="t-rose" title={props.task.error!}>unreadable</span></Show>
         <Show when={props.task.schedule}>
           <span class={["card-sched", { off: !props.task.schedule!.enabled || !!props.task.schedule!.error }]} title={scheduleTitle(props.task.schedule!)}>
@@ -503,8 +506,9 @@ function Card(props: CardProps) {
           </span>
         </Show>
         <span class="grow ellipsis">{src()}</span>
-        <Show when={harness()}><span>{harnessKey(harness())}</span></Show>
+        <Show when={props.harness}><HarnessTile harness={props.harness!} size="md" /></Show>
       </span>
+      </Show>
     </article>
   );
 }
@@ -596,7 +600,6 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
         <Show when={r()}><a class="btn sm" href={props.runHref(t())}>Open run</a></Show>
         <Show when={!active() && !t().error}><button type="button" class="btn sm" onClick={() => props.onDispatch(t().kind)}>Dispatch</button></Show>
       </>}>
-      <h2 class="sheet-title">{t().title}</h2>
       <Front rows={rows()} />
       <Show when={r() && (attention(r()) || awaitsApproval(r()))}>
         <p class="note needs"><Icon name="alert" /><span>{attention(r())!.headline}</span></p>
