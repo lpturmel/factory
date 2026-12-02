@@ -50,7 +50,7 @@ describe("spacing and control tokens", () => {
   });
 
   test("the shared primitives take their spacing and height from the tokens", () => {
-    const primitives = [".btn", ".btn.sm", ".btn.lg", ".icon-btn", ".icon-btn.sm", ".panel", ".well", ".note", ".field", ".seg-ctl", ".tabs", ".sheet",
+    const primitives = [".btn", ".btn.sm", ".btn.lg", ".btn.block", ".btn.dashed", ".icon-btn", ".icon-btn.sm", ".icon-btn.lg", ".pill", ".panel", ".well", ".note", ".field", ".seg-ctl", ".tabs", ".sheet",
       ".modal-in", ".modal-head", ".modal-body", ".modal-foot", ".menu", ".page", ".page-head", ".sidebar", ".empty", ".toast"];
     for (const sel of primitives) {
       const rule = rules.find((r) => r.file === "app.css" && r.media === "" && selectorsOf(r).includes(sel));
@@ -61,6 +61,38 @@ describe("spacing and control tokens", () => {
         expect(v.replace(/\b0\b|\d+px(?= |$)/g, (m) => (m === "0" || m === "2px" || m === "6px" ? "" : `!${m}`)), `${sel} { ${k}: ${v} }`).not.toContain("!");
       }
     }
+  });
+});
+
+describe("colour tokens", () => {
+  const tokensOf = (selector: string) => Object.fromEntries(rules.find((r) => r.file === "app.css" && r.media === "" && r.selector === selector)!.decls);
+  const dark = tokensOf(":root");
+  const light = tokensOf(':root[data-theme="light"]');
+
+  test("each harness has ink, tint, edge and track tokens in both themes", () => {
+    for (const k of ["cc", "cx", "ag"]) {
+      for (const suffix of ["", "-bg", "-edge", "-track"]) {
+        const name = `--h-${k}${suffix}`;
+        expect(dark[name], `dark ${name}`).toMatch(/^#[0-9A-Fa-f]{6}$/);
+        expect(light[name], `light ${name}`).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      }
+    }
+    expect([dark["--h-cc"], dark["--h-cx"], dark["--h-ag"]]).toEqual(["#D97757", "#E6E6E6", "#5B8DEF"]);
+  });
+
+  test("harness tile text keeps 4.5:1 on its tint in both themes", () => {
+    const lum = (hex: string) => {
+      const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    for (const t of [dark, light]) for (const k of ["cc", "cx", "ag"]) expect(ratio(t[`--h-${k}`], t[`--h-${k}-bg`]), k).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("the per-screen sheets use tokens, not hex colours", () => {
+    const hits = sheets.filter((f) => f !== "app.css").flatMap((f) =>
+      (readFileSync(join(STYLES, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").match(/#[0-9A-Fa-f]{3,8}\b/g) ?? []).map((m) => `${f}: ${m}`));
+    expect(hits).toEqual([]);
   });
 });
 
@@ -145,6 +177,16 @@ describe("touch and mobile", () => {
 describe("one button system", () => {
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]);
   const files = walk(SRC).filter((f) => /\.(tsx|css)$/.test(f));
+
+  test("the dashed, block and large icon buttons are shared variants sized by tokens", () => {
+    const decl = (sel: string, k: string) => rules.find((r) => r.file === "app.css" && r.media === "" && selectorsOf(r).includes(sel))?.decls.find(([n]) => n === k)?.[1];
+    expect(decl(".btn.dashed", "border")).toContain("dashed");
+    expect(decl(".btn.block", "width")).toBe("100%");
+    expect(decl(".btn.block", "padding")).toBe("0 var(--sp-2)");
+    expect([decl(".icon-btn.lg", "width"), decl(".icon-btn.lg", "height")]).toEqual(["var(--ctl-lg)", "var(--ctl-lg)"]);
+    // .btn.dashed and .btn.block keep .btn's token height.
+    expect(decl(".btn", "height")).toBe("var(--ctl)");
+  });
 
   test("the bespoke add buttons are gone", () => {
     const hits = files.filter((f) => /\b(col-add|side-add|pl-add)\b/.test(readFileSync(f, "utf8")));

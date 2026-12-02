@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RunSummary, Step, Task, TaskStatus } from "../../src/shared/model.ts";
-import { HEADLINE_MAX, applyMove, attention, cardProgress, cardTone, groupColumns, keyboardMove, matchesFilter, prPanel } from "../../src/data/board.ts";
+import { HEADLINE_MAX, applyMove, attention, cardHarness, cardProgress, cardTone, groupColumns, keyboardMove, liveTile, matchesFilter, prPanel } from "../../src/data/board.ts";
 
 const task = (slug: string, status: TaskStatus, order: number, extra: Partial<Task> = {}): Task => ({
   slug, project: "p", file: `.factory/backlog/${slug}.md`, title: slug.toUpperCase(), status, kind: "task", order, runner: null, secrets: [],
@@ -235,5 +235,22 @@ describe("run page PR panel", () => {
   });
   test("an unsafe PR URL is never linked", () => {
     expect(prPanel(run({ pr: { number: 1, url: "javascript:alert(1)" } }), "pr")).toEqual(OPENS);
+  });
+});
+
+describe("card harness and live tiles", () => {
+  const cc = { harness: "claude-code" as const, model: "opus", effort: "high" as const };
+  const ag = { harness: "antigravity" as const, model: "default", effort: "high" as const };
+  test("the card harness falls back from the run to the card runner to the project default", () => {
+    expect(cardHarness(task("a", "doing", 0, { runner: cc, run: run() }), ag)).toBe("codex");
+    expect(cardHarness(task("a", "backlog", 0, { runner: cc }), ag)).toBe("claude-code");
+    expect(cardHarness(task("a", "backlog", 0), ag)).toBe("antigravity");
+    expect(cardHarness(task("a", "backlog", 0), null)).toBeNull();
+  });
+  test("a live tile gets the ember edge only when it awaits approval; a secret wait only pings", () => {
+    expect(liveTile(run({ state: "needs-you", waiting_on: { human: "04-approve.md" } }))).toEqual({ needs: true, edge: true });
+    expect(liveTile(run({ state: "waiting-secrets", waiting_on: { secrets: ["KEY"] } }))).toEqual({ needs: true, edge: false });
+    expect(liveTile(run({ state: "needs-you", waiting_on: { human: "x", secrets: ["KEY"] } }))).toEqual({ needs: true, edge: false });
+    expect(liveTile(run())).toEqual({ needs: false, edge: false });
   });
 });

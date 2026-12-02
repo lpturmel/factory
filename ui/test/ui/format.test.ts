@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, agoText, clip, duration, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
+import { ago, agoText, checkMarks, clip, duration, harnessClass, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
 import { describeRunner, parseRunner } from "../../src/shared/model.ts";
 import { INBOX_FILTERS, inboxMatches } from "../../src/data/inbox.ts";
 import { withMock } from "../../src/data/mode.ts";
@@ -116,5 +116,23 @@ describe("clip", () => {
     const s = clip("x".repeat(300), 90);
     expect(s.length).toBe(90);
     expect(s.endsWith("…")).toBe(true);
+  });
+});
+
+describe("harness identity and checklist marks", () => {
+  test("harnessClass maps known harnesses to their colour class, unknown ones to none", () => {
+    expect(harnessClass("claude-code")).toBe("h-cc");
+    expect(harnessClass("codex")).toBe("h-cx");
+    expect(harnessClass("antigravity")).toBe("h-ag");
+    expect(harnessClass("gemini")).toBeNull();
+    expect(harnessClass(null)).toBeNull();
+  });
+  test("checkMarks turns markdown task boxes into mono marks", () => {
+    const html = '<ul><li><input checked="" disabled="" type="checkbox"> done</li><li><input disabled="" type="checkbox"> open</li></ul>';
+    const out = checkMarks(html);
+    expect(out).not.toContain("<input");
+    expect(out).toContain('<span class="md-check on" role="img" aria-label="done">[x]</span> done');
+    expect(out).toContain('<span class="md-check" role="img" aria-label="not done">[ ]</span> open');
+    expect(checkMarks('<input type="text">')).toBe('<input type="text">');
   });
 });
