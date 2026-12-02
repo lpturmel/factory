@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, agoText, clip, duration, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
+import { ago, agoText, clip, duration, harnessClass, markdownHtml, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
 import { describeRunner, parseRunner } from "../../src/shared/model.ts";
 import { INBOX_FILTERS, inboxMatches } from "../../src/data/inbox.ts";
 import { withMock } from "../../src/data/mode.ts";
@@ -116,5 +116,29 @@ describe("clip", () => {
     const s = clip("x".repeat(300), 90);
     expect(s.length).toBe(90);
     expect(s.endsWith("…")).toBe(true);
+  });
+});
+
+describe("harness identity and checklist marks", () => {
+  test("harnessClass maps known harnesses to their colour class, unknown ones to none", () => {
+    expect(harnessClass("claude-code")).toBe("h-cc");
+    expect(harnessClass("codex")).toBe("h-cx");
+    expect(harnessClass("antigravity")).toBe("h-ag");
+    expect(harnessClass("gemini")).toBeNull();
+    expect(harnessClass(null)).toBeNull();
+  });
+  test("markdownHtml draws task boxes as mono marks", () => {
+    const out = markdownHtml("- [x] done\n- [ ] open");
+    expect(out).not.toContain("<input");
+    expect(out).toContain('<span class="md-check on" role="img" aria-label="done">[x]</span> done');
+    expect(out).toContain('<span class="md-check" role="img" aria-label="not done">[ ]</span> open');
+    expect(markdownHtml("plain *text*")).toBe("<p>plain <em>text</em></p>\n");
+  });
+
+  test("markdownHtml leaves raw checkbox inputs alone, so an attribute value can't become markup", () => {
+    const raw = '<input type="checkbox" checked title="><img src=x onerror=alert(1)>">';
+    const out = markdownHtml(raw);
+    expect(out).not.toContain("md-check");
+    expect(out).toContain(raw);
   });
 });

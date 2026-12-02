@@ -35,6 +35,7 @@
 .ob-radio.on { border-color: var(--lime); background: var(--lime-wash); }
 .ob-radio.off { opacity: .5; cursor: default; }
 .ob-radio .meta { text-align: right; overflow-wrap: anywhere; }
+.ob-radio.on .meta { color: var(--stone); }
 
 .ob-write { display: flex; flex-direction: column; gap: var(--sp-2); }
 .ob-write .label { padding-bottom: var(--sp-3); }

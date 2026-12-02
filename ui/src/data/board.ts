@@ -1,5 +1,5 @@
 // Pure board logic: columns, filter, moves (drag, keyboard) and card progress. No DOM, no Solid.
-import type { ProjectSettings, RunSummary, Step, Task, TaskStatus } from "../shared/model.ts";
+import type { HarnessId, ProjectSettings, RunSummary, Runner, Step, Task, TaskStatus } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES, TASK_STATUSES } from "../shared/model.ts";
 import { clip, safeUrl } from "./format.ts";
 
@@ -99,6 +99,19 @@ export const isActiveRun = (r: RunSummary | null | undefined): r is RunSummary =
 /** True when the run only waits for an approve/reject click. */
 export const awaitsApproval = (r: RunSummary | null | undefined): boolean =>
   !!r && r.state === "needs-you" && !!r.waiting_on?.human && !r.waiting_on?.secrets?.length;
+
+/** The harness a card shows: its run's runner, else the card's own runner, else the project default (so Backlog cards show it too). */
+export const cardHarness = (t: Pick<Task, "run" | "runner">, projectRunner: Runner | null | undefined): HarnessId | null =>
+  (t.run?.runner ?? t.runner ?? projectRunner)?.harness ?? null;
+
+/**
+ * A live-now tile: `needs` (ember ping, ember step text) for any run waiting on the user; `edge` (ember border)
+ * only when the run waits for an approve click. A run waiting on a secret keeps the normal border.
+ */
+export function liveTile(r: RunSummary): { needs: boolean; edge: boolean } {
+  const needs = r.state === "needs-you" || r.state === "waiting-secrets";
+  return { needs, edge: awaitsApproval(r) };
+}
 
 export function cardTone(t: Task): CardTone {
   const r = t.run;

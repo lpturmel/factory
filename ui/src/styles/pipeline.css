@@ -22,6 +22,7 @@
 .pl-text .meta { overflow-wrap: anywhere; }
 .pl-name { font-size: 15px; font-weight: 500; text-transform: capitalize; }
 .pl-lanes { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 60px; }
+.pl-lane { height: 24px; padding: 0 var(--sp-2); border-radius: 12px; color: var(--stone); font-size: 10.5px; }
 .pl-extra { display: flex; flex-direction: column; gap: var(--sp-2); }
 
 .pl-editor { flex: 2 1 420px; }
@@ -31,7 +32,7 @@
 .pl-tile { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; padding: var(--sp-3); border-radius: var(--r-ctl); background: var(--well); font-family: var(--mono); }
 .pl-k { font-size: 10px; letter-spacing: .1em; color: var(--ash); }
 .pl-v { font-size: 12px; color: var(--bone); overflow-wrap: anywhere; }
-.field textarea.pl-code { min-height: 320px; padding: var(--sp-4); border-color: var(--line-soft); font-family: var(--mono); font-size: 12px; line-height: 1.7; color: var(--stone); tab-size: 2; }
+.field textarea.pl-code { min-height: 320px; padding: var(--sp-4); border-color: var(--line-soft); font-family: var(--mono); font-size: 12px; line-height: 1.7; color: var(--ash); tab-size: 2; }
 .pl-foot { line-height: 1.6; }
 
 @media (max-width: 899px) {

@@ -51,9 +51,9 @@ export default function Secrets() {
 
   const projects = () => live.state()?.projects ?? [];
   const requested = createMemo(() => new Set(live.requests().map((r) => r.name)));
-  const scopeChips = (s: SecretMeta): { label: string; title: string; tone?: "lime" | "ember" }[] => {
+  const scopeChips = (s: SecretMeta): { label: string; title: string; tone?: "lime" | "requested" }[] => {
     if (s.grants.includes("*")) return [{ label: "all", title: "all projects", tone: "lime" }];
-    if (!s.grants.length) return requested().has(s.name) ? [{ label: "requested", title: "an agent asked for it", tone: "ember" }] : [{ label: "nobody", title: "granted to no project" }];
+    if (!s.grants.length) return requested().has(s.name) ? [{ label: "requested", title: "an agent asked for it", tone: "requested" }] : [{ label: "nobody", title: "granted to no project" }];
     return s.grants.map((g) => ({ label: live.project(g)?.name ?? g, title: live.project(g)?.name ?? g }));
   };
   const expiry = (s: SecretMeta): { text: string; tone?: "rose" | "ember" } | null => {

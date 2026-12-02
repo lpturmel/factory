@@ -1,4 +1,5 @@
 // Pure formatting helpers: relative times, durations, runner labels, numbers. No DOM, no Solid.
+import { Marked } from "marked";
 import type { HarnessId, RunState, Runner } from "../shared/model.ts";
 import { HARNESS_LABELS } from "../shared/model.ts";
 
@@ -151,3 +152,21 @@ export function clip(text: string, max: number): string {
   const cut = s.charAt(max - 1) === " " ? room : sp > max * 0.5 ? room.slice(0, sp) : room;
   return `${cut.replace(/[\s,;:.\-–—]+$/, "")}…`;
 }
+
+/** CSS class that sets a harness's identity colours (--hx, --hx-bg, --hx-edge, --hx-track); null for an unknown harness (neutral chip colours). */
+const HARNESS_CLASSES: Record<HarnessId, string> = { "claude-code": "h-cc", codex: "h-cx", antigravity: "h-ag" };
+export const harnessClass = (h: HarnessId | string | null | undefined): string | null =>
+  h && Object.hasOwn(HARNESS_CLASSES, h) ? HARNESS_CLASSES[h as HarnessId] : null;
+
+/**
+ * Markdown to HTML (not yet sanitized: the caller runs DOMPurify on the result). Task-list boxes are
+ * drawn by marked's own checkbox renderer as mono marks, `[x]` (lime) and `[ ]` (dim), so nothing
+ * rewrites the HTML after it is sanitized. Raw `<input>` tags written in the text stay inputs.
+ */
+const md = new Marked({
+  renderer: {
+    checkbox: ({ checked }) =>
+      checked ? '<span class="md-check on" role="img" aria-label="done">[x]</span> ' : '<span class="md-check" role="img" aria-label="not done">[ ]</span> ',
+  },
+});
+export const markdownHtml = (text: string): string => md.parse(text ?? "", { async: false }) as string;

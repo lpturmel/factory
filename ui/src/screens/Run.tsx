@@ -1,7 +1,8 @@
-// One run: status line and controls, the progress panel (iteration pips, step rail with the
-// fail → build arc, review lanes as pips), "Done when" with check pips, the activity line over the
-// live event stream (GET events?after, then SSE run-event), file chips and the meta row. Steps, lanes
-// and files open their output in the inspector sheet.
+// One run: back link, title, state and goal-loop pills and controls; then two columns: the Steps panel
+// (a vertical rail with the dashed fail → build bracket and the current step's review lanes nested
+// under it) and a side column with "Done when", the activity line over the live event stream
+// (GET events?after, then SSE run-event), file chips and the meta row. Steps, lanes and files open
+// their output in the inspector sheet.
 import "../styles/run.css";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -16,7 +17,7 @@ import { RUN_STATE, clock, duration, sameRunner, shortRunner, tokens, ts, usd } 
 import { railNode, stepName } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
-import { Clamp, Dot, Empty, ErrorNote, Front, IconButton, Markdown, Modal, Ping, RunnerMeta, Sheet, Skeleton } from "../components/ui.tsx";
+import { Clamp, Empty, ErrorNote, Front, IconButton, Markdown, Modal, Ping, Pill, type PillTone, RunnerMeta, Sheet, Skeleton } from "../components/ui.tsx";
 
 const MAX_EVENTS = 1500;
 
@@ -117,7 +118,15 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
   const prLink = () => { const p = pr(); return "url" in p ? p : null; };
   const prNote = () => { const p = pr(); return "note" in p ? p.note : ""; };
   const att = () => attention(r());
-  const stateTone = () => ({ running: "t-lime", "needs-you": "t-ember", "waiting-secrets": "t-ember", failed: "t-rose" } as Record<string, string>)[r().state] ?? "ash";
+  const pill = (): { tone?: PillTone; mark?: "dot" | "breathe" | "ping" | "ring" } => {
+    switch (r().state) {
+      case "running": return { tone: "lime", mark: "breathe" };
+      case "needs-you": case "waiting-secrets": return { tone: "ember", mark: "ping" };
+      case "failed": return { tone: "rose", mark: "dot" };
+      case "paused": case "queued": return { tone: "outline", mark: "ring" };
+      default: return {};
+    }
+  };
   const keys = () => props.detail.secrets.length;
 
   return (
@@ -125,28 +134,28 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
       <div class="page run-main">
         <header class="page-head run-head">
           <div class="page-title">
-            <span class="eyebrow"><a href={boardHref()}>{project()?.name ?? r().project}</a> / <span title={`.factory/backlog/${r().task}.md`}>{r().task}</span></span>
+            <a class="run-back" href={boardHref()} title={`Back to the ${project()?.name ?? r().project} board · card .factory/backlog/${r().task}.md`}>← {project()?.name ?? r().project}</a>
             <h1 class="run-title">{r().title}</h1>
-            <span class="run-status" aria-live="polite">
-              <Show when={r().state === "running"} fallback={<Show when={att()} fallback={<Dot tone={r().state === "failed" ? "rose" : undefined} />}><Ping /></Show>}><Dot tone="lime" breathe /></Show>
-              <span class={stateTone()}>{RUN_STATE[r().state].label.toLowerCase()}</span>
-              <span class="num">{elapsed()}{active() ? "" : " total"}</span>
-              <Show when={r().kind === "goal"}><span class="t-iris">↻ goal loop</span></Show>
+            <span class="run-pills" aria-live="polite">
+              <Pill tone={pill().tone} mark={pill().mark} class="num">{`${RUN_STATE[r().state].label} · ${elapsed()}${active() ? "" : " total"}`}</Pill>
+              <Show when={r().kind === "goal"}><Pill tone="iris" title="Goal loop: build → review until every check passes">↻ Loop {r().iteration} of {r().max_iterations}</Pill></Show>
             </span>
           </div>
-          <Show when={r().state === "running" || r().state === "queued"}>
-            <IconButton icon="pause" label="Pause" iconSize={14} disabled={!!busy()} onClick={() => void act("pause")} />
-          </Show>
-          <Show when={r().state === "paused"}>
-            <IconButton icon="play" label="Resume" iconSize={14} disabled={!!busy()} onClick={() => void act("resume")} />
-          </Show>
-          <Show when={active()}>
-            <IconButton icon="stop" label="Cancel run" iconSize={12} disabled={!!busy()} onClick={() => { if (confirm("Cancel this run? The worktree stays for inspection.")) void act("cancel"); }} />
-            <button type="button" class="btn" disabled={!!busy()} onClick={() => setDialog("message")}><Icon name="message" size={14} />Message</button>
-          </Show>
-          <Show when={!active()}>
-            <a class="btn" href={boardHref()}><Icon name="board" size={14} />Board</a>
-          </Show>
+          <div class="run-actions">
+            <Show when={r().state === "running" || r().state === "queued"}>
+              <IconButton icon="pause" label="Pause" size="lg" iconSize={14} disabled={!!busy()} onClick={() => void act("pause")} />
+            </Show>
+            <Show when={r().state === "paused"}>
+              <IconButton icon="play" label="Resume" size="lg" iconSize={14} disabled={!!busy()} onClick={() => void act("resume")} />
+            </Show>
+            <Show when={active()}>
+              <IconButton icon="stop" label="Cancel run" size="lg" iconSize={12} disabled={!!busy()} onClick={() => { if (confirm("Cancel this run? The worktree stays for inspection.")) void act("cancel"); }} />
+              <button type="button" class="btn lg" disabled={!!busy()} onClick={() => setDialog("message")}><Icon name="message" size={14} />Message</button>
+            </Show>
+            <Show when={!active()}>
+              <a class="btn lg" href={boardHref()}><Icon name="board" size={14} />Board</a>
+            </Show>
+          </div>
         </header>
 
         <Show when={att()}>
@@ -154,9 +163,10 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
             onApprove={() => void act("approve")} onReject={() => setDialog("reject")} onResume={() => void act("resume")} onOpen={setFile} />
         </Show>
 
-        <Progress detail={props.detail} pipeline={live.steps(r().project)} file={file()} onOpen={setFile} />
+        <div class="run-body">
+          <Steps detail={props.detail} pipeline={live.steps(r().project)} file={file()} onOpen={setFile} />
 
-        <div class="run-lower">
+          <div class="run-side">
           <Show when={props.detail.checklist.length || r().kind === "goal"}>
             <DoneWhen detail={props.detail} />
           </Show>
@@ -194,6 +204,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
               <dl class="front">
                 <dt>runner</dt><dd><RunnerMeta runner={r().runner} size={12} /> {isDefault() ? "(default)" : "(override)"}</dd>
                 <dt>iteration</dt><dd>{r().iteration} of {r().max_iterations}</dd>
+                <dt>card</dt><dd>.factory/backlog/{r().task}.md</dd>
                 <Show when={props.detail.branch}><dt>branch</dt><dd>{props.detail.branch}</dd></Show>
                 <Show when={props.detail.worktree}><dt>worktree</dt><dd>{props.detail.worktree}</dd></Show>
                 <For each={props.detail.secrets} keyed={(s) => s.name}>{(s) => <><dt>key</dt><dd>{s().name} · {s().scope}{s().when === "mid-run" ? " · mid-run" : ""}</dd></>}</For>
@@ -205,6 +216,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
               </Show>
             </details>
           </section>
+          </div>
         </div>
 
         <Show when={showLog()}>
@@ -271,94 +283,85 @@ function AttentionBanner(props: {
   );
 }
 
-// ---------- progress ----------
+// ---------- steps ----------
 
-function Progress(props: { detail: RunDetail; pipeline: Step[] | undefined; file: string | null; onOpen: (f: string) => void }) {
+/** The word on the right of a step row: "now", "you", "3 tries", "done", "failed", "skipped", "next". */
+function stepWord(x: RunStepStatus, run: RunSummary): string {
+  const current = x.file === run.step;
+  if (current && (run.state === "needs-you" || run.state === "waiting-secrets")) return "you";
+  if (current && x.state === "waiting" && run.state === "paused") return "paused";
+  if (x.state === "running" || (current && x.state === "waiting" && ACTIVE_RUN_STATES.includes(run.state))) return "now";
+  if (x.state === "done") return x.iterations > 1 ? `${x.iterations} tries` : "done";
+  if (x.state === "failed") return x.verdict ? `failed · ${x.verdict.toLowerCase()}` : "failed";
+  if (x.state === "skipped") return "skipped";
+  return x.kind === "human" ? "you" : "next";
+}
+
+function Steps(props: { detail: RunDetail; pipeline: Step[] | undefined; file: string | null; onOpen: (f: string) => void }) {
   const r = () => props.detail.run;
   const steps = () => props.detail.steps;
   const n = () => steps().length;
-  /** The dashed iris arc: from a step with on_fail back to its target, when both are on the rail. */
-  const arc = createMemo(() => {
+  /** The dashed iris bracket: from a step with on_fail back to its target, when both are on the rail. */
+  const loop = createMemo(() => {
     for (const st of props.pipeline ?? []) {
       if (!st.on_fail) continue;
       const from = steps().findIndex((s) => s.file === st.file);
       const to = steps().findIndex((s) => s.file === st.on_fail);
-      if (from > to && to >= 0) return { from, to, label: `fail → ${stepName(st.on_fail)}` };
+      if (from > to && to >= 0) return { from, to, label: `on fail, back to ${stepName(st.on_fail)}` };
     }
     return null;
   });
-  const lanes = createMemo(() => {
+  /** The step whose review lanes nest under it: the current one, else the last step that had lanes. */
+  const laneStep = createMemo(() => {
     const list = steps().filter((s) => s.lanes?.length);
-    const cur = list.find((s) => s.file === r().step) ?? list.at(-1);
-    return cur?.lanes ?? [];
+    return (list.find((s) => s.file === r().step) ?? list.at(-1))?.file ?? null;
   });
+  const reached = (k: number) => { const x = steps()[k]; return !!x && (x.state === "done" || x.state === "skipped" || x.state === "failed" || x.state === "running" || x.file === r().step); };
   return (
-    <section class="panel run-progress" aria-label="Progress">
-      <Show when={r().kind === "goal"}>
-        <div class="iter-row">
-          <span class="label grow">Iteration {r().iteration} of {r().max_iterations}</span>
-          <span class="iter-pips" role="img" aria-label={`Iteration ${r().iteration} of ${r().max_iterations}`}>
-            <For each={Array.from({ length: Math.max(1, r().max_iterations) }, (_, i) => i)}>
-              {(i) => <span class={["iter-pip", i < r().iteration - 1 ? "past" : i === r().iteration - 1 ? "now" : null]} />}
-            </For>
-          </span>
-        </div>
-      </Show>
-
-      <div class="scroll-x">
-        <div class={["rail-wrap", { "has-arc": !!arc() }]} style={{ "min-width": `${n() * 112}px` }}>
-          <Show when={arc()}>
-            <div class="rail-arc" aria-hidden="true" style={{ left: `${((arc()!.to + 0.5) / n()) * 100}%`, width: `${((arc()!.from - arc()!.to) / n()) * 100}%` }} />
-            <span class="rail-arc-label" style={{ left: `${(((arc()!.to + arc()!.from) / 2 + 0.5) / n()) * 100}%` }}>{arc()!.label}</span>
-          </Show>
-          <ol class="rail" style={{ "grid-template-columns": `repeat(${n()}, minmax(0, 1fr))` }}>
-            <For each={steps()} keyed={(s) => s.file}>
-              {(s, i) => {
-                const node = () => railNode(s(), s().file === r().step && ACTIVE_RUN_STATES.includes(r().state));
-                const reached = (k: number) => { const x = steps()[k]; return !!x && (x.state === "done" || x.state === "skipped" || x.state === "failed" || x.state === "running" || x.file === r().step); };
-                const meta = () => {
-                  const x = s();
-                  if (x.state === "running") return `live${x.lanes?.length ? ` · ${x.lanes.length} lanes` : x.iterations > 1 ? ` · ×${x.iterations}` : ""}`;
-                  if (x.state === "done") return `${x.verdict ? x.verdict.toLowerCase() : "done"}${x.iterations > 1 ? ` · ×${x.iterations}` : ""}`;
-                  if (x.state === "failed") return x.verdict ? `failed · ${x.verdict.toLowerCase()}` : "failed";
-                  if (x.state === "skipped") return "skipped";
-                  if (x.file === r().step && x.kind === "human" && r().state === "needs-you") return "you";
-                  return x.kind === "human" ? "you" : "next";
-                };
-                const open = () => s().output ?? null;
-                return (
-                  <li class={["rail-step", node()]} aria-current={s().file === r().step ? "step" : undefined}>
-                    <Show when={i() > 0}><span class={["rail-line", "l", { reached: reached(i()) }]} aria-hidden="true" /></Show>
-                    <Show when={i() < n() - 1}><span class={["rail-line", "r", { reached: reached(i() + 1) }]} aria-hidden="true" /></Show>
-                    <button type="button" class={["rail-hit", { on: !!open() && props.file === open() }]} disabled={!open()} onClick={() => open() && props.onOpen(open()!)}
-                      aria-label={`${stepName(s().file)}: ${meta()}${open() ? `. Open ${open()}` : ""}`}>
-                      <span class={["node", node(), { needs: node() === "now" && s().file === r().step && (r().state === "needs-you" || r().state === "waiting-secrets") }]} aria-hidden="true">
-                        <Show when={node() === "done"}><Icon name="check" size={14} stroke={2.2} /></Show>
-                        <Show when={node() === "fail"}><Icon name="x" size={12} stroke={2.2} /></Show>
-                        <Show when={node() === "now"}><span class="node-core" /></Show>
-                      </span>
-                      <span class="rail-name">{stepName(s().file)}</span>
-                      <span class={["rail-meta", { "t-ember": meta() === "you" && s().file === r().step && r().state === "needs-you" }]}>{meta()}</span>
-                    </button>
-                  </li>
-                );
-              }}
-            </For>
-          </ol>
-        </div>
-      </div>
-
-      <Show when={lanes().length}>
-        <div class="lanes" aria-label="Review lanes">
-          <For each={lanes()} keyed={(l) => l.key}>{(l) => <LaneTile lane={l()} on={props.file === l().output} onOpen={props.onOpen} />}</For>
-        </div>
-      </Show>
+    <section class="panel run-steps" aria-label="Steps">
+      <ol class="vrail">
+        <For each={steps()} keyed={(s) => s.file}>
+          {(s, i) => {
+            const node = () => railNode(s(), s().file === r().step && ACTIVE_RUN_STATES.includes(r().state));
+            const word = () => stepWord(s(), r());
+            const current = () => s().file === r().step;
+            const needs = () => current() && (r().state === "needs-you" || r().state === "waiting-secrets");
+            const open = () => s().output ?? null;
+            const inLoop = () => { const l = loop(); return !!l && i() >= l.to && i() <= l.from; };
+            return (
+              <li class={["vrail-step", node(), {
+                "loop-start": inLoop() && i() === loop()!.to, "loop-end": inLoop() && i() === loop()!.from, "loop-mid": inLoop() && i() > loop()!.to && i() < loop()!.from,
+              }]} aria-current={current() ? "step" : undefined} title={inLoop() && i() === loop()!.from ? loop()!.label : undefined}>
+                <Show when={i() < n() - 1}><span class={["vrail-line", { reached: reached(i() + 1) }]} aria-hidden="true" /></Show>
+                <span class={["node", node(), { needs: node() === "now" && needs() }]} aria-hidden="true">
+                  <Show when={node() === "done"}><Icon name="check" size={14} stroke={2.2} /></Show>
+                  <Show when={node() === "fail"}><Icon name="x" size={12} stroke={2.2} /></Show>
+                  <Show when={node() === "now"}><span class="node-core" /></Show>
+                </span>
+                <div class="vrail-body">
+                  <button type="button" class={["vrail-row", { on: !!open() && props.file === open() }]} disabled={!open()} onClick={() => open() && props.onOpen(open()!)}
+                    aria-label={`${stepName(s().file)}: ${word()}${open() ? `. Open ${open()}` : ""}`}>
+                    <span class="vrail-name">{stepName(s().file)}</span>
+                    <span class={["vrail-meta", needs() ? "t-ember" : word() === "now" ? "t-lime" : s().state === "failed" ? "t-rose" : null]}>{word()}</span>
+                  </button>
+                  <Show when={s().file === laneStep() && s().lanes?.length}>
+                    <div class="lanes" aria-label="Review lanes">
+                      <For each={s().lanes!} keyed={(l) => l.key}>{(l) => <LaneRow lane={l()} on={props.file === l().output} onOpen={props.onOpen} />}</For>
+                    </div>
+                  </Show>
+                </div>
+              </li>
+            );
+          }}
+        </For>
+      </ol>
+      <Show when={loop()}><p class="sr-only">{loop()!.label}</p></Show>
     </section>
   );
 }
 
-/** One review lane: a fresh session per `##` section of verify.md, as a tile of pips. */
-function LaneTile(props: { lane: LaneStatus; on: boolean; onOpen: (f: string) => void }) {
+/** One review lane: a fresh session per `##` section of verify.md, as a row of pips under its step. */
+function LaneRow(props: { lane: LaneStatus; on: boolean; onOpen: (f: string) => void }) {
   const l = () => props.lane;
   const pips = createMemo(() => {
     const x = l();
@@ -387,12 +390,13 @@ function LaneTile(props: { lane: LaneStatus; on: boolean; onOpen: (f: string) =>
     return "ash";
   };
   return (
-    <button type="button" class={["lane-tile", { on: props.on }]} disabled={!l().output} onClick={() => l().output && props.onOpen(l().output!)}
+    <button type="button" class={["lane-row", { on: props.on }]} disabled={!l().output} onClick={() => l().output && props.onOpen(l().output!)}
       title={[l().note, l().runner ? shortRunner(l().runner!) : null].filter(Boolean).join(" · ") || undefined}>
-      <span class="lane-head"><span class="grow ellipsis">{l().title.toLowerCase()}</span><span class={tone()}>{count()}</span></span>
+      <span class="lane-name ellipsis">{l().title.toLowerCase()}</span>
       <span class="pips" role="img" aria-label={`${l().title}: ${l().state}, ${count()}`}>
         <For each={pips()} keyed={false}>{(p) => <span class={["pip", p() === "wait" ? null : p(), "landed"]} />}</For>
       </span>
+      <span class={["lane-n", tone()]}>{count()}</span>
     </button>
   );
 }
@@ -410,12 +414,10 @@ function DoneWhen(props: { detail: RunDetail }) {
   const glyph = (c: CheckItem) => (c.state === "running" ? "●" : c.state === "fail" ? "✕" : c.state === "pass" ? "✓" : "○");
   const tone = (c: CheckItem) => (c.state === "running" ? "t-lime" : c.state === "fail" ? "t-rose" : "ash");
   return (
-    <section class="done-when" aria-label="Done when">
+    <section class="panel done-when" aria-labelledby="dw-h">
       <div class="dw-top">
-        <span class="dw-count" aria-label={`${passed()} of ${total()} checks pass`}>{passed()}<span>/{total()}</span></span>
-        <span class="dw-pips" style={{ "grid-template-columns": `repeat(${Math.max(1, items().length)}, minmax(0, 1fr))` }} aria-hidden="true">
-          <For each={items()} keyed={false}>{(c) => <span class={["pip", c().state === "pass" ? "done" : c().state === "running" ? "live" : c().state === "fail" ? "fail" : null]} />}</For>
-        </span>
+        <h2 id="dw-h" class="dw-title">Done when</h2>
+        <span class="grow" />
         <Show when={iters().length > 1}>
           <span class="dw-bars" role="img" aria-label={`Passing per iteration: ${iters().map((i) => i.passed).join(", ")}`}>
             <For each={iters()} keyed={(i) => i.n}>
@@ -423,7 +425,13 @@ function DoneWhen(props: { detail: RunDetail }) {
             </For>
           </span>
         </Show>
+        <span class="dw-count" aria-label={`${passed()} of ${total()} checks pass`}>{passed()}<span>/{total()}</span></span>
       </div>
+      <Show when={items().length}>
+        <span class="dw-pips" style={{ "grid-template-columns": `repeat(${items().length}, minmax(0, 1fr))` }} aria-hidden="true">
+          <For each={items()} keyed={false}>{(c) => <span class={["pip", c().state === "pass" ? "done" : c().state === "running" ? "live" : c().state === "fail" ? "fail" : null]} />}</For>
+        </span>
+      </Show>
       <ul class="dw-list">
         <For each={open()} fallback={<Show when={!items().length}><li class="meta">No verification yet.</li></Show>} keyed={(c) => c.text}>
           {(c) => <CheckRow item={c()} glyph={glyph(c())} tone={tone(c())} />}

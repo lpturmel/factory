@@ -14,12 +14,12 @@ import { Icon } from "../components/icons.tsx";
 import { Ago, Empty, Markdown, PageHead, Skeleton, Tabs } from "../components/ui.tsx";
 import "../styles/inbox.css";
 
-/** Kind chip: ember when a review asks you for changes, rose for a CI failure, quiet otherwise. */
-const KIND: Record<InboxKind, { label: string; tone?: "ember" | "rose"; verb: string }> = {
-  review: { label: "Review", tone: "ember", verb: "requested changes" },
-  approved: { label: "Approved", verb: "approved" },
+/** Kind chip: lime for reviews (changes asked or approved), iris for issues, rose for a CI failure, quiet otherwise. */
+const KIND: Record<InboxKind, { label: string; tone?: "lime" | "iris" | "rose"; verb: string }> = {
+  review: { label: "Review", tone: "lime", verb: "requested changes" },
+  approved: { label: "Approved", tone: "lime", verb: "approved" },
   comment: { label: "Comment", verb: "commented" },
-  issue: { label: "Issue", verb: "opened an issue" },
+  issue: { label: "Issue", tone: "iris", verb: "opened an issue" },
   mention: { label: "Mention", verb: "mentioned you" },
   ci: { label: "CI failed", tone: "rose", verb: "reported" },
   other: { label: "Notification", verb: "wrote" },
@@ -156,7 +156,7 @@ function Detail(props: { item: InboxItem; onBack: () => void; onPatch: (p: Parti
     <article class="inbox-detail" aria-labelledby="inbox-detail-title">
       <button type="button" class="btn text sm inbox-back" onClick={() => props.onBack()}><Icon name="back" size={14} />All notifications</button>
       <div class="inbox-detail-head">
-        <span class="inbox-detail-ref"><KindChip kind={i().kind} /><span class="mono ellipsis">{i().repo} · {i().ref}</span></span>
+        <span class="inbox-detail-ref"><KindChip kind={i().kind} /><span class="ellipsis">{i().repo} · {i().ref}</span></span>
         <h2 id="inbox-detail-title" tabindex="-1">{i().title}</h2>
       </div>
       <For each={thread()} keyed={false}>
@@ -180,7 +180,7 @@ function Detail(props: { item: InboxItem; onBack: () => void; onPatch: (p: Parti
       </Show>
       <div class="inbox-actions">
         <Show when={canSend()}>
-          <button type="button" class="btn primary" disabled={!!busy()} onClick={() => void act("send")}><Icon name="send" size={14} />{busy() === "send" ? "Sending…" : "Send to the agent"}</button>
+          <button type="button" class="btn primary" disabled={!!busy()} onClick={() => void act("send")}>{busy() === "send" ? "Sending…" : "Send to the agent"}</button>
         </Show>
         <Show when={!i().task}>
           <Show when={!i().project}>
@@ -192,7 +192,7 @@ function Detail(props: { item: InboxItem; onBack: () => void; onPatch: (p: Parti
               </select>
             </label>
           </Show>
-          <button type="button" class={["btn", { primary: !canSend() }]} disabled={!!busy() || (!i().project && !project())} onClick={() => void act("task")}><Icon name="plus" size={13} />{busy() === "task" ? "Adding…" : "Make a card"}</button>
+          <button type="button" class={["btn", { primary: !canSend() }]} disabled={!!busy() || (!i().project && !project())} onClick={() => void act("task")}>{busy() === "task" ? "Adding…" : "Make a card"}</button>
         </Show>
         <Show when={url()}><a class="btn" href={url()!} target="_blank" rel="noreferrer">View on GitHub ↗</a></Show>
         <Show when={!i().done}><button type="button" class="btn text" disabled={!!busy()} onClick={() => void act("done")}>Mark as done</button></Show>
