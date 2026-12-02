@@ -57,6 +57,16 @@ describe("task mutations", () => {
     m.handle("PATCH", "/api/projects/marketing-site/tasks/link-sweep", { schedule: null });
     expect(sched("link-sweep")).toBeNull();
   });
+  test("a new card scheduled from New work: create, then PATCH the schedule on; switching off keeps the cron", () => {
+    const m = fresh();
+    const t = m.handle("POST", "/api/projects/factory/tasks", { title: "Nightly sweep", kind: "task", status: "backlog" }) as Task;
+    expect(t.schedule).toBeNull();
+    const on = m.handle("PATCH", `/api/projects/factory/tasks/${t.slug}`, { schedule: { cron: "0 9 * * *", enabled: true } }) as Task;
+    expect(on.schedule).toMatchObject({ cron: "0 9 * * *", enabled: true, error: null });
+    expect(on.schedule!.next_at).not.toBeNull();
+    const off = m.handle("PATCH", `/api/projects/factory/tasks/${t.slug}`, { schedule: { cron: on.schedule!.cron, enabled: false } }) as Task;
+    expect(off.schedule).toMatchObject({ cron: "0 9 * * *", enabled: false });
+  });
   test("PATCH moves a card between columns and renumbers both", () => {
     const m = fresh();
     m.handle("PATCH", "/api/projects/factory/tasks/keyboard", { status: "ideas", order: 0 });

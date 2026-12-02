@@ -313,7 +313,11 @@ project's settings, preflight and secrets, the move to `doing`, the merge mode.
 The card's column doesn't gate it, so a recurring card in Done goes back to
 `doing` on its next firing. Set it from the card sheet (presets for every N
 minutes or hours, daily and weekly at a time, or a custom cron) or by hand in
-the card file.
+the card file. The sidebar's **Scheduled** page (`/scheduled`) lists every
+scheduled card across projects with an On/Off switch, and its "New scheduled
+task" button opens the New work dialog in **Recurring** mode: that creates the
+card and saves the schedule switched on (plus the runner, if overridden)
+instead of dispatching it, so the first run happens at the next due time.
 
 - Cron: `min hour dom month dow` with `*`, numbers, lists, ranges and steps;
   day of week 0–7 (0 and 7 are Sunday). When both day of month and day of

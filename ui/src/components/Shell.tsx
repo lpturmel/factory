@@ -35,10 +35,11 @@ export function useCurrentProject(pathname: () => string) {
   });
 }
 
-type NavKey = "board" | "runs" | "inbox" | "secrets" | "usage" | "pipeline";
+type NavKey = "board" | "runs" | "scheduled" | "inbox" | "secrets" | "usage" | "pipeline";
 
 function activeNav(path: string): NavKey | "onboard" | null {
   if (path.startsWith("/inbox")) return "inbox";
+  if (path.startsWith("/scheduled")) return "scheduled";
   if (path.startsWith("/secrets")) return "secrets";
   if (path.startsWith("/usage")) return "usage";
   if (path.startsWith("/runs") || /^\/p\/[^/]+\/runs\//.test(path)) return "runs";
@@ -108,6 +109,7 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
     return [
       { key: "board", label: "Board", icon: "board", to: cur() },
       { key: "runs", label: "Runs", icon: "runs", to: "/runs", n: c?.running || undefined, nTone: "lime" },
+      { key: "scheduled", label: "Scheduled", icon: "clock", to: "/scheduled" },
       { key: "inbox", label: "Inbox", icon: "inbox", to: "/inbox", n: c?.inboxUnread || undefined },
       { key: "secrets", label: "Secrets", icon: "key", to: "/secrets", dot: c?.secretRequests ? `${c.secretRequests} open request${c.secretRequests === 1 ? "" : "s"}` : undefined },
       { key: "usage", label: "Usage", icon: "usage", to: "/usage" },

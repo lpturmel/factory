@@ -16,6 +16,7 @@ export const Router = createRouter({
     { path: "/p/:project/pipeline", component: lazy(() => import("./screens/Pipeline.tsx")) },
     { path: "/projects/new", component: lazy(() => import("./screens/Onboard.tsx")) },
     { path: "/runs", component: lazy(() => import("./screens/Runs.tsx")) },
+    { path: "/scheduled", component: lazy(() => import("./screens/Scheduled.tsx")) },
     { path: "/inbox", component: lazy(() => import("./screens/Inbox.tsx")) },
     { path: "/secrets", component: lazy(() => import("./screens/Secrets.tsx")) },
     { path: "/usage", component: lazy(() => import("./screens/Usage.tsx")) },
