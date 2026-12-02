@@ -7,7 +7,7 @@
 .runs-group-label { padding: 0 14px 8px; }
 .runs-list { display: flex; flex-direction: column; gap: 2px; min-width: 820px; }
 .runs-row {
-  display: grid; grid-template-columns: 140px minmax(220px, 1fr) 200px 120px 56px 16px; align-items: center; gap: 20px;
+  display: grid; grid-template-columns: 140px minmax(220px, 1fr) 200px 120px 72px 16px; align-items: center; gap: 20px;
   min-height: 56px; padding: 0 14px; border-radius: var(--r-ctl); color: var(--bone); transition: background var(--quick) ease;
 }
 .runs-row:hover { background: var(--raise); color: var(--bone); }

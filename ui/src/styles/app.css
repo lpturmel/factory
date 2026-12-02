@@ -437,11 +437,11 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--lime); }
 .side-meter .pct.ember { color: var(--ember); }
 .side-foot { display: flex; align-items: center; gap: 8px; padding: 0 0 0 8px; font-family: var(--mono); font-size: 11px; color: var(--ash); }
 .side-foot .dot.off { background: var(--dim); }
-.mock-chip { color: var(--iris); }
+.mock-chip { color: var(--stone); }
 .drawer-close { display: none; }
 
 @media (max-width: 899px) {
-  .app { grid-template-columns: minmax(0, 1fr); }
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; align-content: start; }
   .topbar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20; height: 56px; padding: 0 12px; background: var(--slab); border-bottom: 1px solid var(--line-soft); }
   .topbar .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
   .topbar .grow { flex: 1; }

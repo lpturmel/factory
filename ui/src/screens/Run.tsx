@@ -331,7 +331,7 @@ function Progress(props: { detail: RunDetail; pipeline: Step[] | undefined; file
                     <Show when={i() < n() - 1}><span class={["rail-line", "r", { reached: reached(i() + 1) }]} aria-hidden="true" /></Show>
                     <button type="button" class={["rail-hit", { on: !!open() && props.file === open() }]} disabled={!open()} onClick={() => open() && props.onOpen(open()!)}
                       aria-label={`${stepName(s().file)}: ${meta()}${open() ? `. Open ${open()}` : ""}`}>
-                      <span class={["node", node()]} aria-hidden="true">
+                      <span class={["node", node(), { needs: node() === "now" && s().file === r().step && (r().state === "needs-you" || r().state === "waiting-secrets") }]} aria-hidden="true">
                         <Show when={node() === "done"}><Icon name="check" size={14} stroke={2.2} /></Show>
                         <Show when={node() === "fail"}><Icon name="x" size={12} stroke={2.2} /></Show>
                         <Show when={node() === "now"}><span class="node-core" /></Show>

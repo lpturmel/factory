@@ -21,9 +21,9 @@
 .iter-pip.now { background: var(--iris); }
 
 .rail-wrap { position: relative; }
-.rail-wrap.has-arc { padding-top: 34px; }
-.rail-arc { position: absolute; top: 0; height: 40px; border: 1.5px dashed var(--iris-line); border-bottom: 0; border-radius: 20px 20px 0 0; }
-.rail-arc-label { position: absolute; top: -9px; transform: translateX(-50%); padding: 0 8px; background: var(--slab); font-family: var(--mono); font-size: 11px; color: var(--iris); white-space: nowrap; }
+.rail-wrap.has-arc { padding-top: 44px; }
+.rail-arc { position: absolute; top: 10px; height: 40px; border: 1.5px dashed var(--iris-line); border-bottom: 0; border-radius: 20px 20px 0 0; }
+.rail-arc-label { position: absolute; top: 1px; transform: translateX(-50%); padding: 0 8px; background: var(--slab); font-family: var(--mono); font-size: 11px; color: var(--iris); white-space: nowrap; }
 .rail { display: grid; }
 .rail-step { position: relative; display: flex; flex-direction: column; align-items: center; }
 .rail-line { position: absolute; top: 15px; height: 2px; background: var(--seg-todo); }
@@ -38,6 +38,8 @@
 :root[data-theme="light"] .node.done { color: var(--raise); }
 .node.now { border: 2px solid var(--lime); background: var(--ink); animation: qm-breathe 2s ease-in-out infinite; }
 .node-core { width: 10px; height: 10px; border-radius: 50%; background: var(--lime); }
+.node.now.needs { border-color: var(--ember); animation: qm-ping 1.8s ease-out infinite; }
+.node.now.needs .node-core { background: var(--ember); }
 .node.next, .node.skip { border: 2px solid var(--dash); background: var(--ink); }
 .node.skip { border-style: dashed; }
 .node.fail { background: var(--rose); color: var(--on-signal); }
