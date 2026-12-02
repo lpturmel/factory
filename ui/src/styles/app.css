@@ -428,6 +428,12 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--lime); }
 .menu [role="menuitem"].danger:hover:not(:disabled) { color: var(--rose); }
 .menu-sep { height: 1px; margin: 6px var(--sp-1); background: var(--line-soft); }
 .menu-label { padding: 6px var(--sp-3) var(--sp-1); font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--ash); }
+/* The bell lives in the sidebar footer: its popover opens upward and spans the footer, so the scrolling sidebar never clips it. */
+.side-foot .menu-wrap { position: static; }
+.alerts-pop { top: auto; left: 0; right: 0; bottom: calc(100% + 6px); min-width: 0; font-family: var(--sans); }
+.alerts-opt { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--ctl-sm); padding: 0 var(--sp-3); border-radius: var(--r-ctl-sm); color: var(--stone); font-size: 13px; cursor: pointer; }
+.alerts-opt:hover, .alerts-opt:focus-within { background: var(--chip); color: var(--bone); }
+.alerts-hint { margin: 0; padding: var(--sp-1) var(--sp-3) 6px; font-size: 12px; line-height: 1.4; color: var(--ash); letter-spacing: 0; text-transform: none; }
 
 /* ---------- empty, loading, notes ---------- */
 .empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); max-width: 460px; padding: var(--sp-12) 0; }
@@ -498,7 +504,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--lime); }
 .side-meter { display: grid; grid-template-columns: 20px minmax(0, 1fr) 34px; align-items: center; gap: var(--sp-2); font-family: var(--mono); font-size: 11px; color: var(--ash); }
 .side-meter .pct { text-align: right; color: var(--stone); }
 .side-meter .pct.ember { color: var(--ember); }
-.side-foot { display: flex; align-items: center; gap: var(--sp-2); padding: 0 0 0 var(--sp-2); font-family: var(--mono); font-size: 11px; color: var(--ash); }
+.side-foot { position: relative; display: flex; align-items: center; gap: var(--sp-2); padding: 0 0 0 var(--sp-2); font-family: var(--mono); font-size: 11px; color: var(--ash); }
 .side-foot .dot.off { background: var(--dim); }
 .mock-chip { color: var(--stone); }
 .drawer-close { display: none; }
@@ -543,7 +549,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--lime); }
   }
   .seg-ctl { padding: 2px; }
   .seg-ctl button, .seg-ctl.lg button { height: auto; min-height: var(--hit); }
-  .tabs button, .nav-item, .proj-item, .menu [role="menuitem"] { min-height: var(--hit); }
+  .tabs button, .nav-item, .proj-item, .menu [role="menuitem"], .alerts-opt { min-height: var(--hit); }
 }
 
 /* ---------- reduced motion: loops stop, live stays solid lime, sheets appear without sliding ---------- */

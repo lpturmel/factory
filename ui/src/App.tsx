@@ -4,6 +4,7 @@ import { LiveProvider } from "./data/store.tsx";
 import { ThemeProvider } from "./data/theme.tsx";
 import { href } from "./data/mode.ts";
 import { ToastProvider } from "./components/toast.tsx";
+import { AlertsProvider } from "./data/notify.tsx";
 import { Shell } from "./components/Shell.tsx";
 import { Empty } from "./components/ui.tsx";
 
@@ -27,7 +28,8 @@ export default function App() {
     <ThemeProvider>
       <ToastProvider>
         <LiveProvider>
-          <Router>{(props) => <Shell pathname={props.location.pathname}>{props.children}</Shell>}</Router>
+          {/* Alerts sit inside the router so a clicked notification can navigate to its run. */}
+          <Router>{(props) => <AlertsProvider><Shell pathname={props.location.pathname}>{props.children}</Shell></AlertsProvider>}</Router>
         </LiveProvider>
       </ToastProvider>
     </ThemeProvider>
