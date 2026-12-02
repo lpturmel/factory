@@ -37,5 +37,7 @@ The factory app reads the front matter above. Change it here or in the app
   prompt, merged into the one `--allowedTools` value of read-only and write
   turns alike, e.g. `allowed_tools: {claude-code: ["mcp__figma", "WebFetch"]}`.
   `mcp__<server>` allows a whole MCP server, `mcp__<server>__<tool>` one tool.
-  By default only the built-in tools and the claude.ai artifact (Claude Docs)
-  read tools are allowed; nothing that writes, publishes or deletes artifacts.
+  By default only the built-in tools and the Claude Docs read tools are
+  allowed; nothing that writes, publishes or deletes artifacts. Claude turns
+  can also read any claude.ai artifact link (pages, Design canvases, decks)
+  through the built-in Artifact tool, which the factory turns on for them.

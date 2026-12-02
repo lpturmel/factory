@@ -8,11 +8,19 @@ import { clip, describeInput, epochToIso, toolResultText } from "./util.ts";
 export const CLAUDE_WRITE_TOOLS = ["Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "TodoWrite"];
 export const CLAUDE_READ_TOOLS = ["Read", "Glob", "Grep"];
 /**
- * claude.ai artifact (Claude Docs) tools that only read, allowed on every turn so a step can open an
- * artifact link. Never a whole-server `mcp__claude_ai_Claude_Docs` rule: that would also allow
+ * Claude Docs tools that only read, allowed on every turn so a step can open a Claude Docs link (other
+ * artifacts go through the built-in Artifact tool, see CLAUDE_TURN_ENV). Never a whole-server `mcp__claude_ai_Claude_Docs` rule: that would also allow
  * `batch`, `update`, `create` and `delete`.
  */
 export const CLAUDE_MCP_READ_TOOLS = ["mcp__claude_ai_Claude_Docs__read", "mcp__claude_ai_Claude_Docs__query", "mcp__claude_ai_Claude_Docs__guide"];
+
+/**
+ * Env for every Claude Code turn. `claude -p` turns the built-in Artifact tools (Artifact, ArtifactComments,
+ * ArtifactData) off by default; CLAUDE_CODE_ARTIFACT=1 turns them on, as in an interactive session, so a step
+ * can read any claude.ai artifact link (HTML pages, Design canvases, decks), not only Claude Docs docs.
+ * Reads need no allow rule; publishing or deleting still asks, and nobody can approve that in `-p`.
+ */
+export const CLAUDE_TURN_ENV: Readonly<Record<string, string>> = Object.freeze({ CLAUDE_CODE_ARTIFACT: "1" });
 
 /** The single `--allowedTools` list for a turn: built-ins for the turn kind, MCP read tools, then the project's extras, deduplicated. */
 export function claudeAllowedTools(readOnly: boolean, extra: string[] = []): string[] {
@@ -26,6 +34,7 @@ export function claudeHarness(): Harness {
   return {
     info: (installed) => ({ id: "claude-code", label: "Claude Code", models: ["opus", "sonnet", "haiku", "fable", "default"], efforts: [...EFFORTS], installed }),
     versionCommand: () => ["claude", "--version"],
+    env: () => ({ ...CLAUDE_TURN_ENV }),
     command(spec: TurnSpec): string[] {
       const r = spec.runner;
       const argv = ["claude", "-p", spec.prompt, "--output-format", "stream-json", "--verbose"];

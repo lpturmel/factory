@@ -85,6 +85,8 @@ export interface Harness {
   parse(line: string): HarnessEvent[];
   /** Command that prints a version, to detect the harness on a host. */
   versionCommand(): string[];
+  /** Variables the harness itself needs on every turn, under the run's env (the run's env wins on a clash). */
+  env?(spec: TurnSpec): Record<string, string>;
 }
 
 export interface HarnessRegistry {
