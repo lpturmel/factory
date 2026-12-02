@@ -214,6 +214,15 @@ Body: the comment or review text.
    env travels on ssh's stdin (`sh -s`), never in a command line; without
    env the remote command is base64-encoded, so it means the same in any
    login shell (sh, bash, zsh, fish).
+   **Early push and draft PR.** In the PR merge modes (`pr`, `pr-auto`,
+   `pr-merge`), after every step whose branch has commits ahead of the base,
+   the engine runs `git push --force-with-lease -u origin <branch>`. On the
+   first push of a run without a PR it opens a draft PR (`gh pr create
+   --draft`, or reuses the branch's open PR from `gh pr view`) and records it
+   in `run.md` `pr:`. Both are best effort: a failure is a run event and never
+   changes the run's state, step or verdict. Agents still never push; the
+   `factory-step` skill tells them so, and tells them not to merge or rebase
+   the base or stop over conflicts with it. `local` mode never pushes.
 4. **Verdicts.** A failing verdict with `on_fail` jumps back and increments
    `iteration`. Out of iterations → `needs-you`.
    **PR description.** In the PR merge modes the PR body is a brief for the
@@ -221,8 +230,10 @@ Body: the comment or review text.
    (unchecked checklist items and failing checks first, then review and build
    notes, the spec's risk, assumptions and out of scope), `## What changed`
    (goal, changes, diff stat, commits), each step's summary, and the run
-   facts. It is redacted, written at merge (`gh pr edit` on a reused PR), and
-   refreshed best effort after every step verdict while the run has an open PR.
+   facts. It is redacted. The draft PR opens with a "draft, still building"
+   status; the body is refreshed best effort after every step verdict while
+   the run has an open PR, and rewritten as the "ready for your review" brief
+   at merge (`gh pr edit`), when `gh pr ready` takes the PR out of draft.
    **Review lanes.** A review step whose `verify.md` has lanes starts one
    harness session per lane at once (env `FACTORY_REVIEW_LANE=<key>`), each
    writing `<writes>-<lane>.md` (e.g. `review-2-security.md`). A lane passes
@@ -240,7 +251,24 @@ Body: the comment or review text.
    the harness exits, the engine sees the open request, sets
    `waiting-secrets`, and on grant **resumes the same harness session** with
    the new env.
-6. **Board.** The engine moves the card: `doing` on dispatch and while
+6. **Merge.** With every step passed, the worktree clean and commits ahead,
+   the engine updates the base (`git fetch origin <base>` and `origin/<base>`
+   in the PR modes, the local `<base>` in `local` mode) and checks whether the
+   branch merges cleanly with `git merge-tree --write-tree`, which leaves the
+   worktree untouched. A clean result goes straight to the merge mode. On a
+   conflict it starts a **conflict session**: a fresh harness turn (no
+   resume) with the run's runner, `FACTORY_STEP=conflicts` and a built-in
+   prompt (`CONFLICT_PROMPT` in `engine/prompt.ts`) naming the base ref and the
+   conflicting files. The session merges the base, resolves, runs
+   `factory check`, commits the merge and writes `conflicts-<k>.md` with
+   `Verdict: RESOLVED | BLOCKED`. It is tracked like a step (pause and cancel
+   stop it), its session is stored under `sessions.conflicts`, and its output
+   lands in `history` as a `conflicts` row. The engine aborts any merge the
+   session left in progress, then checks again: clean, `RESOLVED` and a clean
+   worktree go on to the merge (the push now carries the merge commit). Else
+   it tries one more session; after 2 the run goes to `needs-you` with
+   `merge conflict with <ref>: <files>`, and the branch keeps every commit.
+7. **Board.** The engine moves the card: `doing` on dispatch and while
    building, `review` from the pipeline's first review step on (a step using
    `factory-verification` or with `role: reviewer`), on a human step, or when a
    finished run awaits merge; back to `doing` when a failed review sends the

@@ -46,6 +46,14 @@ Dispatch.
   ```
 - **Goal loops** repeat build ↔ review until every item in `verify.md` and the
   card's `## Done when` list passes.
+- **Merge modes**, per project: `pr` (open a PR for you to merge), `pr-auto`
+  (also turn on auto-merge), `pr-merge` (squash-merge at once) or `local`
+  (fast-forward the base branch). In the PR modes the engine pushes the branch
+  after each step that has commits and opens a **draft PR** on the first push,
+  so the work is on GitHub while it builds; at merge the PR is marked ready.
+  Runs don't block on merge conflicts: if the base moved and conflicts, a
+  fresh agent session merges it into the branch, resolves the conflicts and
+  runs the checks (up to 2 tries) before the run would ever need you.
 - **Secrets**: a small vault (macOS Keychain) with grants per project, several
   projects or all. Dispatch checks the secrets a run needs before it starts;
   an agent that discovers a new need asks through the `factory-secrets` skill,

@@ -19,7 +19,11 @@ The factory app reads the front matter above. Change it here or in the app
   `inherit`. A task's `runner:` and a dispatch override win over it.
 - `merge`: `pr` (push and open a PR), `pr-auto` (also turn on auto-merge),
   `pr-merge` (open the PR and squash-merge it right away, for repos without auto-merge),
-  `local` (fast-forward `base_branch`).
+  `local` (fast-forward `base_branch`). In the PR modes the engine pushes the
+  branch after each step that has commits and opens a draft PR on the first
+  push; it is marked ready at merge. In every mode, a conflict with the latest
+  base at merge time is resolved by a fresh agent session (up to 2 tries)
+  before the run needs you.
 - `max_iterations` / `goal_max_iterations`: how many times a failing verdict
   may send a task / goal run back to its `on_fail` step before it needs you.
 - `preflight`: `agent` asks a short read-only agent turn which secrets a task
