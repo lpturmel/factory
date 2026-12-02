@@ -124,3 +124,98 @@ export const PREFLIGHT_PROMPT = (taskText: string, declared: string[]) => [
   taskText.trim(),
   "</task>",
 ].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n");
+
+/** The step label (history row, `sessions` key, FACTORY_STEP) of the merge-conflict session. */
+export const CONFLICT_STEP = "conflicts";
+export const CONFLICT_VERDICTS = ["RESOLVED", "BLOCKED"];
+
+export interface ConflictPromptInput {
+  runId: string;
+  project: string;
+  worktree: string;
+  branch: string;
+  /** The ref to merge into the branch: `origin/<base>` in the PR modes, the local `<base>` in local mode. */
+  baseRef: string;
+  files: string[];
+  outDir: string;
+  writes: string;
+  /** Output files already in the out dir (spec, builds, reviews), so the session knows what the branch is for. */
+  earlier: string[];
+  attempt: number;
+  maxAttempts: number;
+}
+
+/**
+ * The prompt of the fresh session the engine starts at merge time when the run's branch conflicts with its
+ * base. Self-contained: it does not inline factory-step, which tells step agents never to merge the base.
+ */
+export function CONFLICT_PROMPT(p: ConflictPromptInput): string {
+  const lines = [
+    "# Factory: resolve merge conflicts",
+    "",
+    `Run: ${p.runId}`,
+    `Project: ${p.project}`,
+    `Worktree: ${p.worktree} (work only here; it is your current directory)`,
+    `Branch: ${p.branch}`,
+    `Merge: ${p.baseRef} into ${p.branch}`,
+    `Conflicting files: ${p.files.length ? p.files.join(", ") : "(git did not name them)"}`,
+    `Output dir: ${p.outDir} ($FACTORY_OUT_DIR)`,
+    `Write: ${p.outDir}/${p.writes}`,
+    `Verdict: one of ${CONFLICT_VERDICTS.join(" | ")} (the first is the passing one)`,
+    `Attempt: ${p.attempt} of ${p.maxAttempts}`,
+    "",
+    "## What happened",
+    "",
+    `Every step of this run passed, but its branch no longer merges cleanly into \`${p.baseRef}\`: the base moved while the run built.`,
+    "The factory started you, a fresh session, to bring the base into the branch so the run can merge. Nobody is watching live and nothing can approve a permission prompt, so work on your own and finish.",
+    "",
+    "## Do this",
+    "",
+    `1. If the worktree has uncommitted changes or a merge in progress left by an earlier attempt, look at them first; finish or abort that merge (\`git merge --abort\`) before you start again.`,
+    `2. \`git merge --no-edit ${p.baseRef}\`. The factory already fetched it: do not fetch, pull or rebase.`,
+    "3. Resolve every conflict, keeping both sides' intent: the base's change and the run's change must both still work. Read the run's outputs (below) to understand what the branch is for, and the base's commits (`git log HEAD.." + p.baseRef + "`) to understand what changed there.",
+    "4. Run `factory check` from the worktree and fix whatever the merge broke. Never weaken, skip or special-case a test to make it pass.",
+    "5. Commit the merge (`git add -A` then `git commit --no-edit`) and leave the worktree clean: no uncommitted changes, no merge in progress.",
+    `6. Write \`${p.outDir}/${p.writes}\` (format below).`,
+    "",
+    "If you cannot resolve a conflict without losing one side's intent, or the checks fail because of the merge and you cannot fix them, run `git merge --abort`, leave the branch as it was, and answer BLOCKED with the reason.",
+    "",
+    "## Rules",
+    "",
+    "- Never push, never open or merge PRs, never switch branches. The factory pushes and merges after you.",
+    "- Never touch the base branch, other worktrees or the project's main checkout; never rewrite the branch's history (no rebase, no reset of existing commits, no force anything).",
+    "- Don't change the factory's own files under `.factory/` (steps, checks, verify list, settings), except your output file.",
+    "- Secrets reach you only as env vars: never print one or write one to a file, a commit or your output.",
+    "",
+    "## Output file",
+    "",
+    "```markdown",
+    "## Summary",
+    "",
+    "- <2–4 bullets: what conflicted, how you resolved it, check status>",
+    "",
+    "## Verdict",
+    "",
+    `Verdict: <${CONFLICT_VERDICTS.join(" | ")}>`,
+    "",
+    "## Resolution",
+    "",
+    "- <file → which side won or how both were kept, and why>",
+    "",
+    "## Checks",
+    "",
+    "<result of `factory check`>",
+    "```",
+    "",
+    "Don't write the word `Verdict` followed by a colon above the `## Verdict` section.",
+    "",
+  ];
+  const earlier = p.earlier.filter((n) => n !== p.writes);
+  if (earlier.length) {
+    lines.push("## The run's outputs", "", "Read what helps you understand the branch's intent:", "");
+    for (const n of earlier) lines.push(`- ${p.outDir}/${n}`);
+    lines.push("");
+  }
+  lines.push("## Reply", "", "Reply with exactly one line, e.g. `conflicts: merged origin/main, 2 files resolved, checks pass`.");
+  return lines.join("\n");
+}

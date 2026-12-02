@@ -16,11 +16,11 @@ import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { nowIso, parseMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
 import type { EngineService, HarnessEvent, HostConn, Proc, Services, TurnSpec } from "../core/services.ts";
-import { addWorktree, commitsAhead, editPrBody, resolveBaseRef, mergeLocal, mergePr, removeWorktree } from "./git.ts";
+import { abortMerge, addWorktree, commitsAhead, conflictsWith, editPrBody, findOpenPr, openDraftPr, pushBranch, resolveBaseRef, mergeLocal, mergePr, removeWorktree } from "./git.ts";
 import { buildPrBody, type PrStatus } from "./prbody.ts";
 import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets } from "./parse.ts";
 import { laneFile, laneFilePattern, laneTouched, planLanes, sectionBody, type Lane } from "./lanes.ts";
-import { buildPrompt, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
+import { buildPrompt, CONFLICT_PROMPT, CONFLICT_STEP, CONFLICT_VERDICTS, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
 import { insideRun, RunStore, summarize, type RunDoc } from "./store.ts";
 import { runTurn } from "./turn.ts";
 
@@ -32,6 +32,8 @@ export interface EngineOptions {
   scriptTimeoutMs?: number;
   /** Tries per output file before the run goes to needs-you. */
   maxAttempts?: number;
+  /** Fresh sessions tried on a merge conflict with the base before the run goes to needs-you. */
+  maxConflictSessions?: number;
 }
 
 export interface Engine extends EngineService {
@@ -72,6 +74,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   const PREFLIGHT_TIMEOUT = opts.preflightTimeoutMs ?? 5 * 60_000;
   const SCRIPT_TIMEOUT = opts.scriptTimeoutMs ?? 30 * 60_000;
   const MAX_ATTEMPTS = opts.maxAttempts ?? 2;
+  const MAX_CONFLICT_SESSIONS = opts.maxConflictSessions ?? 2;
   const CANCEL_WAIT = 10_000;
 
   const driving = new Map<string, Promise<void>>();
@@ -446,9 +449,45 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return;
     }
     await applyOutcome(fresh.id, steps, idx, out);
-    // A new verdict landed and the run already has a PR: keep its description current.
     const after = await mustRead(fresh.id);
-    if (after.pr && after.worktree && after.history.length > fresh.history.length) await refreshPr(fresh.id, ctx);
+    const verdict = after.history.length > fresh.history.length;
+    // PR modes: push the step's commits and open the draft PR early; this also refreshes the description.
+    if (isPrMode(ctx)) await syncBranch(fresh.id, ctx, verdict);
+    // A new verdict landed and the run already has a PR: keep its description current.
+    else if (after.pr && after.worktree && verdict) await refreshPr(fresh.id, ctx);
+  }
+
+  const isPrMode = (ctx: Ctx) => (ctx.settings.merge ?? "pr") !== "local";
+
+  /**
+   * After a step in a PR merge mode: push the branch when it has commits ahead of the base, open a draft PR on
+   * the first push of a run without one, and refresh the PR's description after a new verdict. Best effort:
+   * a failure is a run event and never changes the run's state, step or verdict.
+   */
+  async function syncBranch(id: string, ctx: Ctx, verdict: boolean): Promise<void> {
+    let d: RunDoc;
+    try { d = await mustRead(id); } catch { return; }
+    if (!d.worktree || !d.branch || d.state === "cancelled" || d.state === "failed") return;
+    try {
+      if (!(await ctx.conn.exists(d.worktree))) return;
+      const ahead = await commitsAhead(ctx.conn, d.worktree, d.base_ref ?? d.base_branch ?? ctx.settings.base_branch ?? "main");
+      if (ahead > 0) {
+        const push = await pushBranch(ctx.conn, d.worktree, d.branch);
+        if (!push.ok) await event(d, "status", null, `branch not pushed: ${push.error}`);
+        else if (!d.pr) {
+          const base = d.base_branch ?? ctx.settings.base_branch ?? "main";
+          const body = await prBody(d, ctx, { phase: "building", step: d.step, iteration: d.iteration });
+          const r = await openDraftPr(ctx.conn, d.worktree, { base, branch: d.branch, title: d.title, body });
+          if (!r.ok) { await event(d, "status", null, `draft PR not opened: ${r.error}`); return; }
+          await update(id, (x) => { x.pr = r.pr; }, `${r.created ? "opened draft" : "reusing"} PR #${r.pr.number}`);
+          await event(d, "status", null, `${r.created ? "draft PR opened" : "reusing open PR"}: #${r.pr.number} ${r.pr.url}${r.note ? `; ${r.note}` : ""}`, { pr: r.pr });
+          return;   // its description was just written
+        }
+      }
+    } catch (e) {
+      await event(d, "status", null, `branch not synced: ${(e as Error).message}`).catch(() => {});
+    }
+    if (verdict) await refreshPr(id, ctx);
   }
 
   async function applyOutcome(id: string, steps: Step[], idx: number, out: Outcome): Promise<void> {
@@ -963,6 +1002,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return;
     }
     const mode = ctx.settings.merge ?? "pr";
+    if (!(await resolveConflicts(d, ctx, wt, base))) return;
     await event(d, "status", null, `merging (${mode}): ${ahead} commit(s) on ${d.branch}`);
     if (mode === "local") {
       const r = await mergeLocal(ctx.conn, ctx.project.path, wt, { base, branch: d.branch! });
@@ -977,6 +1017,107 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     await update(d.id, (x) => { if (r.pr) x.pr = r.pr; });
     if (r.merged) await finish(d, r.note, ctx, true, "done");
     else await finish(d, r.note, ctx, false, "review");
+  }
+
+  /**
+   * Before merging: update the base and check the branch merges cleanly into it. On a conflict, start a fresh
+   * agent session that merges the base and resolves it, then check again; up to MAX_CONFLICT_SESSIONS sessions,
+   * then needs-you. True when the merge can go ahead; false when the run stopped (needs-you, pause, cancel).
+   */
+  async function resolveConflicts(d: RunDoc, ctx: Ctx, wt: string, base: string): Promise<boolean> {
+    const ref = await resolveBaseRef(ctx.conn, ctx.project.path, base, isPrMode(ctx));
+    const check = async () => {
+      try { return await conflictsWith(ctx.conn, wt, ref); } catch (e) {
+        await needsYou(d, `could not check ${d.branch ?? "the branch"} for conflicts with ${ref}; the worktree is kept: ${(e as Error).message}`);
+        return null;
+      }
+    };
+    let c = await check();
+    if (!c) return false;
+    if (c.clean) return true;
+    let files = c.files;
+    let dirtyNote = "";
+    for (let attempt = 1; attempt <= MAX_CONFLICT_SESSIONS; attempt++) {
+      await event(d, "status", CONFLICT_STEP, `merge conflict with ${ref}: ${files.join(", ") || "(unnamed files)"}; resolving in a new session (attempt ${attempt} of ${MAX_CONFLICT_SESSIONS})`, { ref, files, attempt });
+      const v = await conflictSession(await mustRead(d.id), ctx, wt, ref, files, attempt);
+      // Never leave the worktree mid-merge, whatever the session did; the branch keeps every commit.
+      if (await abortMerge(ctx.conn, wt)) await event(d, "status", CONFLICT_STEP, "aborted the merge the conflict session left in progress");
+      if (v === "stop") return false;
+      const now = await mustRead(d.id);
+      if (now.state !== "running") return false;
+      const dirty = await ctx.conn.exec(["git", "-C", wt, "status", "--porcelain"], { timeoutMs: 60_000 });
+      const isDirty = dirty.code !== 0 || !!dirty.stdout.trim();
+      dirtyNote = isDirty ? "; the worktree has uncommitted changes" : "";
+      c = await check();
+      if (!c) return false;
+      if (!c.clean) files = c.files;
+      if (c.clean && v === "RESOLVED" && !isDirty) {
+        await event(d, "status", CONFLICT_STEP, `merged ${ref} into ${d.branch}; conflicts resolved`);
+        return true;
+      }
+      const why = !c.clean ? "conflicts remain" : isDirty ? "the worktree is not clean" : v === null ? "no output" : `the session said ${v}`;
+      await event(d, "status", CONFLICT_STEP, `conflict session ${attempt} did not resolve the merge: ${why}`);
+    }
+    await needsYou(d, `merge conflict with ${ref}${files.length ? ": " + files.join(", ") : ""}${dirtyNote}`);
+    return false;
+  }
+
+  /**
+   * One fresh harness session (no resume) that merges `ref` into the branch and resolves the conflicts.
+   * Returns its verdict, null when it wrote no valid output, or "stop" when it was interrupted.
+   */
+  async function conflictSession(d: RunDoc, ctx: Ctx, wt: string, ref: string, files: string[], attempt: number): Promise<string | null | "stop"> {
+    const runner = parseRunner(d.runner) ?? { harness: "claude-code" as HarnessId, model: "default", effort: "high" };
+    let harness;
+    try { harness = s.harnesses.get(runner.harness); } catch {
+      await event(d, "error", CONFLICT_STEP, `unknown harness ${runner.harness}`);
+      return null;
+    }
+    const outDir = `${wt}/.factory/run`;
+    const k = d.history.filter((h) => h.step === CONFLICT_STEP).length + 1;
+    const writes = `${CONFLICT_STEP}-${k}.md`;
+    await ctx.conn.remove(`${outDir}/${writes}`).catch(() => {});
+    const prompt = CONFLICT_PROMPT({
+      runId: d.id, project: d.project, worktree: wt, branch: d.branch ?? "HEAD", baseRef: ref, files, outDir, writes,
+      earlier: await earlierFiles(d, ctx), attempt, maxAttempts: MAX_CONFLICT_SESSIONS,
+    });
+    await update(d.id, (x) => {
+      x.active = { step: CONFLICT_STEP, session: null, iteration: x.iteration };
+      x.note = `resolving a merge conflict with ${ref}`;
+    }, `${CONFLICT_STEP} started (${formatRunner(runner)}, attempt ${attempt}): ${files.join(", ")}`);
+    await event(d, "step", CONFLICT_STEP, `${CONFLICT_STEP}: starting ${formatRunner(runner)}`, { runner: formatRunner(runner), attempt });
+    const env = await runEnv(d, ctx, { FACTORY_STEP: CONFLICT_STEP, FACTORY_ITERATION: String(d.iteration) });
+    await refreshRedactor(d.project);
+    interrupts.delete(d.id);
+    let spawned: Proc | null = null;
+    const res = await runTurn(ctx.conn, harness, {
+      runner, prompt, cwd: wt, resumeSession: null, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness], allowedTools: ctx.allowedTools[runner.harness],
+    }, {
+      env,
+      timeoutMs: TURN_TIMEOUT,
+      onSpawn: (p) => { spawned = p; track(d.id, p); },
+      onEvent: (ev) => onHarnessEvent(d.id, d.project, CONFLICT_STEP, runner.harness, ev),
+    });
+    untrack(d.id, spawned);
+    const intr = interrupts.get(d.id);
+    interrupts.delete(d.id);
+    await update(d.id, (x) => { x.active = null; if (res.session) x.sessions[CONFLICT_STEP] = res.session; });
+    if (intr) return "stop";
+    if (res.code !== 0) await event(d, "error", CONFLICT_STEP, `${harness.versionCommand()[0]} exited ${res.code}${res.stderr.length ? ": " + res.stderr.slice(-5).join("\n") : ""}`);
+    if ((await mustRead(d.id)).state !== "running") return "stop";
+    const text = await ctx.conn.readFile(`${outDir}/${writes}`);
+    if (text == null) {
+      await update(d.id, (x) => { x.history.push({ step: CONFLICT_STEP, iteration: x.iteration, verdict: null, output: null, state: "failed", at: nowIso() }); }, `${CONFLICT_STEP} did not write ${writes}`);
+      return null;
+    }
+    const redact = forRun(d.id, await refreshRedactor(d.project));
+    await writeFile(join(await runDir(d.id), writes), redact(text), "utf8");
+    const v = parseVerdict(text, CONFLICT_VERDICTS);
+    await update(d.id, (x) => {
+      x.history.push({ step: CONFLICT_STEP, iteration: x.iteration, verdict: v, output: writes, state: v === CONFLICT_VERDICTS[0] ? "done" : "failed", at: nowIso() });
+    }, `${CONFLICT_STEP} → ${v ?? "no verdict"} (${writes})`);
+    await event(d, "verdict", CONFLICT_STEP, `${CONFLICT_STEP}: ${v ?? "no verdict"}`, { verdict: v, output: writes });
+    return v;
   }
 
   /** The PR description (see prbody.ts), redacted for this run: it is published to GitHub. */
@@ -1012,7 +1153,9 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     try {
       const d = await mustRead(id);
       if (!d.pr || !d.worktree) return;
-      const body = await prBody(d, ctx, { phase: "updating", step: d.step, iteration: d.iteration });
+      // A draft PR has never been marked ready: the run is still in its first pass, not working again.
+      const draft = isPrMode(ctx) && d.branch ? (await findOpenPr(ctx.conn, d.worktree, d.branch))?.draft === true : false;
+      const body = await prBody(d, ctx, { phase: draft ? "building" : "updating", step: d.step, iteration: d.iteration });
       const r = await editPrBody(ctx.conn, d.worktree, d.pr.number, body);
       if (r.ok) await event(d, "status", null, `PR #${d.pr.number} description refreshed`);
       else await event(d, "status", null, `PR #${d.pr.number} description not refreshed: ${r.error}`);
@@ -1071,7 +1214,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
 
   /** The agent step a human message goes to: the step in flight, else the current/last agent step. */
   async function messageTarget(d: RunDoc): Promise<string | null> {
-    if (d.active && d.active.step !== "preflight") return d.active.step;
+    if (d.active && d.active.step !== "preflight" && d.active.step !== CONFLICT_STEP) return d.active.step;
     let steps: Step[] = [];
     try { steps = await s.projects.steps(d.project); } catch { /* fall back to history */ }
     const kindOf = (f: string) => steps.find((x) => x.file === f)?.kind;
