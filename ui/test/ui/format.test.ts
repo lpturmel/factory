@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, agoText, checkMarks, clip, duration, harnessClass, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
+import { ago, agoText, clip, duration, harnessClass, markdownHtml, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
 import { describeRunner, parseRunner } from "../../src/shared/model.ts";
 import { INBOX_FILTERS, inboxMatches } from "../../src/data/inbox.ts";
 import { withMock } from "../../src/data/mode.ts";
@@ -127,19 +127,18 @@ describe("harness identity and checklist marks", () => {
     expect(harnessClass("gemini")).toBeNull();
     expect(harnessClass(null)).toBeNull();
   });
-  test("checkMarks turns markdown task boxes into mono marks", () => {
-    const html = '<ul><li><input checked="" disabled="" type="checkbox"> done</li><li><input disabled="" type="checkbox"> open</li></ul>';
-    const out = checkMarks(html);
+  test("markdownHtml draws task boxes as mono marks", () => {
+    const out = markdownHtml("- [x] done\n- [ ] open");
     expect(out).not.toContain("<input");
     expect(out).toContain('<span class="md-check on" role="img" aria-label="done">[x]</span> done');
     expect(out).toContain('<span class="md-check" role="img" aria-label="not done">[ ]</span> open');
-    expect(checkMarks('<input type="text">')).toBe('<input type="text">');
+    expect(markdownHtml("plain *text*")).toBe("<p>plain <em>text</em></p>\n");
   });
 
-  test("checkMarks reads the checked attribute only, not the word elsewhere in the tag", () => {
-    expect(checkMarks('<input type="checkbox" aria-label="unchecked">')).toContain("[ ]");
-    expect(checkMarks('<input type="checkbox" aria-label="checked">')).toContain("[ ]");
-    expect(checkMarks('<input type="checkbox" checked>')).toContain("[x]");
-    expect(checkMarks('<input type="checkbox" checked/>')).toContain("[x]");
+  test("markdownHtml leaves raw checkbox inputs alone, so an attribute value can't become markup", () => {
+    const raw = '<input type="checkbox" checked title="><img src=x onerror=alert(1)>">';
+    const out = markdownHtml(raw);
+    expect(out).not.toContain("md-check");
+    expect(out).toContain(raw);
   });
 });

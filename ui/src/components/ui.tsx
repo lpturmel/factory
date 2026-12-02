@@ -2,10 +2,9 @@
 // tabs, empty/loading/error states. Class names live in styles/app.css.
 import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { marked } from "marked";
 import DOMPurify from "dompurify";
 import type { HarnessId, RunState, Runner } from "../shared/model.ts";
-import { RUN_STATE, ago, checkMarks, harnessClass, harnessKey, harnessLabel, runnerMeta, shortRunner } from "../data/format.ts";
+import { RUN_STATE, ago, harnessClass, harnessKey, harnessLabel, markdownHtml, runnerMeta, shortRunner } from "../data/format.ts";
 import { type TrackTone, ringDash } from "../data/track.ts";
 import { useLive } from "../data/store.tsx";
 import { Icon, type IconName } from "./icons.tsx";
@@ -234,7 +233,7 @@ export function Modal(props: { title: JSX.Element; sub?: JSX.Element; onClose: (
 
 /** Sanitized, muted markdown: step outputs and inbox bodies can quote text anyone wrote. */
 export function Markdown(props: { text: string; class?: string }) {
-  const html = createMemo(() => checkMarks(DOMPurify.sanitize(marked.parse(props.text ?? "", { async: false }) as string)));
+  const html = createMemo(() => DOMPurify.sanitize(markdownHtml(props.text ?? "")));
   return <div class={["md", props.class]} innerHTML={html()} />;
 }
 

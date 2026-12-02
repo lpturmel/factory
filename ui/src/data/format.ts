@@ -1,4 +1,5 @@
 // Pure formatting helpers: relative times, durations, runner labels, numbers. No DOM, no Solid.
+import { Marked } from "marked";
 import type { HarnessId, RunState, Runner } from "../shared/model.ts";
 import { HARNESS_LABELS } from "../shared/model.ts";
 
@@ -161,13 +162,17 @@ export const harnessClass = (h: HarnessId | string | null | undefined): string |
   h && h in HARNESS_KEYS ? `h-${HARNESS_KEYS[h as HarnessId].toLowerCase()}` : null;
 
 /**
- * Markdown task-list boxes as mono marks: marked's `<input type="checkbox" checked disabled>` becomes
- * `[x]` (lime) and an unchecked one `[ ]` (dim). Runs on sanitized HTML; only the input tag is replaced.
+ * Markdown to HTML (not yet sanitized: the caller runs DOMPurify on the result). Task-list boxes are
+ * drawn by marked's own checkbox renderer as mono marks, `[x]` (lime) and `[ ]` (dim), so nothing
+ * rewrites the HTML after it is sanitized. Raw `<input>` tags written in the text stay inputs.
  */
-export function checkMarks(html: string): string {
-  return html.replace(/<input\b[^>]*\btype="checkbox"[^>]*>/g, (tag) =>
-    /\schecked(?=[\s=>/])/.test(tag) ? '<span class="md-check on" role="img" aria-label="done">[x]</span>' : '<span class="md-check" role="img" aria-label="not done">[ ]</span>');
-}
+const md = new Marked({
+  renderer: {
+    checkbox: ({ checked }) =>
+      checked ? '<span class="md-check on" role="img" aria-label="done">[x]</span> ' : '<span class="md-check" role="img" aria-label="not done">[ ]</span> ',
+  },
+});
+export const markdownHtml = (text: string): string => md.parse(text ?? "", { async: false }) as string;
 
 /** Mono runner line: "CC · opus · high"; the default model is left out: "CX · high". */
 export const runnerMeta = (r: Runner): string => (r.model === "default" ? `${harnessKey(r.harness)} · ${r.effort}` : `${harnessKey(r.harness)} · ${r.model} · ${r.effort}`);
