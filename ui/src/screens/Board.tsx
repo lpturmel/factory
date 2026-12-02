@@ -12,7 +12,7 @@ import type { BacklogSyncStatus, HarnessId, Project, Step, Task, TaskKind, TaskS
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
-import { BOARD_FILTERS, type BoardFilter, COLUMNS, type Move, applyMove, attention, awaitsApproval, cardHarness, groupColumns, isActiveRun, keyboardMove, liveTile } from "../data/board.ts";
+import { BOARD_FILTERS, type BoardFilter, COLUMNS, type CardDraft, type Move, TITLE_MAX, applyMove, attention, awaitsApproval, cardDraft, cardEditPatch, cardHarness, draftDirty, groupColumns, isActiveRun, keyboardMove, liveTile } from "../data/board.ts";
 import { agoText, duration, safeUrl, ts } from "../data/format.ts";
 import { runTrack, trackWord } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
@@ -573,9 +573,63 @@ function CardMenu(props: { task: Task; onDispatch: (k: TaskKind) => void; onMove
 
 /** The card's backlog file: front matter, then its body as muted markdown. */
 function CardSheet(props: { task: Task; project: Project; onClose: () => void; onDispatch: (k: TaskKind) => void; runHref: (t: Task) => string }) {
+  const live = useLive();
+  const toasts = useToasts();
   const t = () => props.task;
   const r = () => t().run;
   const active = () => isActiveRun(r());
+  const canEdit = () => !t().error && !active();
+
+  // Edit mode. The draft is seeded only when Edit is clicked, so live updates never overwrite typing.
+  const [draft, setDraft] = createSignal<CardDraft | null>(null);
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const editing = () => draft() !== null;
+  const patchDraft = (d: Partial<CardDraft>) => setDraft((x) => (x ? { ...x, ...d } : x));
+  const stopEditing = () => { setDraft(null); setErr(null); };
+  // Another card opened in the same sheet: drop the form.
+  createEffect(() => props.task.slug, () => { stopEditing(); setBusy(false); });
+
+  /** True when it's fine to leave the form: nothing changed, or the user agreed to discard. */
+  const mayDiscard = () => {
+    const d = draft();
+    return !d || !draftDirty(t(), d) || confirm(`Discard your changes to “${t().title}”?`);
+  };
+  const cancel = () => { if (mayDiscard()) stopEditing(); };
+  const close = () => { if (mayDiscard()) { stopEditing(); props.onClose(); } };
+
+  async function save() {
+    const d = draft();
+    if (!d || busy()) return;
+    const { patch, error } = cardEditPatch(t(), d);
+    if (error) { setErr(error); return; }
+    if (!patch) { stopEditing(); return; }
+    const project = props.project.slug, slug = t().slug;
+    setBusy(true);
+    setErr(null);
+    const end = live.beginWrite(project);
+    try {
+      const next = await api.patchTask(project, slug, patch);
+      live.setTasks(project, (live.tasks(project) ?? []).map((x) => (x.slug === slug ? next : x)));
+      if (t().slug === slug) stopEditing();
+      toasts.show("Saved");
+    } catch (e) {
+      if (t().slug === slug) setErr(errorText(e));
+    } finally {
+      end();
+      setBusy(false);
+    }
+  }
+
+  // Escape in the form cancels (with the discard check) instead of reaching the sheet's own handler.
+  // A native listener on the form runs before the sheet's document listener.
+  const formRef = (el: HTMLFormElement) => {
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      cancel();
+    });
+  };
   const sourceUrl = () => safeUrl(t().sourceUrl);
   const prUrl = () => safeUrl(r()?.pr?.url);
   const rows = createMemo(() => {
@@ -596,18 +650,50 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
     return out;
   });
   return (
-    <Sheet label={`Card file: ${t().title}`} path={t().file} onClose={props.onClose}
+    <Sheet label={`Card file: ${t().title}`} path={t().file} onClose={close}
       actions={<>
         <Show when={r()}><a class="btn sm" href={props.runHref(t())}>Open run</a></Show>
-        <Show when={!active() && !t().error}><button type="button" class="btn sm" onClick={() => props.onDispatch(t().kind)}>Dispatch</button></Show>
+        <Show when={canEdit() && !editing()}>
+          <button type="button" class="btn sm" onClick={() => { setErr(null); setDraft(cardDraft(t())); }}>Edit</button>
+          <button type="button" class="btn sm" onClick={() => props.onDispatch(t().kind)}>Dispatch</button>
+        </Show>
       </>}>
       <Front rows={rows()} />
       <Show when={r() && (attention(r()) || awaitsApproval(r()))}>
         <p class="note needs"><Icon name="alert" /><span>{attention(r())!.headline}</span></p>
       </Show>
-      <Show when={!t().error}><ScheduleSection task={t()} project={props.project.slug} /></Show>
-      <Show when={t().body.trim()} fallback={<p class="md">No body yet. Edit {t().file} to add detail.</p>}>
-        <Markdown text={t().body} />
+      <Show when={editing()} fallback={<>
+        <Show when={!t().error}><ScheduleSection task={t()} project={props.project.slug} /></Show>
+        <Show when={t().body.trim()} fallback={<p class="md">{canEdit() ? "No body yet." : `No body yet. Edit ${t().file} to add detail.`}</p>}>
+          <Markdown text={t().body} />
+        </Show>
+      </>}>
+        <form ref={formRef} class="card-edit" aria-label="Edit card" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <label class="field">
+            <span class="field-label">Title</span>
+            <input type="text" value={draft()!.title} autocomplete="off"
+              onInput={(e) => patchDraft({ title: e.currentTarget.value })} />
+          </label>
+          <div class="field">
+            <span class="field-label">Kind</span>
+            <Segmented label="Kind" value={draft()!.kind} options={[{ key: "task", label: "Task" }, { key: "goal", label: "Goal loop" }]}
+              onChange={(k) => patchDraft({ kind: k })} />
+          </div>
+          <label class="field">
+            <span class="field-label">Body · markdown{draft()!.kind === "goal" ? " · checklist under ## Done when" : ""}</span>
+            <textarea class="mono" rows={12} spellcheck={false} value={draft()!.body}
+              onInput={(e) => patchDraft({ body: e.currentTarget.value })} />
+          </label>
+          <Show when={t().source?.startsWith("gh#")}>
+            <span class="hint">Edits stay on this card; the GitHub issue isn't changed. A later edit of the issue on GitHub replaces the title and body.</span>
+          </Show>
+          <Show when={err()}><p class="note fail" role="alert"><Icon name="alert" /><span>{err()}</span></p></Show>
+          <div class="row wrap">
+            <span class="grow" />
+            <button type="button" class="btn sm text" disabled={busy()} onClick={cancel}>Cancel</button>
+            <button type="submit" class="btn sm primary" disabled={busy()}>{busy() ? "Saving…" : "Save"}</button>
+          </div>
+        </form>
       </Show>
       <Show when={sourceUrl() || prUrl()}>
         <div class="row wrap">
