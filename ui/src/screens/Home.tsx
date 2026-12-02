@@ -24,7 +24,7 @@ export default function Home() {
           <Show when={!target()}>
             <Empty icon="board" title="No projects yet">
               <p>Point the factory at a git repo on this Mac or an ssh host. It adds a <span class="mono">.factory/</span> folder of markdown and nothing else.</p>
-              <p style={{ "margin-top": "14px" }}><a class="btn primary" style={{ "text-decoration": "none" }} href={href("/projects/new")}><Icon name="plus" size={13} stroke={1.8} />Add project</a></p>
+              <p class="empty-cta"><a class="btn primary" href={href("/projects/new")}><Icon name="plus" size={13} stroke={1.8} />Add project</a></p>
             </Empty>
           </Show>
         </Show>

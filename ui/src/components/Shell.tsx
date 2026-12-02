@@ -144,7 +144,7 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
       <div class="side-projects">
         <div class="side-label">
           <span class="label">Projects</span>
-          <a href={href("/projects/new")} class="side-add" aria-label="Add project" title="Add project"><Icon name="plus" size={12} stroke={1.6} /></a>
+          <a href={href("/projects/new")} class="icon-btn xs" aria-label="Add project" title="Add project"><Icon name="plus" size={12} stroke={1.6} /></a>
         </div>
         <For each={projects()} keyed={(p) => p.slug}>
           {(p) => {
