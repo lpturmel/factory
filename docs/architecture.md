@@ -472,4 +472,20 @@ POST   /api/agent/secrets/need {name, why}          → {status: granted|pending
 GET    /api/inbox            POST /api/inbox/sync
 POST   /api/inbox/:id/{read,done,task,send}
 GET    /api/usage            POST /api/usage/refresh
+GET    /api/dictation        → DictationStatus (whisper-cli and the model installed?)
+POST   /api/dictation {audio: base64 16 kHz mono WAV, language?: "auto"|"en"|"fr"…}  → {text, language, ms}
 ```
+
+**Dictation** (`ui/server/dictation`, `ui/src/components/Dictate.tsx`). The mic beside a
+job's text fields (New work's "What to do" and "Done when", the card body editor, the
+run's message and reject dialogs) records in the browser, converts the clip to 16 kHz
+mono WAV there, and posts it to the server, which runs `whisper-cli` (whisper.cpp,
+Metal) on it with a local model and returns the text; the words go in at the caret.
+Nothing leaves the machine. Each clip spawns `whisper-cli` (the model loads in about
+0.3 s), so no memory is held between dictations; clips run one at a time. The default
+model is `$FACTORY_HOME/models/ggml-large-v3-turbo-q5_0.bin` (574 MB, about 850 MB
+resident while it runs, multilingual with language detection);
+`scripts/setup-dictation.sh` installs both. Override with `FACTORY_WHISPER_MODEL` and
+`FACTORY_WHISPER_BIN`. The mic stays hidden until `GET /api/dictation` says it is set
+up. Browsers only allow the microphone on https or localhost, so over the tailnet it
+needs `tailscale serve` (https).

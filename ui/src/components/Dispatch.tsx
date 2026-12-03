@@ -14,6 +14,7 @@ import { useToasts } from "./toast.tsx";
 import { HarnessLogo, Icon } from "./icons.tsx";
 import { Clamp, Modal, RunnerMeta, Segmented } from "./ui.tsx";
 import { SchedulePickerFields, createSchedulePicker } from "./SchedulePicker.tsx";
+import { DictateButton } from "./Dictate.tsx";
 import { describeCron } from "../shared/cron.ts";
 
 export interface DispatchOpen {
@@ -39,6 +40,8 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
   const [kind, setKind] = createSignal<TaskKind>(untrack(() => props.open.kind));
   const [what, setWhat] = createSignal("");
   const [doneWhen, setDoneWhen] = createSignal("");
+  let whatEl: HTMLTextAreaElement | undefined;
+  let doneEl: HTMLTextAreaElement | undefined;
   const projectRunner = (): Runner => settings()?.runner ?? { harness: "claude-code", model: "default", effort: "high" };
   const initial = (): Runner => {
     const t = props.open.task ? live.tasks(props.project.slug)?.find((x) => x.slug === props.open.task) : undefined;
@@ -265,11 +268,14 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
             <Clamp lines={3} class="dp-body">{task()!.body}</Clamp>
           </Show>
         }>
-          <label class="field">
-            <span class="field-label">What to do</span>
-            <textarea rows="3" value={what()} onInput={(e) => setWhat(e.currentTarget.value)} placeholder="Remote runner over SSH: run jobs on the devbox, stream logs back…" autofocus />
+          <div class="field">
+            <div class="field-head">
+              <label class="field-label" for="dp-what">What to do</label>
+              <DictateButton target={() => whatEl} what="what to do" />
+            </div>
+            <textarea id="dp-what" ref={whatEl} rows="3" value={what()} onInput={(e) => setWhat(e.currentTarget.value)} placeholder="Remote runner over SSH: run jobs on the devbox, stream logs back…" autofocus />
             <span class="hint">The first line is the card title. Saved as <span class="mono">.factory/backlog/&lt;slug&gt;.md</span>.</span>
-          </label>
+          </div>
         </Show>
 
         {/* New cards only. Stays up after "Check keys" creates the card, so the picked schedule is not lost. */}
@@ -288,11 +294,14 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
 
         <Show when={kind() === "goal"}>
           <div class="dp-sec">
-            <span class="label">Done when · factory-verification</span>
+            <div class="field-head">
+              <span class="label">Done when · factory-verification</span>
+              <Show when={isNew() && !createdSlug()}><DictateButton target={() => doneEl} what="goal checks" /></Show>
+            </div>
             <Show when={!isNew() || createdSlug()} fallback={
               <label class="field">
                 <span class="sr-only">Goal checks, one per line</span>
-                <textarea rows="3" value={doneWhen()} onInput={(e) => setDoneWhen(e.currentTarget.value)} placeholder={"Goal checks, one per line\nJobs run on the devbox through ssh"} />
+                <textarea ref={doneEl} rows="3" value={doneWhen()} onInput={(e) => setDoneWhen(e.currentTarget.value)} placeholder={"Goal checks, one per line\nJobs run on the devbox through ssh"} />
               </label>
             }>
               <ul class="dp-checks">

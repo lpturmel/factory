@@ -354,6 +354,33 @@ export interface UsageReport {
   byProject: { project: string; runs: number; tokens: Partial<Record<HarnessId, number>> }[];
 }
 
+// ---------- dictation (local whisper.cpp) ----------
+
+export interface DictationStatus {
+  available: boolean;
+  /** Why not available, with what to run. */
+  reason: string | null;
+  /** Model file name, e.g. "ggml-large-v3-turbo-q5_0.bin". */
+  model: string | null;
+  modelBytes: number | null;
+}
+export interface DictationRequest {
+  /** A WAV file (16 kHz mono 16-bit), base64. */
+  audio: string;
+  /** "auto" (default) or a Whisper language code ("en", "fr"). */
+  language?: string;
+}
+export interface DictationResult {
+  text: string;
+  /** Detected (or requested) language code. */
+  language: string | null;
+  ms: number;
+}
+/** The longest recording the UI sends (it stops by itself there) and the WAV size that allows. */
+export const DICTATION_MAX_SECONDS = 600;
+export const DICTATION_RATE = 16_000;
+export const DICTATION_MAX_BYTES = 44 + DICTATION_MAX_SECONDS * DICTATION_RATE * 2;
+
 // ---------- app state + events ----------
 
 export interface AppState {

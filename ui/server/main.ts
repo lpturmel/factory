@@ -24,6 +24,7 @@ import * as secrets from "./secrets/index.ts";
 import * as engine from "./engine/index.ts";
 import * as inbox from "./inbox/index.ts";
 import * as usage from "./usage/index.ts";
+import * as dictation from "./dictation/index.ts";
 import { createUpdater } from "./update/index.ts";
 
 /** Builds every service against one late-bound Services object (modules only touch each other at call time). */
@@ -40,6 +41,7 @@ export function createServices(opts: { home?: string; port?: number; agentPort?:
   s.usage = usage.createUsage(s);
   s.backlog = projects.createBacklog(s);
   s.scheduler = projects.createScheduler(s);
+  s.dictation = dictation.createDictation(s);
   return s;
 }
 
@@ -61,7 +63,7 @@ export function createRouter(s: Services): Router {
     };
   });
   r.get("/api/events", ({ req }) => sse(s, req));
-  for (const m of [hosts, harness, projects, secrets, engine, inbox, usage]) m.register(r, s);
+  for (const m of [hosts, harness, projects, secrets, engine, inbox, usage, dictation]) m.register(r, s);
   return r;
 }
 

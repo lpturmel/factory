@@ -1023,6 +1023,15 @@ export class MockBackend {
       }
     }
 
+    if (a === "dictation") {
+      // Mock mode records for real but answers with a fixed sentence: there is no whisper model behind it.
+      if (is("GET", 2)) return { available: true, reason: null, model: "ggml-large-v3-turbo-q5_0.bin", modelBytes: 574_041_195 };
+      if (is("POST", 2)) {
+        if (typeof b.audio !== "string" || !b.audio) throw new MockHttpError(400, "audio (base64 WAV) is required");
+        return { text: "Stream the run log to the devbox over ssh.", language: "en", ms: 900 };
+      }
+    }
+
     if (a === "usage") {
       if (is("GET", 2) || (is("POST", 3) && x === "refresh")) {
         const runs = [...this.runs.values()].map((r) => r.sum).filter((r) => r.state === "running");
