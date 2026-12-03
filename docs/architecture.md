@@ -250,7 +250,12 @@ Body: the comment or review text.
    isn't granted, the CLI files a request and tells the agent to stop. When
    the harness exits, the engine sees the open request, sets
    `waiting-secrets`, and on grant **resumes the same harness session** with
-   the new env.
+   the new env. A secret the project already has is granted on the spot, but
+   the turn's env was built before the agent asked, so the CLI still tells it
+   to stop. With no open request to wait on, the engine resumes the session
+   (or the review step's unfinished lanes) right away, with the secret in
+   the env. It skips this when the secret is no longer usable, so a revoked
+   secret cannot loop the turn.
 6. **Merge.** With every step passed, the worktree clean and commits ahead,
    the engine updates the base (`git fetch origin <base>` and `origin/<base>`
    in the PR modes, the local `<base>` in `local` mode) and checks whether the

@@ -327,6 +327,29 @@ describe("engine: review lanes", () => {
     expect((await rig.engine.get(run.id))!.run.waiting_on).toEqual({ human: "approve" });
   }, 30_000);
 
+  it("a lane that needs a secret the project already has resumes at once; the other lanes' verdicts are kept", async () => {
+    rig = makeRig({ steps: REVIEW_STEPS, verifyText: VERIFY });
+    rig.grant("SCANNER_TOKEN", "scan-654321");
+    rig.addTask("late-secret");
+    rig.plan({ steps: {
+      "01-build.md": [BUILD],
+      "02-review.md#gates": [GATES_OK], "02-review.md#code": [codeLane(true)],
+      "02-review.md#security": [{ needSecret: "SCANNER_TOKEN" }, { ...SEC_OK, needSecret: "SCANNER_TOKEN" }],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "late-secret" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const calls = rig.calls();
+    expect(calls.filter((c) => c.step === "02-review.md#gates").length).toBe(1);
+    expect(calls.filter((c) => c.step === "02-review.md#code").length).toBe(1);
+    const sec = calls.filter((c) => c.step === "02-review.md#security");
+    expect(sec.length).toBe(2);
+    expect(sec[0].secretEnv).toBeNull();
+    expect(sec[1].resume).toBe(sec[0].session);
+    expect(sec[1].secretEnv).toBe("scan-654321");
+    expect(sec[1].prompt).toContain("`SCANNER_TOKEN` is now available");
+    expect((await rig.engine.get(run.id))!.run.waiting_on).toEqual({ human: "approve" });
+  }, 30_000);
+
   it("retries a lane that wrote nothing, once, without re-running the others", async () => {
     rig = makeRig({ steps: REVIEW_STEPS, verifyText: VERIFY });
     rig.addTask("retry");

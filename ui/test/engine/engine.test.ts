@@ -414,6 +414,42 @@ describe("engine: secrets", () => {
     expect(JSON.stringify(await rig.engine.events(run.id))).not.toContain("rk_test_123456");
   }, 30_000);
 
+  it("mid-run: a secret the project already has resumes the same session at once with it in the env", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.grant("SESSION_COOKIE", "sess_abcdef123456");   // granted to the project, but undeclared: not in the first turn's env
+    rig.addTask("late");
+    rig.plan({ steps: { "01-build.md": [{ needSecret: "SESSION_COOKIE" }, { needSecret: "SESSION_COOKIE", write: "## Summary\n\n- used it\n", echoEnv: "SESSION_COOKIE" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "late" });
+    await rig.waitFor(run.id, (s) => s === "done");
+    const calls = rig.calls();
+    expect(calls.map((c) => c.step)).toEqual(["01-build.md", "01-build.md"]);
+    expect(calls[0].secretEnv).toBeNull();
+    expect(calls[1].resume).toBe(calls[0].session);
+    expect(calls[1].secretEnv).toBe("sess_abcdef123456");
+    expect(calls[1].prompt).toContain("`SESSION_COOKIE` is now available");
+    expect(rig.requests.map((r) => [r.name, r.state])).toEqual([["SESSION_COOKIE", "granted"]]);
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.secrets).toEqual([{ name: "SESSION_COOKIE", scope: "01-build.md", when: "mid-run" }]);
+    expect(d.steps[0].summary).toEqual(["used it"]);
+    const evs = await rig.engine.events(run.id);
+    expect(evs.some((e) => e.kind === "secret" && e.text.includes("already granted"))).toBe(true);
+    expect(JSON.stringify(evs)).not.toContain("sess_abcdef123456");
+    // It never waited: nothing for a human to grant.
+    expect(evs.some((e) => e.kind === "secret" && e.text.startsWith("waiting for secrets"))).toBe(false);
+  }, 30_000);
+
+  it("mid-run: a granted request whose secret is gone does not resume the turn", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("gone");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- built\n" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "gone" });
+    // A request granted earlier for a secret since revoked: never in the env, and not usable now.
+    rig.requests.push({ id: "req-old", name: "REVOKED_KEY", project: "demo", run: run.id, task: null, harness: "claude-code", why: "old", state: "granted", exists: false, created_at: "", resolved_at: null });
+    await rig.waitFor(run.id, (s) => s === "done");
+    expect(rig.calls().length).toBe(1);
+    expect((await rig.engine.get(run.id))!.secrets).toEqual([]);
+  }, 30_000);
+
   it("preflight with an agent adds the secrets it names", async () => {
     rig = makeRig({ settings: { preflight: "agent", secrets: ["DECLARED"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md", secrets: ["STEP_KEY"] }) } });
     rig.addTask("pf", { secrets: ["TASK_KEY"] });
