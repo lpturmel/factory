@@ -66,6 +66,12 @@ Dispatch.
 - **Inbox**: GitHub reviews, comments, mentions and new issues across your
   projects, linked to their cards and runs.
 - **Usage**: current limits per harness (session and weekly windows, resets).
+- **Dictation**: a mic beside a job's text fields (New work, the card body,
+  messages to a run). Speech is transcribed on this Mac by whisper.cpp with
+  the large-v3-turbo model (English, French and ~100 more languages, detected
+  per clip); nothing leaves the machine. Set it up once with
+  `scripts/setup-dictation.sh` (Homebrew `whisper-cpp` plus a 574 MB model in
+  `~/.factory/models`), then restart the app. Esc drops a recording.
 
 ## Run it
 

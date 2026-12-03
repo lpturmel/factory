@@ -1,7 +1,7 @@
 // The contracts between server modules. Every module codes against these interfaces, never
 // another module's internals, so each can be built and tested alone (with fakes) and wired in main.ts.
 import type {
-  AppState, BacklogSyncStatus, CheckItem, DispatchRequest, HarnessId, HarnessInfo, HarnessUsage, Host, InboxItem, InspectResult,
+  AppState, BacklogSyncStatus, CheckItem, DictationResult, DictationStatus, DispatchRequest, HarnessId, HarnessInfo, HarnessUsage, Host, InboxItem, InspectResult,
   OnboardRequest, PreflightResult, Project, ProjectSettings, Runner, RunDetail, RunEvent, RunSummary, SecretAuditLine,
   SecretMeta, SecretRequest, Step, Task, TaskPatch, UsageReport,
 } from "../../src/shared/model.ts";
@@ -233,6 +233,15 @@ export interface SchedulerService {
   tick(): Promise<void>;
 }
 
+// ---------- dictation (ui/server/dictation) ----------
+
+export interface DictationService {
+  /** Whether whisper-cli and the model are installed. */
+  status(): Promise<DictationStatus>;
+  /** Transcribes one WAV clip (16 kHz mono). Clips run one at a time. 503 when dictation isn't set up. */
+  transcribe(wav: Uint8Array, opts?: { language?: string }): Promise<DictationResult>;
+}
+
 // ---------- wiring ----------
 
 export interface Services {
@@ -248,6 +257,7 @@ export interface Services {
   usage: UsageService;
   backlog: BacklogService;
   scheduler: SchedulerService;
+  dictation: DictationService;
   /** Main port: the UI and every /api route except /api/agent/*. */
   port: number;
   /** Agent port: only /api/agent/* (run token required). FACTORY_URL and ssh reverse tunnels use it. */

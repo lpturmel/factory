@@ -19,6 +19,7 @@ import { HarnessLogo, Icon } from "../components/icons.tsx";
 import { Empty, Front, HarnessTile, IconButton, Markdown, Ping, RunnerMeta, Segmented, Sheet, Skeleton, Track } from "../components/ui.tsx";
 import { DispatchDialog, type DispatchOpen } from "../components/Dispatch.tsx";
 import { ScheduleSection } from "../components/ScheduleSection.tsx";
+import { DictateButton } from "../components/Dictate.tsx";
 import { scheduleTitle } from "../data/schedule.ts";
 
 const FILTER_KEY = "factory-board-filter";
@@ -588,8 +589,10 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
   const editing = () => draft() !== null;
   const patchDraft = (d: Partial<CardDraft>) => setDraft((x) => (x ? { ...x, ...d } : x));
   const stopEditing = () => { setDraft(null); setErr(null); };
-  // Another card opened in the same sheet: drop the form.
-  createEffect(() => props.task.slug, () => { stopEditing(); setBusy(false); });
+  // Another card opened in the same sheet: drop the form. Through a memo: an effect re-runs whenever its
+  // source does (each 15 s refresh brings a new task object), and only the memo compares the slug.
+  const slug = createMemo(() => props.task.slug);
+  createEffect(slug, () => { stopEditing(); setBusy(false); });
 
   /** True when it's fine to leave the form: nothing changed, or the user agreed to discard. */
   const mayDiscard = () => {
@@ -622,6 +625,7 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
     }
   }
 
+  let bodyEl: HTMLTextAreaElement | undefined;
   // Escape in the form cancels (with the discard check) instead of reaching the sheet's own handler.
   // A native listener on the form runs before the sheet's document listener.
   const formRef = (el: HTMLFormElement) => {
@@ -680,11 +684,14 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
             <Segmented label="Kind" value={draft()!.kind} options={[{ key: "task", label: "Task" }, { key: "goal", label: "Goal loop" }]}
               onChange={(k) => patchDraft({ kind: k })} />
           </div>
-          <label class="field">
-            <span class="field-label">Body · markdown{draft()!.kind === "goal" ? " · checklist under ## Done when" : ""}</span>
-            <textarea class="mono" rows={12} spellcheck={false} value={draft()!.body}
+          <div class="field">
+            <div class="field-head">
+              <label class="field-label" for="card-body">Body · markdown{draft()!.kind === "goal" ? " · checklist under ## Done when" : ""}</label>
+              <DictateButton target={() => bodyEl} what="into the body" />
+            </div>
+            <textarea id="card-body" ref={bodyEl} class="mono" rows={12} spellcheck={false} value={draft()!.body}
               onInput={(e) => patchDraft({ body: e.currentTarget.value })} />
-          </label>
+          </div>
           <Show when={t().source?.startsWith("gh#")}>
             <span class="hint">Edits stay on this card; the GitHub issue isn't changed. A later edit of the issue on GitHub replaces the title and body.</span>
           </Show>

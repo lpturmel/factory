@@ -343,6 +343,22 @@ button.chip { cursor: pointer; }
 .input:hover, .field input:hover, .field select:hover, .field textarea:hover, .textarea:hover { border-color: var(--line-strong); }
 .input:focus, .field input:focus, .field select:focus, .field textarea:focus, .textarea:focus { outline: none; border-color: var(--lime); }
 .input.mono, .field .mono { font-family: var(--mono); font-size: 12.5px; }
+/* A field label with a control at its end (the dictation mic). */
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: var(--ctl-xs); }
+
+/* ---------- dictation: the mic beside a text field (components/Dictate.tsx) ----------
+ * Idle it is a quiet icon; recording it turns live lime with the clock, and its ring follows the mic level (--lvl, 0..1). */
+.dictate {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; width: var(--ctl-xs); height: var(--ctl-xs); padding: 0;
+  border: 0; border-radius: var(--r-pill); background: transparent; color: var(--stone); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+  transition: background var(--quick) ease, color var(--quick) ease, box-shadow var(--quick) ease;
+}
+.dictate:hover:not(:disabled) { color: var(--bone); background: var(--chip); }
+.dictate:disabled { cursor: progress; }
+.dictate.recording, .dictate.transcribing { width: auto; padding: 0 var(--sp-3) 0 var(--sp-2); }
+.dictate.recording, .dictate.recording:hover:not(:disabled) { background: var(--lime-bg); color: var(--lime); box-shadow: 0 0 0 calc(var(--lvl, 0) * 5px) var(--breathe); }
+.dictate.transcribing { padding: 0 var(--sp-3); background: var(--chip); color: var(--ash); }
+.dictate-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lime); }
 input[type="radio"], input[type="checkbox"] { accent-color: var(--lime); }
 ::placeholder { color: var(--dim); }
 
@@ -543,8 +559,8 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--lime); }
 /* ---------- touch: every control gets a hit area of at least --hit (44px) ----------
  * Compact controls keep their drawn size and get an invisible overlay instead, so dense rows (board cards, sidebar) keep their layout. */
 @media (pointer: coarse) {
-  .btn, .icon-btn, button.chip, a.chip { position: relative; }
-  .btn::before, .icon-btn::before, button.chip::before, a.chip::before {
+  .btn, .icon-btn, button.chip, a.chip, .dictate { position: relative; }
+  .btn::before, .icon-btn::before, button.chip::before, a.chip::before, .dictate::before {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, var(--hit)); height: max(100%, var(--hit)); transform: translate(-50%, -50%);
   }
   .seg-ctl { padding: 2px; }

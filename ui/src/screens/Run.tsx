@@ -18,6 +18,7 @@ import { RUN_STATE, clock, duration, sameRunner, shortRunner, tokens, ts, usd } 
 import { railNode, stepName } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
+import { DictateButton } from "../components/Dictate.tsx";
 import { Clamp, Empty, ErrorNote, Front, IconButton, Markdown, Modal, Ping, Pill, type PillTone, RunnerMeta, Sheet, Skeleton } from "../components/ui.tsx";
 
 const MAX_EVENTS = 1500;
@@ -643,6 +644,7 @@ function LiveLog(props: { events: RunEvent[]; ready: boolean; running: boolean; 
 
 function TextDialog(props: { kind: "message" | "reject"; busy: boolean; onClose: () => void; onSubmit: (text: string) => Promise<boolean> }) {
   const [text, setText] = createSignal("");
+  let textEl: HTMLTextAreaElement | undefined;
   const reject = () => props.kind === "reject";
   return (
     <Modal title={reject() ? "Reject and send back" : "Message the agent"} onClose={props.onClose}
@@ -652,12 +654,15 @@ function TextDialog(props: { kind: "message" | "reject"; busy: boolean; onClose:
         <button type="submit" form="text-dlg" class={["btn", reject() ? null : "primary"]} disabled={props.busy || !text().trim()}>{props.busy ? "Sending…" : reject() ? "Reject" : "Send"}</button>
       </>}>
       <form id="text-dlg" class="stack" onSubmit={(e) => { e.preventDefault(); void props.onSubmit(text()); }}>
-        <label class="field">
-          <span class="field-label">{reject() ? "Why? The builder reads this as feedback." : "Your words go to the current step as feedback, and the run resumes."}</span>
-          <textarea rows="5" value={text()} onInput={(e) => setText(e.currentTarget.value)} autofocus
+        <div class="field">
+          <div class="field-head">
+            <label class="field-label" for="text-dlg-text">{reject() ? "Why? The builder reads this as feedback." : "Your words go to the current step as feedback, and the run resumes."}</label>
+            <DictateButton target={() => textEl} what={reject() ? "why" : "a message"} />
+          </div>
+          <textarea id="text-dlg-text" ref={textEl} rows="5" value={text()} onInput={(e) => setText(e.currentTarget.value)} autofocus
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void props.onSubmit(text()); } }} />
           <span class="hint">⌘/Ctrl + Enter to send</span>
-        </label>
+        </div>
       </form>
     </Modal>
   );

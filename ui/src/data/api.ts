@@ -2,7 +2,7 @@
 // Mutations send `content-type: application/json` (the server refuses them otherwise).
 // In mock mode the same calls go to the in-memory backend in data/mock.ts (loaded on demand).
 import type {
-  ApiErrorBody, AppState, BacklogSyncStatus, BusEvent, DispatchRequest, Host, InboxItem, InspectResult, OnboardRequest, PreflightResult, Project,
+  ApiErrorBody, AppState, BacklogSyncStatus, BusEvent, DictationRequest, DictationResult, DictationStatus, DispatchRequest, Host, InboxItem, InspectResult, OnboardRequest, PreflightResult, Project,
   ProjectSettings, RunDetail, RunEvent, RunScreenshot, RunState, RunSummary, SecretAuditLine, SecretMeta, SecretRequest, Step, Task, TaskKind,
   TaskPatch, TaskStatus, UsageReport,
 } from "../shared/model.ts";
@@ -171,6 +171,10 @@ export const api = {
 
   usage: () => call<UsageReport>("GET", "/api/usage"),
   refreshUsage: () => call<UsageReport>("POST", "/api/usage/refresh", {}),
+
+  dictationStatus: () => call<DictationStatus>("GET", "/api/dictation"),
+  /** Transcribes a WAV clip with the local whisper model. */
+  dictate: (req: DictationRequest) => call<DictationResult>("POST", "/api/dictation", req),
 };
 
 export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
