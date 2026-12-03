@@ -52,6 +52,21 @@ to look for.
 - Don't fix anything. You verify; the build step fixes. You may run read-only
   commands and the project's checks.
 
+### Run it, don't just read it
+
+When an item's claim can be run in a few minutes, the evidence is the run
+(skip this for changes nothing renders or serves).
+- **Screen**: start the app from this worktree (with its mock or seed data,
+  e.g. the factory UI's `?mock`) and run `factory screenshot URL --name NAME`
+  (desktop and phone widths; `--dark` too when the app has a dark theme) for
+  each changed screen and state the change touches (empty, error, long
+  text). Read each image, compare it with any design the task links, and
+  name each file. A screen claim ticked without a screenshot says why.
+- **Endpoint**: send real requests (a success, a validation error, an auth
+  failure where auth applies) and quote the status and body. **CLI**: run it.
+- Start servers on a free port, confirm it's this worktree's, stop them when
+  done, and build only into your scratchpad: other lanes share the worktree.
+
 ## Output
 
 Write your output file (see factory-step) with these sections:
