@@ -3,10 +3,11 @@
 // In mock mode the same calls go to the in-memory backend in data/mock.ts (loaded on demand).
 import type {
   ApiErrorBody, AppState, BacklogSyncStatus, BusEvent, DispatchRequest, Host, InboxItem, InspectResult, OnboardRequest, PreflightResult, Project,
-  ProjectSettings, RunDetail, RunEvent, RunState, RunSummary, SecretAuditLine, SecretMeta, SecretRequest, Step, Task, TaskKind,
+  ProjectSettings, RunDetail, RunEvent, RunScreenshot, RunState, RunSummary, SecretAuditLine, SecretMeta, SecretRequest, Step, Task, TaskKind,
   TaskPatch, TaskStatus, UsageReport,
 } from "../shared/model.ts";
 import { MOCK } from "./mode.ts";
+import { mockShotUrl } from "./mock-shot.ts";
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -147,6 +148,10 @@ export const api = {
   run: (id: string, s?: AbortSignal) => call<RunDetail>("GET", `/api/runs/${e(id)}`, undefined, s),
   runEvents: (id: string, after = 0, s?: AbortSignal) => call<RunEvent[]>("GET", `/api/runs/${e(id)}/events${qs({ after })}`, undefined, s),
   runFile: async (id: string, name: string, s?: AbortSignal) => asText(await call<unknown>("GET", `/api/runs/${e(id)}/files/${e(name)}`, undefined, s)),
+  /** Where an `<img>` loads a kept screenshot (mock mode draws a stand-in page). */
+  screenshotUrl: (id: string, shot: RunScreenshot) => MOCK
+    ? mockShotUrl(shot.name)
+    : `/api/runs/${e(id)}/screenshots/${e(shot.output)}/${e(shot.name)}${qs({ v: shot.mtime })}`,
   runAction: (id: string, action: RunAction, body: { text?: string; why?: string; note?: string } = {}) =>
     call<RunSummary>("POST", `/api/runs/${e(id)}/${action}`, body),
 

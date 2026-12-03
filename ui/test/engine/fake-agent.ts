@@ -53,7 +53,7 @@ const session = resume ?? `sess-${step}-${n}-${Math.random().toString(36).slice(
 appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({
   step, call: n, resume, readOnly, session, prompt, cwd: process.cwd(),
   iteration: process.env.FACTORY_ITERATION ?? null,
-  env: { FACTORY_RUN_ID: process.env.FACTORY_RUN_ID, FACTORY_RUN_TOKEN: process.env.FACTORY_RUN_TOKEN, FACTORY_OUT_DIR: process.env.FACTORY_OUT_DIR, FACTORY_URL: process.env.FACTORY_URL, FACTORY_PROJECT: process.env.FACTORY_PROJECT, FACTORY_PROJECT_ROOT: process.env.FACTORY_PROJECT_ROOT },
+  env: { FACTORY_RUN_ID: process.env.FACTORY_RUN_ID, FACTORY_RUN_TOKEN: process.env.FACTORY_RUN_TOKEN, FACTORY_OUT_DIR: process.env.FACTORY_OUT_DIR, FACTORY_SCREENSHOT_DIR: process.env.FACTORY_SCREENSHOT_DIR, FACTORY_URL: process.env.FACTORY_URL, FACTORY_PROJECT: process.env.FACTORY_PROJECT, FACTORY_PROJECT_ROOT: process.env.FACTORY_PROJECT_ROOT },
   secretEnv: act.needSecret ? process.env[act.needSecret] ?? null : null,
 }) + "\n");
 

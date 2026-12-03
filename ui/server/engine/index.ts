@@ -43,6 +43,13 @@ export const register: Register = (r, s) => {
     const text = await s.engine.readOutput(c.params.id, c.params.name);
     return new Response(text, { headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store" } });
   });
+  r.get("/api/runs/:id/screenshots/:output/:name", async (c) => {
+    const { bytes, type } = await s.engine.readScreenshot(c.params.id, c.params.output, c.params.name);
+    return new Response(bytes, { headers: {
+      "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+    } });
+  });
   r.get("/api/runs/:id/checklist", (c) => s.engine.checklist(c.params.id));
 
   r.post("/api/runs/:id/pause", (c) => s.engine.pause(c.params.id));

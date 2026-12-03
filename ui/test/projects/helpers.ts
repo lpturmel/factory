@@ -8,6 +8,7 @@ import { makeBus } from "../../server/core/bus.ts";
 import { makePaths } from "../../server/core/paths.ts";
 import type { ExecOptions, HostConn, HostService, Proc, Services } from "../../server/core/services.ts";
 import { createProjects, createTasks, type ProjectServiceImpl } from "../../server/projects/index.ts";
+import { readLocalBytes } from "../../server/hosts/conn.ts";
 
 export const LOCAL: Host = { name: "local", kind: "local", label: "this Mac", status: "ok" };
 
@@ -30,6 +31,7 @@ export function localConn(host: Host = LOCAL): FakeConn {
         throw e;
       }
     },
+    readBytes: (path, maxBytes) => readLocalBytes(path, maxBytes),
     async writeFile(path, text) { writes.push(path); await mkdir(dirname(path), { recursive: true }); await writeFile(path, text); },
     async exists(path) { try { await stat(path); return true; } catch { return false; } },
     async listDir(path) { try { return await readdir(path); } catch { return []; } },

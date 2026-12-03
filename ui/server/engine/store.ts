@@ -1,14 +1,30 @@
-// Run state on disk: $FACTORY_HOME/runs/<project>/<run-id>/{run.md, events.jsonl, <outputs>}.
+// Run state on disk: $FACTORY_HOME/runs/<project>/<run-id>/{run.md, events.jsonl, <outputs>, screenshots/<output>/<image>}.
 // run.md front matter is the run (RunDoc); its body is the human log, one `- HH:MM:SS text` line per event.
-import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import type { LaneStatus, RunEvent, RunState, RunSummary, TaskKind } from "../../src/shared/model.ts";
+import type { LaneStatus, RunEvent, RunScreenshot, RunState, RunSummary, TaskKind } from "../../src/shared/model.ts";
 import { parseRunner } from "../../src/shared/model.ts";
 import { nowIso, readMdOrNull, updateMd, writeMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
 
 /** A run id is a single path segment: never `.`, `..`, a dot-folder or a separator. */
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Screenshots: `screenshots/<output stem>/<image>` in the worktree's out dir and in the run folder. */
+export const SHOTS_DIR = "screenshots";
+export const SHOT_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(png|jpe?g|webp|gif)$/i;
+export const MAX_SHOT_BYTES = 8 * 1024 * 1024;
+export const MAX_SHOTS_PER_OUTPUT = 40;
+
+/** The image type from the file's first bytes (never from its name); null when it isn't PNG, JPEG, WebP or GIF. */
+export function imageType(b: Uint8Array): string | null {
+  const at = (i: number, ...xs: number[]) => xs.every((x, k) => b[i + k] === x);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  if (at(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return "image/gif";
+  return null;
+}
 
 export interface HistoryEntry {
   step: string;
@@ -187,6 +203,43 @@ export class RunStore {
         const st = await stat(join(d, n));
         if (st.isFile()) out.push({ name: n, size: st.size, mtime: st.mtime.toISOString().replace(/\.\d{3}Z$/, "Z") });
       } catch { /* raced */ }
+    }
+    return out;
+  }
+
+  /** One kept screenshot's bytes and type (sniffed, never from the name); null when missing or not an image. */
+  async screenshot(id: string, stem: string, name: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string } | null> {
+    const d = await this.find(id);
+    if (!d || !RUN_ID.test(stem) || !SHOT_FILE.test(name)) return null;
+    const file = join(d, SHOTS_DIR, stem, name);
+    try {
+      const st = await lstat(file);
+      if (!st.isFile() || st.size > MAX_SHOT_BYTES) return null;
+      const bytes = new Uint8Array(await readFile(file));
+      const type = imageType(bytes);
+      return type ? { bytes, type } : null;
+    } catch { return null; }
+  }
+
+  /** Every kept screenshot, by output file then name. */
+  async screenshots(id: string): Promise<RunScreenshot[]> {
+    const d = await this.find(id);
+    if (!d) return [];
+    const root = join(d, SHOTS_DIR);
+    const out: RunScreenshot[] = [];
+    let stems: string[] = [];
+    try { stems = await readdir(root); } catch { return []; }
+    for (const stem of stems.sort()) {
+      if (!RUN_ID.test(stem)) continue;
+      let names: string[] = [];
+      try { names = await readdir(join(root, stem)); } catch { continue; }
+      for (const n of names.sort()) {
+        if (!SHOT_FILE.test(n)) continue;
+        try {
+          const st = await lstat(join(root, stem, n));
+          if (st.isFile()) out.push({ output: `${stem}.md`, name: n, size: st.size, mtime: st.mtime.toISOString().replace(/\.\d{3}Z$/, "Z") });
+        } catch { /* raced */ }
+      }
     }
     return out;
   }

@@ -2,12 +2,13 @@
 // (a vertical rail with the dashed fail → build bracket and the current step's review lanes nested
 // under it) and a side column with "Done when", the activity line over the live event stream
 // (GET events?after, then SSE run-event), file chips and the meta row. Steps, lanes and files open
-// their output in the inspector sheet.
+// their output in the inspector sheet. Screenshots a step or its review lanes kept show as thumbnails
+// under the step (and in its output's sheet) and open full size in the inspector.
 import "../styles/run.css";
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useParams } from "@solidjs/router";
-import type { CheckItem, LaneStatus, RunDetail, RunEvent, RunStepStatus, RunSummary, Step } from "../shared/model.ts";
+import type { CheckItem, LaneStatus, RunDetail, RunEvent, RunScreenshot, RunStepStatus, RunSummary, Step } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { ApiError, type RunAction, api, errorText } from "../data/api.ts";
@@ -88,7 +89,11 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
   const active = () => ACTIVE_RUN_STATES.includes(r().state);
   const [busy, setBusy] = createSignal<RunAction | null>(null);
   const [dialog, setDialog] = createSignal<null | "message" | "reject">(null);
-  const [file, setFile] = createSignal<string | null>(null);
+  const [file, setFileRaw] = createSignal<string | null>(null);
+  const [shot, setShotRaw] = createSignal<RunScreenshot | null>(null);
+  /** One inspector: opening a file closes a screenshot and the other way round. */
+  const setFile = (f: string | null) => { setShotRaw(null); setFileRaw(f); };
+  const setShot = (s: RunScreenshot | null) => { setFileRaw(null); setShotRaw(s); };
   const [showLog, setShowLog] = createSignal(false);
 
   createEffect(() => r().project, (p) => { if (p) void live.loadSteps(p); });
@@ -130,7 +135,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
   const keys = () => props.detail.secrets.length;
 
   return (
-    <div class={["run-page", { "with-sheet": !!file() }]}>
+    <div class={["run-page", { "with-sheet": !!file() || !!shot() }]}>
       <div class="page run-main">
         <header class="page-head run-head">
           <div class="page-title">
@@ -164,7 +169,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
         </Show>
 
         <div class="run-body">
-          <Steps detail={props.detail} pipeline={live.steps(r().project)} file={file()} onOpen={setFile} />
+          <Steps detail={props.detail} pipeline={live.steps(r().project)} file={file()} onOpen={setFile} shot={shot()} onShot={setShot} />
 
           <div class="run-side">
           <Show when={props.detail.checklist.length || r().kind === "goal"}>
@@ -229,7 +234,10 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
           onSubmit={(text) => act(dialog() === "reject" ? "reject" : "message", dialog() === "reject" ? { why: text } : { text })} />
       </Show>
       <Show when={file()}>
-        <FileSheet run={r()} steps={props.detail.steps} name={file()!} onClose={() => setFile(null)} />
+        <FileSheet run={r()} steps={props.detail.steps} shots={props.detail.screenshots ?? []} name={file()!} onShot={setShot} onClose={() => setFile(null)} />
+      </Show>
+      <Show when={shot()}>
+        <ShotSheet run={r()} steps={props.detail.steps} shots={props.detail.screenshots ?? []} shot={shot()!} onShot={setShot} onOpen={setFile} onClose={() => setShot(null)} />
       </Show>
     </div>
   );
@@ -297,9 +305,13 @@ function stepWord(x: RunStepStatus, run: RunSummary): string {
   return x.kind === "human" ? "you" : "next";
 }
 
-function Steps(props: { detail: RunDetail; pipeline: Step[] | undefined; file: string | null; onOpen: (f: string) => void }) {
+function Steps(props: {
+  detail: RunDetail; pipeline: Step[] | undefined; file: string | null; onOpen: (f: string) => void;
+  shot: RunScreenshot | null; onShot: (s: RunScreenshot) => void;
+}) {
   const r = () => props.detail.run;
   const steps = () => props.detail.steps;
+  const shotsOf = (s: RunStepStatus) => stepShots(props.detail.screenshots ?? [], s);
   const n = () => steps().length;
   /** The dashed iris bracket: from a step with on_fail back to its target, when both are on the rail. */
   const loop = createMemo(() => {
@@ -348,6 +360,9 @@ function Steps(props: { detail: RunDetail; pipeline: Step[] | undefined; file: s
                     <div class="lanes" aria-label="Review lanes">
                       <For each={s().lanes!} keyed={(l) => l.key}>{(l) => <LaneRow lane={l()} on={props.file === l().output} onOpen={props.onOpen} />}</For>
                     </div>
+                  </Show>
+                  <Show when={shotsOf(s()).length}>
+                    <ShotStrip run={r().id} shots={shotsOf(s())} lanes={s().lanes} on={props.shot} onOpen={props.onShot} />
                   </Show>
                 </div>
               </li>
@@ -398,6 +413,108 @@ function LaneRow(props: { lane: LaneStatus; on: boolean; onOpen: (f: string) => 
       </span>
       <span class={["lane-n", tone()]}>{count()}</span>
     </button>
+  );
+}
+
+// ---------- screenshots ----------
+
+const sameShot = (a: RunScreenshot | null, b: RunScreenshot) => !!a && a.output === b.output && a.name === b.name;
+const shotTitle = (s: RunScreenshot) => s.name.replace(/\.[a-z]+$/i, "");
+
+/** The screenshots a step kept with its latest output, and with its review lanes' outputs. */
+function stepShots(all: RunScreenshot[], s: RunStepStatus): RunScreenshot[] {
+  const outs = new Set([s.output, ...(s.lanes ?? []).map((l) => l.output)].filter((x): x is string => !!x));
+  return all.filter((x) => outs.has(x.output));
+}
+
+/** The step (and lane) a screenshot belongs to. */
+function shotOwner(steps: RunStepStatus[], shot: RunScreenshot): { step: RunStepStatus | null; lane: LaneStatus | null } {
+  for (const s of steps) {
+    const lane = s.lanes?.find((l) => l.output === shot.output) ?? null;
+    if (lane || s.output === shot.output) return { step: s, lane };
+  }
+  return { step: null, lane: null };
+}
+
+/** Screenshots kept as evidence: thumbnails that open full size in the inspector. */
+function ShotStrip(props: { run: string; shots: RunScreenshot[]; lanes?: LaneStatus[]; on: RunScreenshot | null; onOpen: (s: RunScreenshot) => void }) {
+  const laneOf = (s: RunScreenshot) => props.lanes?.find((l) => l.output === s.output)?.title.toLowerCase() ?? null;
+  return (
+    <div class="shots">
+      <span class="shots-head">{props.shots.length} screenshot{props.shots.length === 1 ? "" : "s"}</span>
+      <ul class="shot-strip" aria-label="Screenshots">
+        <For each={props.shots} keyed={(s) => `${s.output}/${s.name}`}>
+          {(s) => (
+            <li>
+              <button type="button" class={["shot-thumb", { on: sameShot(props.on, s()) }]} onClick={() => props.onOpen(s())}
+                title={[laneOf(s()), s().name].filter(Boolean).join(" · ")} aria-label={`Open screenshot ${s().name}${laneOf(s()) ? ` from the ${laneOf(s())} lane` : ""}`}>
+                <img src={api.screenshotUrl(props.run, s())} alt="" loading="lazy" decoding="async" />
+                <span class="shot-cap">{shotTitle(s())}</span>
+              </button>
+            </li>
+          )}
+        </For>
+      </ul>
+    </div>
+  );
+}
+
+/** One screenshot full size in the inspector: what kept it, then the image; ← and → step through its step's screenshots. */
+function ShotSheet(props: {
+  run: RunSummary; steps: RunStepStatus[]; shots: RunScreenshot[]; shot: RunScreenshot;
+  onShot: (s: RunScreenshot) => void; onOpen: (f: string) => void; onClose: () => void;
+}) {
+  const [size, setSize] = createSignal<string | null>(null);
+  createEffect(() => `${props.shot.output}/${props.shot.name}`, () => { setSize(null); });
+  const owner = createMemo(() => shotOwner(props.steps, props.shot));
+  /** Siblings: the screenshots of the same step (its output and its lanes), else of the same output. */
+  const group = createMemo(() => {
+    const st = owner().step;
+    const list = st ? stepShots(props.shots, st) : props.shots.filter((x) => x.output === props.shot.output);
+    return list.length ? list : [props.shot];
+  });
+  const at = () => Math.max(0, group().findIndex((x) => sameShot(props.shot, x)));
+  const go = (d: number) => {
+    const g = group();
+    if (g.length > 1) props.onShot(g[(at() + d + g.length) % g.length]);
+  };
+  onSettled(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || t?.closest("input, textarea, select, [contenteditable]")) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
+      if (e.key === "ArrowRight") { e.preventDefault(); go(1); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+  const url = () => api.screenshotUrl(props.run.id, props.shot);
+  const rows = createMemo(() => {
+    const out: { k: string; v: JSX.Element }[] = [];
+    const { step, lane } = owner();
+    if (step) out.push({ k: "step", v: step.file });
+    if (lane) out.push({ k: "lane", v: lane.title.toLowerCase() });
+    out.push({ k: "output", v: <button type="button" class="linkish mono" onClick={() => props.onOpen(props.shot.output)}>{props.shot.output}</button> });
+    out.push({ k: "size", v: `${size() ? `${size()} · ` : ""}${props.shot.size < 1024 * 1024 ? `${Math.round(props.shot.size / 1024)} kB` : `${(props.shot.size / 1048576).toFixed(1)} MB`}` });
+    return out;
+  });
+  return (
+    <Sheet label={`Screenshot ${props.shot.name}`} path={`.factory/runs/${props.run.id}/screenshots/${props.shot.output.replace(/\.md$/, "")}/${props.shot.name}`} onClose={props.onClose}
+      actions={
+        <Show when={group().length > 1}>
+          <span class="shot-nav">
+            <IconButton icon="back" label="Previous screenshot (←)" size="sm" onClick={() => go(-1)} />
+            <span class="meta num">{at() + 1} / {group().length}</span>
+            <IconButton icon="arrow" label="Next screenshot (→)" size="sm" onClick={() => go(1)} />
+          </span>
+        </Show>
+      }>
+      <Front rows={rows()} />
+      <a class="shot-full" href={url()} target="_blank" rel="noreferrer" title="Open full size in a new tab">
+        <img src={url()} alt={`Screenshot ${props.shot.name}`} onLoad={(e) => { const i = e.currentTarget; setSize(`${i.naturalWidth}×${i.naturalHeight}`); }} />
+      </a>
+      <span class="meta">{props.shot.name}</span>
+    </Sheet>
   );
 }
 
@@ -547,7 +664,13 @@ function TextDialog(props: { kind: "message" | "reject"; busy: boolean; onClose:
 }
 
 /** A step output file in the inspector sheet: what wrote it, then the file as muted markdown. */
-function FileSheet(props: { run: RunSummary; steps: RunStepStatus[]; name: string; onClose: () => void }) {
+function FileSheet(props: { run: RunSummary; steps: RunStepStatus[]; shots: RunScreenshot[]; name: string; onShot: (s: RunScreenshot) => void; onClose: () => void }) {
+  /** This output's screenshots; for a merged review, its lanes' too. */
+  const shots = createMemo(() => {
+    const step = props.steps.find((s) => s.output === props.name && s.lanes?.length);
+    return step ? stepShots(props.shots, step) : props.shots.filter((x) => x.output === props.name);
+  });
+  const lanes = () => props.steps.find((s) => s.lanes?.some((l) => l.output === props.name) || (s.output === props.name && s.lanes?.length))?.lanes;
   const [text, setText] = createSignal<string | null>(null);
   const [err, setErr] = createSignal<string | null>(null);
   createEffect(() => props.name, (name) => {
@@ -577,6 +700,9 @@ function FileSheet(props: { run: RunSummary; steps: RunStepStatus[]; name: strin
   return (
     <Sheet label={`File ${props.name}`} path={`.factory/runs/${props.run.id}/${props.name}`} onClose={props.onClose}>
       <Front rows={rows()} />
+      <Show when={shots().length}>
+        <ShotStrip run={props.run.id} shots={shots()} lanes={lanes()} on={null} onOpen={props.onShot} />
+      </Show>
       <Show when={!err()} fallback={<ErrorNote error={err()!} />}>
         <Show when={text() != null} fallback={<Skeleton lines={4} />}>
           <Show when={props.name.endsWith(".md")} fallback={<pre class="pre">{text()}</pre>}>

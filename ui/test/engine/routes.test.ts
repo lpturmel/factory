@@ -81,4 +81,54 @@ describe("engine routes", () => {
     await r.waitFor(id, (s) => s === "done");
     expect((await call("POST", `/api/runs/${id}/approve`, {})).status).toBe(409);
   }, 30_000);
+
+  it("keeps a step's screenshots as run evidence and serves them after the worktree is gone", async () => {
+    rig = makeRig({ steps: {
+      "01-build.md": STEP({ kind: "agent", writes: "build.md" }),
+      "02-approve.md": STEP({ kind: "human" }, "Look."),
+    } });
+    const r = rig;
+    r.addTask("shots");
+    // One real PNG; a .png that isn't an image; a symlink named like one; an image not named like one.
+    const shots = [
+      'mkdir -p "$FACTORY_SCREENSHOT_DIR"',
+      `printf '\\211PNG\\r\\n\\032\\nfake' > "$FACTORY_SCREENSHOT_DIR/board-390.png"`,
+      'echo "not an image" > "$FACTORY_SCREENSHOT_DIR/fake.png"',
+      'ln -s "$FACTORY_SCREENSHOT_DIR/board-390.png" "$FACTORY_SCREENSHOT_DIR/link.png"',
+      `printf '\\211PNG\\r\\n\\032\\n' > "$FACTORY_SCREENSHOT_DIR/notes.txt"`,
+    ].join(" && ");
+    r.plan({ steps: { "01-build.md": [{ sh: shots, write: "## Summary\n\n- shot it\n" }] } });
+    const router = new Router();
+    register(router, r.s);
+    const get = (path: string) => handleApi(router, new Request(`http://127.0.0.1${path}`, { headers: { host: "127.0.0.1" } })) as Promise<Response>;
+
+    const run = await r.engine.dispatch("demo", { task: "shots" });
+    await r.waitFor(run.id, (s) => s === "needs-you");
+    const call = r.calls().find((c) => c.step === "01-build.md")!;
+    expect(call.env.FACTORY_SCREENSHOT_DIR).toBe(`${call.env.FACTORY_OUT_DIR}/screenshots/build`);
+    expect(call.prompt).toContain(`Screenshots: ${call.env.FACTORY_OUT_DIR}/screenshots/build ($FACTORY_SCREENSHOT_DIR;`);
+
+    const detail = await r.engine.get(run.id);
+    expect(detail!.screenshots.map((x) => [x.output, x.name, x.size])).toEqual([["build.md", "board-390.png", 12]]);
+    const ev = await r.engine.events(run.id);
+    expect(ev.some((e) => e.text === "kept 1 screenshot from build.md; skipped 2 (not a regular image file, over 8 MB, or past 40)")).toBe(true);
+
+    const url = `/api/runs/${run.id}/screenshots/build.md/board-390.png`;
+    const res = await get(url);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect([...new Uint8Array(await res.arrayBuffer())].slice(0, 4)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect((await get(`/api/runs/${run.id}/screenshots/build.md/fake.png`)).status).toBe(404);
+    expect((await get(`/api/runs/${run.id}/screenshots/build.md/link.png`)).status).toBe(404);
+    expect((await get(`/api/runs/${run.id}/screenshots/build.md/notes.txt`)).status).toBe(400);
+    expect((await get(`/api/runs/${run.id}/screenshots/..%2Fbuild.md/board-390.png`)).status).toBe(400);
+    expect((await get(`/api/runs/${run.id}/screenshots/build.md/..%2F..%2Frun.md`)).status).toBe(400);
+    expect((await get(`/api/runs/${run.id}/screenshots/spec.md/board-390.png`)).status).toBe(404);
+
+    await r.engine.approve(run.id);
+    await r.waitFor(run.id, (s) => s === "done");
+    expect((await r.engine.get(run.id))!.worktree).toBeNull();
+    expect((await get(url)).status).toBe(200);
+  }, 30_000);
 });

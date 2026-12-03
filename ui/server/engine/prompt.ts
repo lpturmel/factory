@@ -34,6 +34,8 @@ export interface PromptInput {
   /** One review lane of a review step: `verifyText` is the lane's text and `checklist` its items. */
   lane?: { title: string; index: number; total: number; others: string[] } | null;
   skills: { name: string; body: string }[];
+  /** This step's (or lane's) $FACTORY_SCREENSHOT_DIR: images saved there are kept with the run. */
+  screenshotDir?: string | null;
 }
 
 export function buildPrompt(p: PromptInput): string {
@@ -47,6 +49,7 @@ export function buildPrompt(p: PromptInput): string {
   lines.push(`Base: ${p.baseBranch} ($FACTORY_BASE_REF; see the run's changes with \`git diff ${p.baseBranch}...HEAD\`)`);
   lines.push(`Output dir: ${p.outDir} ($FACTORY_OUT_DIR)`);
   if (p.writes) lines.push(`Write: ${p.outDir}/${p.writes}`);
+  if (p.screenshotDir) lines.push(`Screenshots: ${p.screenshotDir} ($FACTORY_SCREENSHOT_DIR; images saved here are kept with the run and shown on its run page)`);
   if (step.verdict.length) lines.push(`Verdict: one of ${step.verdict.join(" | ")} (the first is the passing one)`);
   lines.push("");
   lines.push("## Step instructions", "", step.body.trim() || "(no instructions)", "");

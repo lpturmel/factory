@@ -17,6 +17,10 @@ work on your own and finish.
   are never committed.
 - The prompt's `Write:` line names your output file. Write it to
   `$FACTORY_OUT_DIR/<file>`, exactly that name. The engine reads only that file.
+- `$FACTORY_SCREENSHOT_DIR` (the prompt's `Screenshots:` line) is where your
+  step's screenshots go; `factory screenshot` saves there. The factory keeps
+  them with the run and shows them on its run page. They aren't redacted:
+  never capture a secret.
 - `$FACTORY_PROJECT_ROOT` is the project's main checkout. Read it if you need
   to, but **never change it**. Work only inside the worktree.
 

@@ -45,6 +45,7 @@ runs/<project>/<run-id>/
   run.md                       run state (front matter) + human log (body)
   events.jsonl                 raw normalized harness events (redacted)
   <step outputs>.md            what each step wrote (copied back from the worktree)
+  screenshots/<output>/<image> images a step or review lane kept as evidence (e.g. screenshots/review-2-ui/board-390.png)
 secrets/<NAME>.md              secret METADATA only: grants, note, expiry. Values live in the OS keychain.
 secrets/requests/<id>.md       an agent's request for a secret
 secrets/audit.md               one line per read
@@ -66,6 +67,22 @@ worktrees/<run-id>/            one git worktree per run (ignored)
 Inside a run's worktree, agents write their step output to
 `<worktree>/.factory/run/<file>`; the engine copies it to the run folder. This
 works the same for local and ssh hosts.
+
+**Screenshots.** Each agent turn that writes an output also gets
+`FACTORY_SCREENSHOT_DIR=<worktree>/.factory/run/screenshots/<output stem>`
+(e.g. `screenshots/review-2-ui` for the UI lane's `review-2-ui.md`), named on
+the prompt's `Screenshots:` line; `factory screenshot` saves there by default.
+One folder per output keeps parallel lanes and iterations apart. A fresh turn
+starts with that folder empty (a resumed one keeps it). When the turn has
+written its output, the engine copies the images to the run folder's
+`screenshots/<output stem>/`, replacing what that output kept before, so they
+outlive the worktree. It keeps only image-named regular files (`.png`, `.jpg`,
+`.jpeg`, `.webp`, `.gif`; never a symlink) whose bytes really are PNG, JPEG,
+WebP or GIF, up to 8 MB each and 40 per output, and logs a run event with
+what it kept and skipped. Images are not redacted: the skills tell agents
+never to capture a secret. The run page shows them as thumbnails under their
+step (by lane for a review) and in their output's sheet, and opens one full
+size in the inspector.
 
 ## Front matter schemas
 
@@ -208,7 +225,8 @@ Body: the comment or review text.
    `FACTORY_PROJECT_ROOT`, `FACTORY_OUT_DIR`, `FACTORY_BASE_BRANCH`, `FACTORY_BASE_REF`
    (what the run branched from: `origin/<base>`, fetched, in the PR merge modes), `FACTORY_TASK`,
    `FACTORY_TASK_TITLE`, `FACTORY_BRANCH`,
-   `FACTORY_STEP` and `FACTORY_ITERATION`. Spawned processes never inherit
+   `FACTORY_STEP`, `FACTORY_ITERATION` and, for a step or lane that writes an
+   output, `FACTORY_SCREENSHOT_DIR` (see Screenshots above). Spawned processes never inherit
    the server's own `FACTORY_VAULT_KEY`, `FACTORY_SECRETS_BACKEND`,
    `FACTORY_HOME`, `FACTORY_PORT` or `FACTORY_AGENT_PORT`. On ssh hosts the
    env travels on ssh's stdin (`sh -s`), never in a command line; without
@@ -440,6 +458,7 @@ GET    /api/runs?project=&state=
 GET    /api/runs/:id                                RunDetail
 GET    /api/runs/:id/events?after=N                 RunEvent[]
 GET    /api/runs/:id/files/:name                    a step output
+GET    /api/runs/:id/screenshots/:output/:name      a kept screenshot (RunDetail.screenshots lists them); type sniffed, nosniff
 POST   /api/runs/:id/{pause,resume,cancel,approve,reject,message}
 GET    /api/secrets          POST /api/secrets       PATCH/DELETE /api/secrets/:name
 GET    /api/secrets/requests

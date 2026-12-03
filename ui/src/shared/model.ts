@@ -249,13 +249,26 @@ export interface RunDetail {
   iterations: { n: number; passed: number; total: number }[];
   secrets: { name: string; scope: string; when: "preflight" | "mid-run" }[];
   files: { name: string; size: number; mtime: string }[];
+  /** Images a step or review lane kept as evidence ($FACTORY_SCREENSHOT_DIR), by output file. */
+  screenshots: RunScreenshot[];
   log: string[];                // run.md body lines
   branch: string | null;
   worktree: string | null;
   cost: { usd: number | null; tokens: number | null };
 }
 
-export type RunEventKind = "text" | "tool" | "tool-result" | "status" | "error" | "usage" | "step" | "verdict" | "secret";
+/** One kept screenshot: `GET /api/runs/:id/screenshots/:output/:name`. */
+export interface RunScreenshot {
+  output: string;               // the step or lane output it belongs to: "review-2-ui.md"
+  name: string;                 // "board-390.png"
+  size: number;
+  mtime: string;
+}
+
+/** Run folder for screenshots, and the env var / dir an agent saves them to: one folder per output file. */
+export const screenshotStem = (output: string): string => output.replace(/\.md$/, "");
+
+export type RunEventKind ="text" | "tool" | "tool-result" | "status" | "error" | "usage" | "step" | "verdict" | "secret";
 export interface RunEvent {
   seq: number;
   at: string;

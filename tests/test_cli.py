@@ -278,6 +278,19 @@ class ScreenshotTest(unittest.TestCase):
         self.assertIn("--window-size=800,600", call)
         self.assertIn("--blink-settings=preferredColorScheme=0", call)
 
+    def test_out_defaults_to_the_steps_screenshot_dir(self):
+        step_dir = os.path.join(self.tmp.name, "out", "screenshots", "review-2-ui")
+        code, out, err = self.run_cli("screenshot", "http://localhost:5173/", "--widths", "390", "--name", "board", env={
+            "FACTORY_CHROME": self.browser, "FAKE_ARGV_LOG": self.log, "FACTORY_SCREENSHOT_DIR": step_dir})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.split(), [os.path.join(step_dir, "board-390.png")])
+        # --out still wins over the step's folder
+        other = os.path.join(self.tmp.name, "elsewhere")
+        code, out, err = self.run_cli("screenshot", "http://localhost:5173/", "--widths", "390", "--out", other, env={
+            "FACTORY_CHROME": self.browser, "FAKE_ARGV_LOG": self.log, "FACTORY_SCREENSHOT_DIR": step_dir})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.split(), [os.path.join(other, "shot-390.png")])
+
     def test_out_defaults_to_cwd_without_out_dir(self):
         code, out, err = self.run_cli("screenshot", "http://[::1]:3000/", "--widths", "390", env={
             "FACTORY_CHROME": self.browser, "FAKE_ARGV_LOG": self.log, "FACTORY_OUT_DIR": None})

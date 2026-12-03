@@ -5,13 +5,13 @@
 // unit of work, so control calls (pause, cancel, message, approve) only change run.md, kill the harness
 // process if one is running, and let the loop (or the scheduler) pick it up.
 import { randomBytes } from "node:crypto";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
   CheckItem, DispatchRequest, HarnessId, PreflightResult, Project, ProjectSettings, Runner, RunDetail, RunEvent,
   RunEventKind, RunState, RunStepStatus, RunSummary, Step, Task, TaskStatus,
 } from "../../src/shared/model.ts";
-import { ACTIVE_RUN_STATES, EFFORTS, formatRunner, HARNESS_IDS, linkedIssue, parseRunner } from "../../src/shared/model.ts";
+import { ACTIVE_RUN_STATES, EFFORTS, formatRunner, HARNESS_IDS, linkedIssue, parseRunner, screenshotStem } from "../../src/shared/model.ts";
 import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { nowIso, parseMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
@@ -21,7 +21,7 @@ import { buildPrBody, type PrStatus } from "./prbody.ts";
 import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets } from "./parse.ts";
 import { laneFile, laneFilePattern, laneTouched, planLanes, sectionBody, type Lane } from "./lanes.ts";
 import { buildPrompt, CONFLICT_PROMPT, CONFLICT_STEP, CONFLICT_VERDICTS, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
-import { insideRun, RunStore, summarize, type RunDoc } from "./store.ts";
+import { imageType, insideRun, MAX_SHOT_BYTES, MAX_SHOTS_PER_OUTPUT, RunStore, SHOT_FILE, SHOTS_DIR, summarize, type RunDoc } from "./store.ts";
 import { runTurn } from "./turn.ts";
 
 export interface EngineOptions {
@@ -626,6 +626,40 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     return (await store.files(d.id)).map((f) => f.name).filter((n) => !n.endsWith(".invalid.md") && !lanePats.some((re) => re.test(n)));
   }
 
+  /** Where the step or lane that writes `writes` saves screenshots in the worktree ($FACTORY_SCREENSHOT_DIR). */
+  const shotDir = (outDir: string, writes: string) => `${outDir}/${SHOTS_DIR}/${screenshotStem(writes)}`;
+
+  /**
+   * Keep the images a step or lane saved in its screenshot dir as run evidence: copy them to the run folder
+   * (`screenshots/<output stem>/`), replacing what that output kept before, so they outlive the worktree. Only
+   * image-named regular files whose bytes are PNG, JPEG, WebP or GIF, each up to MAX_SHOT_BYTES, at most
+   * MAX_SHOTS_PER_OUTPUT. Best effort: a failure is an event, never the step's outcome.
+   */
+  async function keepScreenshots(d: RunDoc, ctx: Ctx, label: string, outDir: string, writes: string): Promise<void> {
+    const stem = screenshotStem(writes);
+    const src = shotDir(outDir, writes);
+    try {
+      const names = (await ctx.conn.listDir(src)).filter((n) => SHOT_FILE.test(n));
+      const dest = join(await runDir(d.id), SHOTS_DIR, stem);
+      await rm(dest, { recursive: true, force: true });
+      let kept = 0;
+      let skipped = 0;
+      for (const n of names) {
+        const bytes = kept < MAX_SHOTS_PER_OUTPUT ? await ctx.conn.readBytes(`${src}/${n}`, MAX_SHOT_BYTES) : null;
+        if (!bytes || !imageType(bytes)) { skipped++; continue; }
+        await mkdir(dest, { recursive: true });
+        await writeFile(join(dest, n), bytes);
+        kept++;
+      }
+      if (kept || skipped) {
+        const why = skipped ? `; skipped ${skipped} (not a regular image file, over ${MAX_SHOT_BYTES / 1048576} MB, or past ${MAX_SHOTS_PER_OUTPUT})` : "";
+        await event(d, "status", label, `kept ${kept} screenshot${kept === 1 ? "" : "s"} from ${writes}${why}`, { output: writes, kept, skipped });
+      }
+    } catch (e) {
+      await event(d, "error", label, `could not keep the screenshots of ${writes}: ${(e as Error).message}`);
+    }
+  }
+
   async function agentStep(d: RunDoc, ctx: Ctx, step: Step): Promise<Outcome> {
     if (isVerifyStep(step)) {
       const verifyText = await s.projects.readFactoryFile(d.project, "verify.md").catch(() => null);
@@ -656,6 +690,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return buildPrompt({
         step, runId: d.id, project: d.project, kind: d.kind, iteration: d.iteration, maxIterations: d.max_iterations,
         worktree: wt, baseBranch: d.base_ref ?? d.base_branch ?? "main", outDir, writes, taskText: await taskText(ctx, d.task), checklist, verifyText, doneWhen: ctx.task?.doneWhen ?? [], earlier, skills,
+        screenshotDir: writes ? shotDir(outDir, writes) : null,
       });
     };
 
@@ -667,7 +702,10 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       prompt = resumeSession ? msg : `${await fullPrompt()}\n\n## Note\n\n${msg}\n`;
     } else {
       prompt = await fullPrompt();
-      if (writes) await ctx.conn.remove(`${outDir}/${writes}`).catch(() => {});
+      if (writes) {
+        await ctx.conn.remove(`${outDir}/${writes}`).catch(() => {});
+        await ctx.conn.remove(shotDir(outDir, writes)).catch(() => {});
+      }
     }
     await update(d.id, (x) => {
       x.pending = null;
@@ -677,7 +715,10 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     }, `${step.file} ${pending ? "resumed" : "started"} (${formatRunner(runner)}, iteration ${d.iteration})`);
     await event(d, "step", step.file, `${step.file}: ${pending ? "resuming" : "starting"} ${formatRunner(runner)}`, { runner: formatRunner(runner), iteration: d.iteration });
 
-    const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
+    const env = await runEnv(d, ctx, {
+      FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration),
+      ...(writes ? { FACTORY_SCREENSHOT_DIR: shotDir(outDir, writes) } : {}),
+    });
     await refreshRedactor(d.project);
     interrupts.delete(d.id);
     let spawned: Proc | null = null;
@@ -737,6 +778,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     }
     const redact = forRun(d.id, await refreshRedactor(d.project));
     await writeFile(join(await runDir(d.id), writes), redact(text), "utf8");
+    await keepScreenshots(d, ctx, step.file, outDir, writes);
 
     if (!step.verdict.length) {
       await update(d.id, (x) => { x.history.push({ step: step.file, iteration: x.iteration, verdict: null, output: writes, state: "done", at: nowIso() }); }, `${step.file} wrote ${writes}`);
@@ -867,16 +909,20 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
             worktree: wt, baseBranch: d.base_ref ?? d.base_branch ?? "main", outDir, writes: lw, taskText: task,
             checklist: lane.items, verifyText: lane.text, doneWhen: lane.doneWhen ? lane.items : [], earlier, skills,
             lane: { title: lane.title, index: lanes.indexOf(lane) + 1, total: lanes.length, others: lanes.filter((x) => x !== lane).map((x) => x.title) },
+            screenshotDir: shotDir(outDir, lw),
           });
           if (pending) prompt += `\n\n## Note\n\n${pending.message ?? resumeMessage("paused", "")}\n`;
-          else await ctx.conn.remove(`${outDir}/${lw}`).catch(() => {});
+          else {
+            await ctx.conn.remove(`${outDir}/${lw}`).catch(() => {});
+            await ctx.conn.remove(shotDir(outDir, lw)).catch(() => {});
+          }
         }
         await event(d, "step", label, `${label}: ${resumeSession ? "resuming" : "starting"} ${formatRunner(runner)}`, { runner: formatRunner(runner), iteration: d.iteration, lane: lane.key });
         let spawned: Proc | null = null;
         const res = await runTurn(ctx.conn, harness, {
           runner, prompt, cwd: wt, resumeSession, readOnly: false, extraArgs: ctx.harnessArgs[runner.harness], allowedTools: ctx.allowedTools[runner.harness],
         }, {
-          env: { ...env, FACTORY_REVIEW_LANE: lane.key },
+          env: { ...env, FACTORY_REVIEW_LANE: lane.key, FACTORY_SCREENSHOT_DIR: shotDir(outDir, lw) },
           timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : TURN_TIMEOUT,
           onSpawn: (p) => { spawned = p; track(d.id, p); },
           onEvent: (ev) => onHarnessEvent(d.id, d.project, label, runner.harness, ev),
@@ -894,6 +940,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         }
         const redact = forRun(d.id, await refreshRedactor(d.project));
         await writeFile(join(dir, lw), redact(text), "utf8");
+        await keepScreenshots(d, ctx, label, outDir, lw);
         const v = parseVerdict(text, step.verdict);
         if (!v) {
           const bad = lw.replace(/\.md$/, "") + ".invalid.md";
@@ -1326,6 +1373,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         iterations: d.scores,
         secrets: d.secrets,
         files: await store.files(id),
+        screenshots: await store.screenshots(id),
         log,
         branch: d.branch,
         worktree: d.worktree,
@@ -1341,6 +1389,14 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const file = insideRun(dir, name);
       if (!file) throw badRequest("bad file name");
       try { return await readFile(file, "utf8"); } catch { throw notFound(`no file ${name} in run ${id}`); }
+    },
+
+    async readScreenshot(id, output, name) {
+      if (!SAFE_NAME.test(output) || !output.endsWith(".md") || !SHOT_FILE.test(name)) throw badRequest("bad screenshot name");
+      await runDir(id);
+      const shot = await store.screenshot(id, screenshotStem(output), name);
+      if (!shot) throw notFound(`no screenshot ${name} for ${output} in run ${id}`);
+      return shot;
     },
 
     async pause(id) {

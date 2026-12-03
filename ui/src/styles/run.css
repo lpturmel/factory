@@ -114,3 +114,17 @@
   .run-steps { padding: var(--sp-5) var(--sp-4) 6px var(--sp-10); }
   .run-attn { padding: var(--sp-4); }
 }
+
+/* screenshots kept as evidence: a strip of thumbnails under a step (and in its output's sheet), full size in the inspector */
+.shots { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.shots-head { font-size: 12.5px; color: var(--ash); }
+.shot-strip { display: flex; gap: var(--sp-2); margin: 0; padding: 0 0 4px; list-style: none; overflow-x: auto; scrollbar-width: thin; }
+.shot-strip > li { flex: none; }
+.shot-thumb { display: flex; flex-direction: column; gap: 4px; width: 104px; padding: 4px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--slab); color: var(--stone); text-align: left; transition: border-color var(--quick) ease, background var(--quick) ease; }
+.shot-thumb:hover { background: var(--raise-hi); border-color: var(--line-strong); }
+.shot-thumb.on { border-color: var(--lime); }
+.shot-thumb img { display: block; width: 100%; height: 64px; object-fit: cover; object-position: top; border-radius: 6px; background: var(--raise); }
+.shot-cap { padding: 0 2px; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shot-nav { display: inline-flex; flex: none; align-items: center; gap: var(--sp-1); }
+.shot-full { display: block; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; background: var(--slab); }
+.shot-full img { display: block; width: 100%; height: auto; }

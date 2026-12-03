@@ -44,6 +44,11 @@ Dispatch.
   reviews:
     security: { runner: codex/default/xhigh, paths: ["src/auth/**", "**/*.sql"] }
   ```
+- **Screenshots as evidence.** A step or review lane saves screenshots with
+  `factory screenshot` (headless, local pages only) into its own
+  `$FACTORY_SCREENSHOT_DIR`. The factory keeps them with the run after the
+  worktree is gone, and the run page shows them under their step and lane;
+  click one to see it full size.
 - **Goal loops** repeat build ↔ review until every item in `verify.md` and the
   card's `## Done when` list passes.
 - **Merge modes**, per project: `pr` (open a PR for you to merge), `pr-auto`
