@@ -82,11 +82,13 @@ export default function Scheduled() {
         <Show when={projects().length} fallback={
           <Empty icon="clock" title="No projects yet"><a href={href("/projects/new")}>Add a project</a> to schedule work in it.</Empty>
         }>
-          <Show when={entries().length || !loaded()} fallback={
+          <Show when={entries().length || !loaded()} fallback={<>
+            <Today cards={[]} />
             <Empty icon="clock" title="Nothing scheduled">
-              A scheduled card dispatches itself every few minutes, hours, or on set days. {newButton()}
+              <p>A scheduled card dispatches itself every few minutes, hours, or on set days.</p>
+              <p class="empty-cta">{newButton()}</p>
             </Empty>
-          }>
+          </>}>
             <Show when={entries().length} fallback={<Skeleton lines={4} label="Loading scheduled cards" />}>
               <Today cards={entries().map((e) => e.task)} />
               <section class="sched-table" aria-label="Schedules">
