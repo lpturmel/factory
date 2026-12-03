@@ -217,5 +217,115 @@ class CliTest(unittest.TestCase):
         self.assertIn("unknown command", err)
 
 
+FAKE_BROWSER = """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_ARGV_LOG"], "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+if os.environ.get("FAKE_WRITE", "1") == "1":
+    for a in sys.argv[1:]:
+        if a.startswith("--screenshot="):
+            with open(a[len("--screenshot="):], "wb") as f:
+                f.write(b"\\x89PNG\\r\\n\\x1a\\nfake")
+"""
+
+
+class ScreenshotTest(unittest.TestCase):
+    url = "http://127.0.0.1:9"  # never contacted: screenshot talks only to the (fake) browser
+    run_cli = CliTest.run_cli
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.browser = os.path.join(self.tmp.name, "fake-chrome")
+        with open(self.browser, "w") as f:
+            f.write(FAKE_BROWSER)
+        os.chmod(self.browser, 0o755)
+        self.log = os.path.join(self.tmp.name, "argv.log")
+
+    def shot(self, *args, write=True, chrome=None):
+        return self.run_cli("screenshot", *args, env={
+            "FACTORY_CHROME": chrome or self.browser, "FAKE_ARGV_LOG": self.log,
+            "FAKE_WRITE": "1" if write else "0"})
+
+    def calls(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as f:
+            return [json.loads(line) for line in f]
+
+    def test_default_widths_write_two_pngs_into_out_dir(self):
+        code, out, err = self.shot("http://localhost:5173/?mock")
+        self.assertEqual(code, 0, err)
+        shots = os.path.join(self.tmp.name, "out", "screenshots")
+        self.assertEqual(out.split(), [os.path.join(shots, "shot-1280.png"), os.path.join(shots, "shot-390.png")])
+        for p in out.split():
+            self.assertTrue(os.path.getsize(p) > 0)
+        calls = self.calls()
+        self.assertEqual(len(calls), 2)
+        self.assertIn("--headless", calls[0])
+        self.assertIn("--window-size=1280,900", calls[0])
+        self.assertIn("--window-size=390,844", calls[1])
+        self.assertIn("--blink-settings=preferredColorScheme=1", calls[0])
+        self.assertEqual(calls[0][-1], "http://localhost:5173/?mock")
+
+    def test_widths_name_out_height_and_dark(self):
+        out_dir = os.path.join(self.tmp.name, "pics")
+        code, out, err = self.shot("http://127.0.0.1:8080/board", "--widths", "800", "--name=board",
+                                   "--out", out_dir, "--height", "600", "--dark")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.split(), [os.path.join(out_dir, "board-800-dark.png")])
+        call = self.calls()[0]
+        self.assertIn("--window-size=800,600", call)
+        self.assertIn("--blink-settings=preferredColorScheme=0", call)
+
+    def test_out_defaults_to_cwd_without_out_dir(self):
+        code, out, err = self.run_cli("screenshot", "http://[::1]:3000/", "--widths", "390", env={
+            "FACTORY_CHROME": self.browser, "FAKE_ARGV_LOG": self.log, "FACTORY_OUT_DIR": None})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), os.path.join(os.path.realpath(self.tmp.name), "screenshots", "shot-390.png"))
+
+    def test_only_loopback_urls(self):
+        for url in ("https://example.com/", "file:///etc/passwd", "http://10.0.0.5:3000/", "localhost:3000"):
+            code, _, err = self.shot(url)
+            self.assertEqual(code, 2, url)
+            self.assertIn("only captures the worktree's own server", err)
+        self.assertEqual(self.calls(), [])
+
+    def test_bad_arguments(self):
+        for args in ((), ("http://localhost/", "--widths", "abc"), ("http://localhost/", "--bogus"),
+                     ("http://localhost/", "--name", "../x"), ("http://localhost/", "http://localhost/2")):
+            code, _, _ = self.shot(*args)
+            self.assertEqual(code, 2, args)
+        self.assertEqual(self.calls(), [])
+
+    def test_no_file_written_exits_1(self):
+        code, out, err = self.shot("http://localhost:5173/", write=False)
+        self.assertEqual(code, 1)
+        self.assertIn("width 1280", err)
+        self.assertEqual(out, "")
+
+    def test_missing_browser_exits_69(self):
+        code, _, err = self.shot("http://localhost:5173/", chrome=os.path.join(self.tmp.name, "nope"))
+        self.assertEqual(code, 69)
+        self.assertIn("no headless browser found", err)
+        self.assertIn("nope", err)
+
+    def test_warns_when_not_headless_shell(self):
+        _, _, err = self.shot("http://localhost:5173/", "--widths", "390")
+        self.assertIn("not chrome-headless-shell", err)
+        shell_dir = os.path.join(self.tmp.name, "pw")
+        os.mkdir(shell_dir)
+        shell = os.path.join(shell_dir, "chrome-headless-shell")
+        os.link(self.browser, shell)
+        code, _, err = self.shot("http://localhost:5173/", "--widths", "390", chrome=shell)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("warning", err)
+
+    def test_help_lists_screenshot(self):
+        code, out, _ = self.run_cli("--help")
+        self.assertEqual(code, 0)
+        self.assertIn("factory screenshot URL", out)
+
+
 if __name__ == "__main__":
     unittest.main()
