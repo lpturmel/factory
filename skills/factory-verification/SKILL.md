@@ -52,6 +52,21 @@ to look for.
 - Don't fix anything. You verify; the build step fixes. You may run read-only
   commands and the project's checks.
 
+### Run it, don't just read it
+
+If a claim can be run in a few minutes, the evidence is the run.
+- **Screen**: start the app from this worktree with mock or seed data (the
+  factory UI has `?mock`), run `factory screenshot URL --name NAME` (add
+  `--dark` for a dark theme) per changed screen and state (empty, error,
+  long text), read each image against any linked design, and name the
+  files. A screen claim ticked without a screenshot says why.
+- **Endpoint**: send real requests (success, validation error, auth failure
+  where auth applies) against scratch data, never the human's real state
+  (e.g. a scratchpad `FACTORY_HOME`); quote status and body.
+  **CLI**: run it.
+- Use a free port, confirm the server is this worktree's, stop it when done,
+  and build only into your scratchpad: other lanes share the worktree.
+
 ## Output
 
 Write your output file (see factory-step) with these sections:

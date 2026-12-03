@@ -6,15 +6,21 @@
   factory check                           run the project's checks (.factory/checks.md) here; exit with their code
                                           (one at a time per worktree: parallel review lanes wait their turn)
   factory out FILE                        print where to write a step output file
+  factory screenshot URL [--out DIR] [--widths 1280,390] [--height N] [--name NAME] [--dark]
+                                          headless PNGs of a local page (localhost only), one per width
 
 Environment (set by the factory for every run): FACTORY_URL, FACTORY_RUN_TOKEN, FACTORY_RUN_ID,
 FACTORY_PROJECT_ROOT, FACTORY_OUT_DIR. Secret values are never printed.
 """
+import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.parse
 import urllib.error
 import urllib.request
 
@@ -201,6 +207,130 @@ def cmd_out(args):
     print(os.path.abspath(os.path.join(out_dir, rel)))
     return EX_OK
 
+SHOT_USAGE = "usage: factory screenshot URL [--out DIR] [--widths 1280,390] [--height N] [--name NAME] [--dark]"
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def playwright_build(path):
+    m = re.search(r"chromium_headless_shell-(\d+)", path)
+    return int(m.group(1)) if m else 0
+
+
+def browser_candidates():
+    env = os.environ.get("FACTORY_CHROME", "").strip()
+    if env:
+        return [env]
+    # Playwright's headless shell first: full Chrome's headless mode lays pages out at least 500px wide
+    # and shorter than asked, then crops, so its phone-width shots show overflow that isn't there.
+    found = []
+    for cache in ("~/Library/Caches/ms-playwright", "~/.cache/ms-playwright"):
+        pattern = os.path.join(os.path.expanduser(cache),
+                               "chromium_headless_shell-*", "chrome-headless-shell-*", "chrome-headless-shell")
+        found += sorted(glob.glob(pattern), key=playwright_build, reverse=True)  # newest first
+    found.append("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    for name in ("google-chrome", "chromium", "chromium-browser"):
+        hit = shutil.which(name)  # never a bare name: that would resolve against the cwd
+        if hit:
+            found.append(hit)
+    return found
+
+
+def find_browser():
+    tried = browser_candidates()
+    for path in tried:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    if not os.environ.get("FACTORY_CHROME", "").strip():
+        tried = tried + ["google-chrome, chromium or chromium-browser on PATH"]
+    raise CliError("no headless browser found. Looked at: %s. Set FACTORY_CHROME (an operator setting, never "
+                   "taken from task text) to one." % ", ".join(tried),
+                   EX_UNAVAILABLE)
+
+
+def cmd_screenshot(args):
+    url, out, widths, height, name, dark = None, None, [1280, 390], None, "shot", False
+    opts = {"--out", "--widths", "--height", "--name"}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--dark":
+            dark = True
+            i += 1
+            continue
+        key, val = a, None
+        if "=" in a and a.split("=", 1)[0] in opts:
+            key, val = a.split("=", 1)
+        elif a in opts:
+            if i + 1 >= len(args):
+                raise CliError("%s needs a value. %s" % (a, SHOT_USAGE))
+            val = args[i + 1]
+            i += 1
+        elif a.startswith("-"):
+            raise CliError("unknown option %s. %s" % (a, SHOT_USAGE))
+        elif url is None:
+            url = a
+            i += 1
+            continue
+        else:
+            raise CliError("one URL per call. " + SHOT_USAGE)
+        try:
+            if key == "--out":
+                out = val
+            elif key == "--name":
+                if not re.match(r"^[A-Za-z0-9._-]+$", val):
+                    raise CliError("--name takes letters, digits, '.', '_' or '-'.")
+                name = val
+            elif key == "--widths":
+                widths = [int(w) for w in val.split(",") if w.strip()]
+            elif key == "--height":
+                height = int(val)
+        except ValueError:
+            raise CliError("%s takes whole numbers. %s" % (key, SHOT_USAGE))
+        i += 1
+    if url is None:
+        raise CliError(SHOT_USAGE)
+    if not widths or any(w < 100 or w > 4000 for w in widths) or (height is not None and not 100 <= height <= 10000):
+        raise CliError("widths must be 100-4000 and the height 100-10000 pixels.")
+    parsed = urllib.parse.urlparse(url)
+    # Chrome (WHATWG) and urlparse disagree on '\\', whitespace and control characters, and userinfo
+    # hides the real host from a reader, so refuse them: the host checked must be the host Chrome opens.
+    odd = "\\" in url or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url) or "@" in parsed.netloc
+    if odd or parsed.scheme not in ("http", "https") or parsed.hostname not in LOOPBACK:
+        raise CliError("%s is not a local http(s) URL. factory screenshot only captures the worktree's own "
+                       "server (localhost, 127.0.0.1 or [::1])." % url)
+    if out is None:
+        base = os.environ.get("FACTORY_OUT_DIR", "").strip()
+        out = os.path.join(base, "screenshots") if base else "screenshots"
+    out = os.path.abspath(out)
+    os.makedirs(out, exist_ok=True)
+    browser = find_browser()
+    if os.path.basename(browser) != "chrome-headless-shell":
+        err("warning: %s is not chrome-headless-shell. Full Chrome lays pages out at least 500px wide and "
+            "crops, so shots narrower than that are not true phone layouts." % browser)
+    for w in widths:
+        h = height or (900 if w >= 600 else 844)
+        path = os.path.join(out, "%s-%d%s.png" % (name, w, "-dark" if dark else ""))
+        if os.path.exists(path):
+            os.remove(path)
+        profile = tempfile.mkdtemp(prefix="factory-shot-")
+        cmd = [browser, "--headless", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+               "--no-default-browser-check", "--user-data-dir=" + profile,
+               # pin the color scheme: headless Chrome follows the OS theme otherwise
+               "--blink-settings=preferredColorScheme=%d" % (0 if dark else 1),
+               "--window-size=%d,%d" % (w, h), "--virtual-time-budget=5000",
+               "--screenshot=" + path, url]
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            shutil.rmtree(profile, ignore_errors=True)
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            raise CliError("the browser wrote no screenshot at width %d (%s). Is the server up at %s?" % (w, browser, url),
+                           EX_NO)
+        print(path, flush=True)
+    return EX_OK
+
 
 def usage():
     print(__doc__.strip())
@@ -225,6 +355,11 @@ def main(argv):
         return cmd_check(rest)
     if cmd == "out":
         return cmd_out(rest)
+    if cmd == "screenshot":
+        if rest and rest[0] in ("-h", "--help"):
+            print(SHOT_USAGE)
+            return EX_OK
+        return cmd_screenshot(rest)
     raise CliError("unknown command `%s`. Run `factory --help`." % cmd)
 
 

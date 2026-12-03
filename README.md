@@ -102,5 +102,5 @@ State lives in `~/.factory` (override with `FACTORY_HOME`), all markdown.
 | `ui/src/` | The SolidJS app. `src/shared/model.ts` is the HTTP contract. |
 | `skills/` | Skills inlined into agent prompts (`factory-step`, `factory-verification`, `factory-secrets`). |
 | `templates/project/.factory/` | What onboarding writes into a project. |
-| `bin/factory` | The CLI agents call (`factory secret need`, `factory check`). |
+| `bin/factory` | The CLI agents call (`factory secret need`, `factory check`, `factory screenshot`). |
 | `scripts/check.sh` | Every check: CLI tests, server and UI tests, typecheck, build. |
