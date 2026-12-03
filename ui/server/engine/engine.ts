@@ -58,6 +58,9 @@ type Outcome =
   | { kind: "stop" };
 
 const TERMINAL: RunState[] = ["done", "failed", "cancelled"];
+/** The resume note for secrets a turn now has in its env. */
+const nowAvailable = (names: string[]) =>
+  `${names.map((n) => `\`${n}\``).join(", ")} ${names.length > 1 ? "are" : "is"} now available as environment variable${names.length > 1 ? "s" : ""} (${names.map((n) => "$" + n).join(", ")}).`;
 const applies = (step: Step, kind: "task" | "goal") => !step.when || step.when === "always" || step.when === kind;
 
 /** A step that reviews the run's work: it uses the verification skill or its role is reviewer. */
@@ -230,6 +233,31 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     for (const st of ctx.steps) for (const n of st.secrets ?? []) add(n, "step", `declared by step ${st.file}`);
     for (const n of ctx.task?.secrets ?? []) add(n, "task", "declared on the task");
     return out;
+  }
+
+  /**
+   * Secrets the run was granted that the turn's env lacked: the agent asked with `factory secret need`
+   * for a secret the project already had (or that was granted while the turn ran), so its request was
+   * granted on the spot and the CLI told the agent to stop. No open request is left for
+   * `onSecretsChanged` to wait on, so the caller resumes the turn right away; the new spawn's
+   * `runEnv` carries every granted request of the run. Only names usable now, so a secret revoked
+   * meanwhile cannot resume the turn over and over.
+   */
+  async function grantedSinceSpawn(d: RunDoc, env: Record<string, string>): Promise<string[]> {
+    const granted = (await s.secrets.requests("granted").catch(() => [])).filter((r) => r.run === d.id && !(r.name in env));
+    const names = [...new Set(granted.map((r) => r.name))];
+    const usable = await Promise.all(names.map(async (n) => (await s.secrets.status(n, d.project).catch(() => "missing")) === "granted"));
+    return names.filter((_, i) => usable[i]);
+  }
+
+  /** Records `names` as mid-run secrets of `step` and sets the run to resume it (`session`, or its lanes) with them. */
+  async function resumeWithSecrets(d: RunDoc, step: string, session: string | null, names: string[]): Promise<void> {
+    const msg = resumeMessage("secrets", nowAvailable(names));
+    await update(d.id, (x) => {
+      x.pending = { step, session, message: msg };
+      for (const n of names) if (!x.secrets.some((y) => y.name === n)) x.secrets.push({ name: n, scope: step, when: "mid-run" });
+    }, `${step} resumed with secrets already granted: ${names.join(", ")}`);
+    await event(d, "secret", step, `secrets already granted, resuming: ${names.join(", ")}`, { names });
   }
 
   async function runEnv(d: RunDoc, ctx: Ctx, extra: Record<string, string> = {}): Promise<Record<string, string>> {
@@ -755,6 +783,13 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       return { kind: "stop" };
     }
 
+    // The agent asked for a secret that was already granted and stopped: resume it now with the secret.
+    const late = await grantedSinceSpawn(d, env);
+    if (late.length) {
+      await resumeWithSecrets(d, step.file, res.session, late);
+      return { kind: "retry" };
+    }
+
     const attempts = now.attempts[key] ?? 1;
     const giveUpOrRetry = async (why: string): Promise<Outcome> => {
       if (attempts < MAX_ATTEMPTS) {
@@ -985,7 +1020,14 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         return { kind: "stop" };
       }
 
-      const broken = results.map((r, k) => ({ r, lane: todo[k].lane })).filter((x) => x.r.kind !== "ok");
+      // A lane asked for a secret that was already granted and stopped: resume the unfinished lanes now.
+      const late = await grantedSinceSpawn(d, env);
+      if (late.length) {
+        await resumeWithSecrets(d, step.file, null, late);
+        return { kind: "retry" };
+      }
+
+      const broken =results.map((r, k) => ({ r, lane: todo[k].lane })).filter((x) => x.r.kind !== "ok");
       const hard = broken.find((x) => x.r.kind === "error");
       if (hard) { await needsYou(d, (hard.r as { why: string }).why); return { kind: "stop" }; }
       if (broken.length) {
@@ -1569,7 +1611,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         }
         const ok = names.filter((n) => !notReady.includes(n));
         const parts: string[] = [];
-        if (ok.length) parts.push(`${ok.map((n) => `\`${n}\``).join(", ")} ${ok.length > 1 ? "are" : "is"} now available as environment variable${ok.length > 1 ? "s" : ""} (${ok.map((n) => "$" + n).join(", ")}).`);
+        if (ok.length) parts.push(nowAvailable(ok));
         if (notReady.length) parts.push(`${notReady.map((n) => `\`${n}\``).join(", ")} ${notReady.length > 1 ? "were" : "was"} not granted. Finish without ${notReady.length > 1 ? "them" : "it"} if you can, and say in your output what could not be done.`);
         const msg = resumeMessage("secrets", parts.join(" "));
         await wake(d.id, (x) => {

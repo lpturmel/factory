@@ -68,6 +68,8 @@ export interface Rig {
   observed: { harness: string; windows: HarnessUsage["windows"] }[];
   plan(p: Partial<FakePlan> & { steps?: Record<string, FakeAction[]> }): void;
   calls(): { step: string; call: number; resume: string | null; readOnly: boolean; session: string; prompt: string; cwd: string; iteration: string | null; env: Record<string, string>; secretEnv: string | null }[];
+  /** Stores a secret granted to `projects`, as the Secrets page does, with no request. */
+  grant(name: string, value: string, projects?: string[]): void;
   addTask(slug: string, t?: Partial<Task>): Task;
   waitFor(id: string, pred: (state: string) => boolean, ms?: number): Promise<string>;
   cleanup(): void;
@@ -148,18 +150,22 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
     setRun: async () => {},
   };
 
-  /** The fake agent files requests as files; turn them into open requests here. */
+  const status = (name: string, p: string) => !secretValues.has(name) ? "missing" as const : (grants.get(name) ?? []).some((g) => g === "*" || g === p) ? "granted" as const : "ungranted" as const;
+  /**
+   * The fake agent files requests as files; turn them into requests here. Like the real
+   * `SecretService.request`, a secret the project already has is granted on the spot.
+   */
   const ingest = () => {
     const d = join(root, "plan", "secret-requests");
     if (!existsSync(d)) return;
     for (const f of readdirSync(d)) {
       const r = JSON.parse(readFileSync(join(d, f), "utf8")) as { name: string; run: string };
       rmSync(join(d, f));
-      if (requests.some((x) => x.name === r.name && x.run === r.run && x.state === "open")) continue;
-      requests.push({ id: `req-${requests.length + 1}`, name: r.name, project: "demo", run: r.run, task: null, harness: "claude-code", why: "fake", state: "open", exists: secretValues.has(r.name), created_at: "", resolved_at: null });
+      const usable = status(r.name, "demo") === "granted";
+      if (requests.some((x) => x.name === r.name && x.run === r.run && (x.state === "open" || (usable && x.state === "granted")))) continue;
+      requests.push({ id: `req-${requests.length + 1}`, name: r.name, project: "demo", run: r.run, task: null, harness: "claude-code", why: "fake", state: usable ? "granted" : "open", exists: secretValues.has(r.name), created_at: "", resolved_at: null });
     }
   };
-  const status = (name: string, p: string) => !secretValues.has(name) ? "missing" as const : (grants.get(name) ?? []).some((g) => g === "*" || g === p) ? "granted" as const : "ungranted" as const;
   const secrets: SecretService = {
     list: async () => [], upsert: async () => { throw new Error("n/a"); }, remove: async () => {},
     requests: async (state) => { ingest(); return requests.filter((r) => !state || r.state === state); },
@@ -203,6 +209,7 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
   const rig: Rig = {
     root, home, repo, planPath, s, engine, settings, tasks, moves, secretValues, requests, observed,
     plan(p) { writeFileSync(planPath, JSON.stringify({ steps: {}, ...p })); },
+    grant(name, value, projects = ["demo"]) { secretValues.set(name, value); grants.set(name, projects); },
     calls() {
       const f = join(root, "plan", "calls.jsonl");
       return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
