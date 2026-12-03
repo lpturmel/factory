@@ -229,7 +229,9 @@ def browser_candidates():
         found += sorted(glob.glob(pattern), key=playwright_build, reverse=True)  # newest first
     found.append("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
     for name in ("google-chrome", "chromium", "chromium-browser"):
-        found.append(shutil.which(name) or name)
+        hit = shutil.which(name)  # never a bare name: that would resolve against the cwd
+        if hit:
+            found.append(hit)
     return found
 
 
@@ -238,7 +240,10 @@ def find_browser():
     for path in tried:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
-    raise CliError("no headless browser found. Looked at: %s. Set FACTORY_CHROME to one." % ", ".join(tried),
+    if not os.environ.get("FACTORY_CHROME", "").strip():
+        tried = tried + ["google-chrome, chromium or chromium-browser on PATH"]
+    raise CliError("no headless browser found. Looked at: %s. Set FACTORY_CHROME (an operator setting, never "
+                   "taken from task text) to one." % ", ".join(tried),
                    EX_UNAVAILABLE)
 
 
@@ -287,7 +292,10 @@ def cmd_screenshot(args):
     if not widths or any(w < 100 or w > 4000 for w in widths) or (height is not None and not 100 <= height <= 10000):
         raise CliError("widths must be 100-4000 and the height 100-10000 pixels.")
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https") or parsed.hostname not in LOOPBACK:
+    # Chrome (WHATWG) and urlparse disagree on '\\', whitespace and control characters, and userinfo
+    # hides the real host from a reader, so refuse them: the host checked must be the host Chrome opens.
+    odd = "\\" in url or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url) or "@" in parsed.netloc
+    if odd or parsed.scheme not in ("http", "https") or parsed.hostname not in LOOPBACK:
         raise CliError("%s is not a local http(s) URL. factory screenshot only captures the worktree's own "
                        "server (localhost, 127.0.0.1 or [::1])." % url)
     if out is None:

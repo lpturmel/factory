@@ -285,11 +285,19 @@ class ScreenshotTest(unittest.TestCase):
         self.assertEqual(out.strip(), os.path.join(os.path.realpath(self.tmp.name), "screenshots", "shot-390.png"))
 
     def test_only_loopback_urls(self):
-        for url in ("https://example.com/", "file:///etc/passwd", "http://10.0.0.5:3000/", "localhost:3000"):
+        for url in ("https://example.com/", "file:///etc/passwd", "http://10.0.0.5:3000/", "localhost:3000",
+                    # parser mismatches: Chrome reads '\\' as '/', so it would open evil.example
+                    "http://evil.example\\@localhost/", "http://127.1:9\\@localhost:5173/",
+                    "http://u@localhost/", "http://localhost:5173/ x", "http://local\thost/"):
             code, _, err = self.shot(url)
             self.assertEqual(code, 2, url)
             self.assertIn("only captures the worktree's own server", err)
         self.assertEqual(self.calls(), [])
+
+    def test_at_sign_outside_the_host_is_fine(self):
+        code, _, err = self.shot("http://localhost:5173/u/a@b?to=x@y#c@d", "--widths", "390")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.calls()[0][-1], "http://localhost:5173/u/a@b?to=x@y#c@d")
 
     def test_bad_arguments(self):
         for args in ((), ("http://localhost/", "--widths", "abc"), ("http://localhost/", "--bogus"),
