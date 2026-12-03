@@ -140,7 +140,38 @@ const codeLane = (ok: boolean, wait = 0) => ({
   extra: `${CHECKS([["Correctness: no blocking findings", ok], ["Tests cover the change", true]])}\n\n## Notes for the builder\n\n${ok ? "- nit: naming" : "- src/a.ts:3 — off by one → use <="}`,
 });
 
+const SHOT = (name: string) => `mkdir -p "$FACTORY_SCREENSHOT_DIR" && printf '\\211PNG\\r\\n\\032\\n%s' "$FACTORY_REVIEW_LANE" > "$FACTORY_SCREENSHOT_DIR/${name}"`;
+
 describe("engine: review lanes", () => {
+  it("keeps each lane's screenshots apart, per iteration, as run evidence", async () => {
+    rig = makeRig({ steps: REVIEW_STEPS, verifyText: VERIFY });
+    rig.addTask("lane-shots");
+    rig.plan({ steps: {
+      "01-build.md": [BUILD, { write: "## Summary\n\n- fixed\n", commit: "fix.txt" }],
+      "02-review.md#gates": [{ ...GATES_OK, sh: SHOT("home-1280.png") }],
+      "02-review.md#code": [{ ...codeLane(false), sh: SHOT("home-1280.png") }, { ...codeLane(true), sh: SHOT("home-390.png") }],
+      "02-review.md#security": [SEC_OK],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "lane-shots" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+
+    const dirs = rig.calls().filter((c) => c.step.startsWith("02-review.md#")).map((c) => `${c.step} ${c.env.FACTORY_SCREENSHOT_DIR.replace(/^.*\/\.factory\/run\//, "")}`);
+    expect(dirs.sort()).toEqual([
+      "02-review.md#code screenshots/review-1-code", "02-review.md#code screenshots/review-2-code",
+      "02-review.md#gates screenshots/review-1-gates", "02-review.md#gates screenshots/review-2-gates",
+      "02-review.md#security screenshots/review-1-security", "02-review.md#security screenshots/review-2-security",
+    ]);
+    const d = (await rig.engine.get(run.id))!;
+    // The same file name from two lanes, and from two iterations, stays apart; a lane that saved none keeps none.
+    expect(d.screenshots.map((x) => `${x.output}/${x.name}`)).toEqual([
+      "review-1-code.md/home-1280.png", "review-1-gates.md/home-1280.png",
+      "review-2-code.md/home-390.png", "review-2-gates.md/home-1280.png",
+    ]);
+    const code = await rig.engine.readScreenshot(run.id, "review-1-code.md", "home-1280.png");
+    expect(code.type).toBe("image/png");
+    expect(new TextDecoder().decode(code.bytes.slice(8))).toBe("code");
+  }, 60_000);
+
   it("runs one fresh session per lane at once, merges them, and loops the builder on any failing lane", async () => {
     rig = makeRig({ steps: REVIEW_STEPS, verifyText: VERIFY });
     rig.addTask("lanes");

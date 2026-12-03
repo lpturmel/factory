@@ -52,4 +52,4 @@ None (first night).
 ### Proposals for you
 
 - [ ] `.factory/verify.md` (this repo): add a `## UI` lane with `paths: ["ui/src/**", "ui/index.html"]` that asks for `factory screenshot` evidence of each changed screen at 1280 and 390 with `?mock`. Why: 1 of 11 UI runs were reviewed with screenshots; escapes ddc4→36fe and 8c81→#54. First seen 2026-12-03, seen 1×.
-- [ ] Engine: copy `$FACTORY_OUT_DIR/screenshots/*.png` back to the run folder and link them on the run page and the PR, so screenshot evidence outlives the worktree. Why: a807's done-when screenshots, the only review screenshots in the window, are gone with its worktree. First seen 2026-12-03, seen 1×.
+- [x] Engine: copy `$FACTORY_OUT_DIR/screenshots/*.png` back to the run folder and link them on the run page and the PR, so screenshot evidence outlives the worktree. Why: a807's done-when screenshots, the only review screenshots in the window, are gone with its worktree. First seen 2026-12-03, seen 1×.

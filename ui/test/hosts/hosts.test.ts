@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeBus } from "../../server/core/bus.ts";
 import { handleApi, Router } from "../../server/core/http.ts";
 import { makePaths } from "../../server/core/paths.ts";
-import type { Harness, HarnessRegistry, Services } from "../../server/core/services.ts";
+import type { Harness, HarnessRegistry, HostConn, Services } from "../../server/core/services.ts";
 import { createHosts, localConn, register, remoteInvocation, remoteScript, shq, spawnProc, sshArgs, sshConn } from "../../server/hosts/index.ts";
 import { RUN_ENV, runProc } from "../../server/hosts/proc.ts";
 
@@ -62,7 +62,23 @@ describe("local connection", () => {
     expect(await c.exists(f)).toBe(false);
     expect(c.serverUrl(4317)).toBe("http://127.0.0.1:4317");
   });
+  it("reads bytes of regular files only, up to a limit", async () => {
+    await expectReadBytes(c, join(root, "bytes-local"));
+  });
 });
+
+/** readBytes: every byte value round-trips; missing, a directory, a symlink or a file over the limit is null. */
+async function expectReadBytes(c: HostConn, dir: string): Promise<void> {
+  mkdirSync(dir, { recursive: true });
+  const all = Uint8Array.from({ length: 256 }, (_, i) => i);
+  writeFileSync(join(dir, "all.bin"), all);
+  symlinkSync(join(dir, "all.bin"), join(dir, "link.bin"));
+  expect([...(await c.readBytes(join(dir, "all.bin"), 256))!]).toEqual([...all]);
+  expect(await c.readBytes(join(dir, "all.bin"), 255)).toBeNull();
+  expect(await c.readBytes(join(dir, "link.bin"), 1024)).toBeNull();
+  expect(await c.readBytes(join(dir, "missing.bin"), 1024)).toBeNull();
+  expect(await c.readBytes(dir, 1024)).toBeNull();
+}
 
 describe("ssh connection", () => {
   const bin = join(root, "fakebin");
@@ -171,6 +187,7 @@ describe("ssh connection", () => {
     expect(await c.listDir(join(root, "remote", "missing"))).toEqual([]);
     await c.remove(join(root, "remote"));
     expect(await c.exists(f)).toBe(false);
+    await expectReadBytes(c, join(root, "bytes-ssh"));
 
     const p = c.spawn(["echo", "hello"], { cwd: root });
     const lines: string[] = [];

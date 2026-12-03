@@ -59,7 +59,11 @@ If a claim can be run in a few minutes, the evidence is the run.
   factory UI has `?mock`), run `factory screenshot URL --name NAME` (add
   `--dark` for a dark theme) per changed screen and state (empty, error,
   long text), read each image against any linked design, and name the
-  files. A screen claim ticked without a screenshot says why.
+  files in the item's evidence. The images land in
+  `$FACTORY_SCREENSHOT_DIR`, which the factory keeps with the run and
+  shows under your lane on the run page; save any image you make another
+  way there too. Never capture a page that shows a secret: images aren't
+  redacted. A screen claim ticked without a screenshot says why.
 - **Endpoint**: send real requests (success, validation error, auth failure
   where auth applies) against scratch data, never the human's real state
   (e.g. a scratchpad `FACTORY_HOME`); quote status and body.

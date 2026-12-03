@@ -33,6 +33,8 @@ export interface HostConn {
   exec(argv: string[], opts?: ExecOptions): Promise<ExecResult>;
   spawn(argv: string[], opts?: ExecOptions): Proc;
   readFile(path: string): Promise<string | null>;          // null when missing
+  /** A regular file's bytes; null when missing, not a regular file (a symlink is never followed) or over `maxBytes`. */
+  readBytes(path: string, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null>;
   writeFile(path: string, text: string): Promise<void>;    // creates parent dirs
   exists(path: string): Promise<boolean>;
   listDir(path: string): Promise<string[]>;                // names; [] when missing
@@ -164,6 +166,8 @@ export interface EngineService {
   get(id: string): Promise<RunDetail | null>;
   events(id: string, after?: number): Promise<RunEvent[]>;
   readOutput(id: string, name: string): Promise<string>;
+  /** A screenshot a step or review lane kept as evidence (`output` is its output file, e.g. "review-2-ui.md"). */
+  readScreenshot(id: string, output: string, name: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string }>;
   pause(id: string): Promise<RunSummary>;
   resume(id: string): Promise<RunSummary>;
   cancel(id: string): Promise<RunSummary>;

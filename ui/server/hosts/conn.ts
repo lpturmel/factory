@@ -1,5 +1,5 @@
 // HostConn implementations: `local` (Bun.spawn + node fs) and `ssh` (everything over `ssh -o BatchMode=yes`).
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ExecOptions, ExecResult, HostConn, Proc } from "../core/services.ts";
 import type { Host } from "../../src/shared/model.ts";
@@ -16,6 +16,7 @@ export function localConn(host: Host): HostConn {
         throw e;
       }
     },
+    readBytes: (path, maxBytes) => readLocalBytes(path, maxBytes),
     async writeFile(path, text) {
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, text, "utf8");
@@ -25,6 +26,16 @@ export function localConn(host: Host): HostConn {
     async remove(path) { await rm(path, { recursive: true, force: true }); },
     serverUrl: (port) => `http://127.0.0.1:${port}`,
   };
+}
+
+/** A regular file's bytes, or null: missing, a symlink or anything else that isn't a regular file, or over `maxBytes`. */
+export async function readLocalBytes(path: string, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  try {
+    const st = await lstat(path);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    const b = await readFile(path);
+    return b.length > maxBytes ? null : new Uint8Array(b);
+  } catch { return null; }
 }
 
 /** Directories prepended to PATH on ssh hosts: the factory CLI plus where harness CLIs usually live. */
@@ -97,6 +108,13 @@ export function sshConn(host: Host, agentPort: () => number): HostConn {
       if (r.code === 3) return null;
       if (r.code !== 0) throw new Error(`ssh ${host.name}: cat ${path}: ${r.stderr.trim() || "exit " + r.code}`);
       return r.stdout.length ? r.stdout + "\n" : "";
+    },
+    async readBytes(path, maxBytes) {
+      // base64 keeps the bytes intact through a text pipe; -h: a symlink is never followed.
+      const r = await sh('test -f "$1" && ! test -h "$1" || exit 3; n=$(wc -c < "$1" | tr -d " ") || exit 3; [ "$n" -le "$2" ] || exit 4; base64 < "$1"', [path, String(maxBytes)]);
+      if (r.code !== 0) return null;
+      const b = Buffer.from(r.stdout.replace(/\s+/g, ""), "base64");
+      return b.length > maxBytes ? null : new Uint8Array(b);
     },
     async writeFile(path, text) {
       const r = await sh('mkdir -p "$(dirname "$1")" && cat > "$1"', [path], { stdin: text });

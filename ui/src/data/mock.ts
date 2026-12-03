@@ -93,6 +93,7 @@ interface MRun {
   iterations: RunDetail["iterations"];
   secrets: RunDetail["secrets"];
   outputs: Map<string, string>;
+  shots: RunDetail["screenshots"];
   log: string[];
   events: RunEvent[];
   cost: RunDetail["cost"];
@@ -241,7 +242,7 @@ export class MockBackend {
       pr: o.pr ? { number: o.pr, url: `https://github.com/${p.meta.repo}/pull/${o.pr}` } : null,
       started_at: at(o.started), updated_at: at(o.finished ?? Math.min(o.started, 1)), finished_at: o.finished != null ? at(o.finished) : null, note: o.note,
     };
-    const run: MRun = { sum, steps: [], checklist: [], iterations: [], secrets: [], outputs: new Map(), log: [], events: [], cost: { usd: null, tokens: null }, tick: 0 };
+    const run: MRun = { sum, steps: [], checklist: [], iterations: [], secrets: [], outputs: new Map(), shots: [], log: [], events: [], cost: { usd: null, tokens: null }, tick: 0 };
     t.runId = id;
     this.runs.set(id, run);
     this.layoutSteps(run);
@@ -307,6 +308,12 @@ export class MockBackend {
         { key: "done-when", title: "Done when", state: "failed", verdict: "FAIL", output: "review-2-done-when.md", passed: 0, total: 2, runner: null, note: null },
       ];
     }
+    const shot = (output: string, name: string, kb: number) => ({ output, name, size: kb * 1024, mtime: at(3) });
+    vault.shots = [
+      shot("review-2-done-when.md", "secrets-1280.png", 182), shot("review-2-done-when.md", "secrets-390.png", 96),
+      shot("review-2-done-when.md", "secrets-1280-dark.png", 175), shot("review-2-done-when.md", "grant-sheet-1280.png", 140),
+      shot("review-2-code.md", "audit-log-390.png", 88),
+    ];
     const L: [number, RunEventKind, string][] = [
       [41, "step", "iteration 2 verified: 6/10 · next: grant scopes, resume after grant, audit log"], [40, "status", "iteration 3 started from verify-2.md feedback"],
       [38, "tool", "edit server/secrets/store.ts  +84 −12"], [35, "tool", "edit server/secrets/grants.ts  +51"],
@@ -463,7 +470,7 @@ export class MockBackend {
   private runDetail(r: MRun): RunDetail {
     const files = [...r.outputs.entries()].map(([name, text]) => ({ name, size: text.length, mtime: r.sum.updated_at }));
     return structuredClone({
-      run: r.sum, steps: r.steps, checklist: r.checklist, iterations: r.iterations, secrets: r.secrets, files, log: r.log,
+      run: r.sum, steps: r.steps, checklist: r.checklist, iterations: r.iterations, secrets: r.secrets, files, screenshots: r.shots, log: r.log,
       branch: `factory/${r.sum.task}`, worktree: `${this.projects.get(r.sum.project)?.meta.displayPath}/.factory/worktrees/${r.sum.id}`, cost: r.cost,
     });
   }

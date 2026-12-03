@@ -7,10 +7,12 @@
                                           (one at a time per worktree: parallel review lanes wait their turn)
   factory out FILE                        print where to write a step output file
   factory screenshot URL [--out DIR] [--widths 1280,390] [--height N] [--name NAME] [--dark]
-                                          headless PNGs of a local page (localhost only), one per width
+                                          headless PNGs of a local page (localhost only), one per width, into
+                                          $FACTORY_SCREENSHOT_DIR: kept with the run and shown on its run page
 
 Environment (set by the factory for every run): FACTORY_URL, FACTORY_RUN_TOKEN, FACTORY_RUN_ID,
-FACTORY_PROJECT_ROOT, FACTORY_OUT_DIR. Secret values are never printed.
+FACTORY_PROJECT_ROOT, FACTORY_OUT_DIR, and FACTORY_SCREENSHOT_DIR for a step or lane that writes an output.
+Secret values are never printed.
 """
 import glob
 import json
@@ -299,6 +301,9 @@ def cmd_screenshot(args):
         raise CliError("%s is not a local http(s) URL. factory screenshot only captures the worktree's own "
                        "server (localhost, 127.0.0.1 or [::1])." % url)
     if out is None:
+        # The step's (or review lane's) own folder: the factory keeps what is there as run evidence.
+        out = os.environ.get("FACTORY_SCREENSHOT_DIR", "").strip()
+    if not out:
         base = os.environ.get("FACTORY_OUT_DIR", "").strip()
         out = os.path.join(base, "screenshots") if base else "screenshots"
     out = os.path.abspath(out)
