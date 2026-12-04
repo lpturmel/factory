@@ -625,7 +625,24 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const proc = ctx.conn.spawn(["sh", "-c", script], { cwd: d.worktree!, env, timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : SCRIPT_TIMEOUT });
     track(d.id, proc);
     const lines: string[] = [];
-    const keep = (l: string) => { lines.push(l); if (lines.length > 400) lines.shift(); };
+    const excerpts: { n: number; line: string }[] = [];
+    const SCRIPT_FAIL_RE = /\b(FAIL|FAILED)\b|panicked at|assertion|error(\[E\d+\]|:)|error TS\d+|^Diff in |shmget:|No space left on device|input\/output error|Cannot connect to the Docker daemon/i;
+    let totalLines = 0;
+    let contextLeft = 0;
+    const keep = (l: string) => {
+      totalLines++;
+      lines.push(l);
+      if (lines.length > 600) lines.shift();
+      if (excerpts.length < 120) {
+        if (SCRIPT_FAIL_RE.test(l)) {
+          excerpts.push({ n: totalLines, line: l });
+          contextLeft = 3;
+        } else if (contextLeft > 0) {
+          excerpts.push({ n: totalLines, line: l });
+          contextLeft--;
+        }
+      }
+    };
     proc.onStdoutLine(keep);
     proc.onStderrLine(keep);
     const code = await proc.exited;
@@ -634,14 +651,21 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const redact = forRun(d.id, await refreshRedactor(d.project));
     const allowed = step.verdict.length ? step.verdict.map((v) => v.toUpperCase()) : ["PASS", "FAIL"];
     const v = code === 0 ? allowed[0] : (allowed[1] ?? "FAIL");
-    const tail = redact(lines.slice(-200).join("\n"));
-    const text = `## Summary\n\n- ${step.file} exited ${code}\n\n## Verdict\n\nVerdict: ${v}\n\n## Output\n\n\`\`\`\n${tail.replace(/```/g, "ʼʼʼ")}\n\`\`\`\n`;
+    const tailSlice = lines.slice(-200);
+    const tailStart = totalLines - tailSlice.length + 1;
+    const earlierExcerpts = code !== 0 ? excerpts.filter((e) => e.n < tailStart).map((e) => e.line) : [];
+    const tail = redact(tailSlice.join("\n"));
+    const excerptBlock = earlierExcerpts.length
+      ? `## Failure excerpts\n\n\`\`\`\n${redact(earlierExcerpts.join("\n")).replace(/```/g, "ʼʼʼ")}\n\`\`\`\n\n`
+      : "";
+    const text = `## Summary\n\n- ${step.file} exited ${code}\n\n## Verdict\n\nVerdict: ${v}\n\n${excerptBlock}## Output\n\n\`\`\`\n${tail.replace(/```/g, "ʼʼʼ")}\n\`\`\`\n`;
     await ctx.conn.writeFile(`${d.worktree}/.factory/run/${writes}`, text);
     await writeFile(join(await runDir(d.id), writes), text, "utf8");
     await event(d, "tool-result", step.file, `exit ${code}: ${tail.slice(-1500)}`);
     const sv: Step = step.verdict.length ? step : { ...step, verdict: allowed };
     if (code !== 0) {
-      const held = await hostTrouble(d, ctx, step, redact(lines.join("\n")), ran);
+      const troubleText = redact([...earlierExcerpts, ...lines].join("\n"));
+      const held = await hostTrouble(d, ctx, step, troubleText, ran);
       if (held === "retry") return { kind: "retry" };
       if (held) {
         await recordVerdict(d, sv, v, writes, ran);
@@ -1795,6 +1819,27 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         }, "interrupted by an app restart");
       }
       await schedule();
+    },
+
+    async shutdown() {
+      const ids = new Set<string>([...procs.keys(), ...driving.keys()]);
+      for (const d of await allDocs()) {
+        if (d.state === "running") ids.add(d.id);
+      }
+      await Promise.all([...ids].map(async (id) => {
+        try {
+          const r = await store.read(id);
+          if (r && r.doc.state === "running") {
+            await update(id, (x) => {
+              x.state = "paused";
+              x.note = "interrupted by an app restart; resume to continue";
+              if (x.active && x.active.step !== "preflight") x.pending = { step: x.active.step, session: x.active.session, message: null };
+              x.active = null;
+            }, "interrupted by an app restart");
+          }
+        } catch { /* best effort during shutdown */ }
+        await stopProc(id, "pause").catch(() => {});
+      }));
     },
 
     async checklist(id) {

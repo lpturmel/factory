@@ -152,4 +152,21 @@ export async function startServer(opts: { home?: string; port?: number; agentPor
   return { server, agentServer, services: s };
 }
 
-if (import.meta.main) await startServer();
+if (import.meta.main) {
+  const { server, agentServer, services } = await startServer();
+  let shuttingDown = false;
+  const onSignal = (sig: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`factory: received ${sig}, stopping active runs...`);
+    services.inbox.stop();
+    services.usage.stop();
+    services.backlog.stop();
+    services.scheduler.stop();
+    server.stop(true);
+    agentServer.stop(true);
+    void services.engine.shutdown().finally(() => process.exit(0));
+  };
+  process.on("SIGTERM", () => onSignal("SIGTERM"));
+  process.on("SIGINT", () => onSignal("SIGINT"));
+}

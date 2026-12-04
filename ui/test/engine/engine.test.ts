@@ -711,6 +711,39 @@ describe("engine: control", () => {
     const md = readFileSync(join(rig.home, "runs", "demo", run.id, "run.md"), "utf8");
     expect(md).toContain("pending:");
   }, 30_000);
+
+  it("shutdown() pauses running runs and kills their spawned process groups", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("shutdown");
+    rig.plan({ steps: { "01-build.md": [{ sleepMs: 20_000 }] } });
+    const run = await rig.engine.dispatch("demo", { task: "shutdown" });
+    while (rig.calls().length === 0) await Bun.sleep(20);
+    await rig.engine.shutdown();
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.run.state).toBe("paused");
+    expect(d.run.note).toContain("app restart");
+    await rig.engine.idle();
+  }, 30_000);
+
+  it("scriptStep preserves failure excerpts scrolled past the last 200 lines", async () => {
+    rig = makeRig({
+      steps: {
+        "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }),
+        "02-check.md": STEP(
+          { kind: "script", writes: "check-{iteration}.md", on_fail: "01-build.md" },
+          "```sh\necho 'FAIL [0.1s] backend test_that_broke'\necho 'panicked at src/foo.rs:12'\ni=0; while [ $i -lt 260 ]; do echo \"passing doctest line $i\"; i=$((i+1)); done\nexit 1\n```",
+        ),
+      },
+    });
+    rig.addTask("excerpts");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- one\n", commit: "one.txt" }, { write: "## Summary\n\n- two\n" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "excerpts" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const check1 = await rig.engine.readOutput(run.id, "check-1.md");
+    expect(check1).toContain("## Failure excerpts");
+    expect(check1).toContain("FAIL [0.1s] backend test_that_broke");
+    expect(check1).toContain("panicked at src/foo.rs:12");
+  }, 30_000);
 });
 
 describe("review prompt", () => {

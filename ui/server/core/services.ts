@@ -179,6 +179,8 @@ export interface EngineService {
   onSecretsChanged(): Promise<void>;
   /** Called once at startup: re-attach or mark interrupted runs. */
   start(): Promise<void>;
+  /** Called on graceful shutdown: pause active runs and stop all spawned process groups. */
+  shutdown(): Promise<void>;
   /** Latest verification checklist of a run (goal loops). */
   checklist(id: string): Promise<CheckItem[]>;
   /** Maps an agent run token to its run (for /api/agent/*). */
