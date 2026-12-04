@@ -101,6 +101,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   /** Run id → its harness or script processes in flight (several while review lanes run in parallel). */
   const procs = new Map<string, Set<Proc>>();
   const interrupts = new Map<string, "pause" | "cancel" | "message">();
+  let stopping = false;
   /** Runs whose secret wait a message is ending: closing their requests must not wake them a second time. */
   const answering = new Set<string>();
   const redactors = new Map<string, (t: string) => string>();
@@ -323,6 +324,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   }
 
   async function doSchedule(): Promise<void> {
+    if (stopping) return;
     const docs = await allDocs();
     const running = new Map<string, number>();
     for (const d of docs) {
@@ -332,6 +334,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     }
     const queued = docs.filter((d) => d.state === "queued").sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.id.localeCompare(b.id));
     for (const d of queued) {
+      if (stopping) return;
       const n = running.get(d.project) ?? 0;
       if (n >= MAX_ACTIVE) continue;
       running.set(d.project, n + 1);
@@ -341,7 +344,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   }
 
   function kick(id: string): void {
-    if (driving.has(id)) return;
+    if (stopping || driving.has(id)) return;
     const p = drive(id)
       .catch(async (e) => {
         console.error(`[engine] ${id}:`, e);
@@ -626,7 +629,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     track(d.id, proc);
     const lines: string[] = [];
     const excerpts: { n: number; line: string }[] = [];
-    const SCRIPT_FAIL_RE = /\b(FAIL|FAILED)\b|panicked at|assertion|error(\[E\d+\]|:)|error TS\d+|^Diff in |shmget:|No space left on device|input\/output error|Cannot connect to the Docker daemon/i;
+    const SCRIPT_FAIL_RE = /\b(FAIL|FAILED)\b|panicked at|assertion\b.*failed|\berror(\[E\d+\]|:)|error TS\d+|^Diff in |shmget:|No space left on device|input\/output error|Cannot connect to the Docker daemon/i;
     let totalLines = 0;
     let contextLeft = 0;
     const keep = (l: string) => {
@@ -634,7 +637,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       lines.push(l);
       if (lines.length > 600) lines.shift();
       if (excerpts.length < 120) {
-        if (SCRIPT_FAIL_RE.test(l)) {
+        if (!/\.\.\.\s+ok\s*$/.test(l) && SCRIPT_FAIL_RE.test(l)) {
           excerpts.push({ n: totalLines, line: l });
           contextLeft = 3;
         } else if (contextLeft > 0) {
@@ -1433,6 +1436,12 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     let set = procs.get(id);
     if (!set) procs.set(id, (set = new Set()));
     set.add(p);
+    if (stopping) {
+      interrupts.set(id, "pause");
+      p.kill("SIGTERM");
+      void stopProc(id, "pause");
+      return;
+    }
     void store.read(id).then((r) => {
       const st = r?.doc.state;
       if (st === "running" || !procs.get(id)?.has(p)) return;
@@ -1822,6 +1831,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     },
 
     async shutdown() {
+      stopping = true;
+      await schedChain.catch(() => {});
       const ids = new Set<string>([...procs.keys(), ...driving.keys()]);
       for (const d of await allDocs()) {
         if (d.state === "running") ids.add(d.id);
@@ -1840,6 +1851,11 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         } catch { /* best effort during shutdown */ }
         await stopProc(id, "pause").catch(() => {});
       }));
+      const live = [...driving.values()];
+      if (live.length) await Promise.race([Promise.allSettled(live), Bun.sleep(6_000)]);
+      if (procs.size) {
+        await Promise.all([...procs.keys()].map((id) => stopProc(id, "pause").catch(() => {})));
+      }
     },
 
     async checklist(id) {

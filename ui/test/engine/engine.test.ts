@@ -712,16 +712,20 @@ describe("engine: control", () => {
     expect(md).toContain("pending:");
   }, 30_000);
 
-  it("shutdown() pauses running runs and kills their spawned process groups", async () => {
+  it("shutdown() pauses running runs, stops process groups, and never promotes queued runs", async () => {
     rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
-    rig.addTask("shutdown");
-    rig.plan({ steps: { "01-build.md": [{ sleepMs: 20_000 }] } });
-    const run = await rig.engine.dispatch("demo", { task: "shutdown" });
-    while (rig.calls().length === 0) await Bun.sleep(20);
+    for (const t of ["s1", "s2", "s3"]) rig.addTask(t);
+    rig.plan({ steps: { "01-build.md": [{ sleepMs: 20_000 }, { sleepMs: 20_000 }, { write: "## Summary\n\n- should not start\n" }] } });
+    const r1 = await rig.engine.dispatch("demo", { task: "s1" });
+    const r2 = await rig.engine.dispatch("demo", { task: "s2" });
+    const r3 = await rig.engine.dispatch("demo", { task: "s3" });
+    while (rig.calls().length < 2) await Bun.sleep(20);
     await rig.engine.shutdown();
-    const d = (await rig.engine.get(run.id))!;
-    expect(d.run.state).toBe("paused");
-    expect(d.run.note).toContain("app restart");
+    expect((await rig.engine.get(r1.id))!.run.state).toBe("paused");
+    expect((await rig.engine.get(r2.id))!.run.state).toBe("paused");
+    expect((await rig.engine.get(r3.id))!.run.state).toBe("queued");
+    expect((await rig.engine.get(r1.id))!.run.note).toContain("app restart");
+    expect(rig.calls().length).toBe(2);
     await rig.engine.idle();
   }, 30_000);
 
