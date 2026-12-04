@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeRig, type Rig, sh, STEP } from "./helpers.ts";
 
@@ -14,6 +14,16 @@ afterEach(async () => {
 });
 
 const CHECKS = (items: [string, boolean][]) => `## Checks\n\n${items.map(([t, ok]) => `- [${ok ? "x" : " "}] ${t} — ${ok ? "seen it" : "not yet"}`).join("\n")}`;
+
+/** A check that fails like a broken Docker until `<rig root>/host-ok` exists (the project root is `<rig root>/repo`). */
+const HOST_CHECK = STEP({ kind: "script", writes: "check-{iteration}.md", on_fail: "01-build.md" },
+  "```sh\ntest -f \"$FACTORY_PROJECT_ROOT/../host-ok\" && echo fine || { echo 'docker: blob sha256:ce81 input/output error'; exit 1; }\n```");
+
+/** A repair rule in the local host's file, as its owner would write it. */
+const hostRepair = (r: Rig, run: string) => {
+  mkdirSync(r.s.paths.hosts, { recursive: true });
+  writeFileSync(join(r.s.paths.hosts, "local.md"), `---\nrepair:\n  - match: "input/output error"\n    run: ${JSON.stringify(run)}\n---\n`);
+};
 
 describe("engine: task runs", () => {
   it("runs every step in order, waits for approval, then merges locally", async () => {
@@ -185,10 +195,12 @@ describe("engine: task runs", () => {
     const calls = rig.calls();
     const builds = calls.filter((c) => c.step === "01-build.md");
     expect(builds.length).toBe(3);
-    // The third build resumed the second build's session with the human's words.
+    // The third build resumed the second build's session with the human's words, and was told which file to write.
     expect(builds[2].resume).toBe(builds[1].session);
     expect(builds[2].prompt).toContain("Use the other approach.");
-    expect(d.run.max_iterations).toBe(3);
+    expect(builds[2].prompt).toContain(`Write: ${builds[2].cwd}/.factory/run/build-2.md`);
+    // Room for three more loops back, not one.
+    expect(d.run.max_iterations).toBe(5);
   }, 30_000);
 
   it("retries a step that wrote nothing once, then needs you", async () => {
@@ -240,6 +252,73 @@ describe("engine: task runs", () => {
     expect(await rig.engine.readOutput(run.id, "check-1.md")).toContain("Verdict: FAIL");
     expect(await rig.engine.readOutput(run.id, "check-2.md")).toContain("Verdict: PASS");
     expect(await rig.engine.readOutput(run.id, "check-2.md")).toContain("found");
+  }, 30_000);
+
+  it("a failing check on code the builder did not change stops at the check, and resume runs it again", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }), "02-check.md": HOST_CHECK } });
+    rig.addTask("hostdown");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- built\n", commit: "a.txt" }, { write: "## Summary\n\n- the host is broken; nothing to change\n" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "hostdown" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    let d = (await rig.engine.get(run.id))!;
+    expect(d.run.note).toContain("02-check.md failed again on unchanged code (01-build.md changed nothing since its last failure)");
+    expect(d.run.note).toContain("input/output error");
+    expect([d.run.step, d.run.iteration]).toEqual(["02-check.md", 2]);
+    expect(rig.calls().filter((c) => c.step === "01-build.md").length).toBe(2);
+
+    writeFileSync(join(rig.root, "host-ok"), "");
+    await rig.engine.resume(run.id);
+    await rig.waitFor(run.id, (s) => s === "done");
+    d = (await rig.engine.get(run.id))!;
+    expect(rig.calls().filter((c) => c.step === "01-build.md").length).toBe(2);
+    expect(d.run.iteration).toBe(2);
+    expect(await rig.engine.readOutput(run.id, "check-2.md")).toContain("Verdict: PASS");
+  }, 30_000);
+
+  it("a commit and its revert are unchanged code too", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }), "02-check.md": HOST_CHECK } });
+    rig.addTask("revert");
+    rig.plan({ steps: { "01-build.md": [
+      { write: "## Summary\n\n- built\n", commit: "a.txt" },
+      { write: "## Summary\n\n- tried and backed out\n", commit: "b.txt", sh: "git rm -q b.txt && git commit -qm 'revert b'" },
+    ] } });
+    const run = await rig.engine.dispatch("demo", { task: "revert" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.run.note).toContain("failed again on unchanged code");
+    expect(d.run.step).toBe("02-check.md");
+  }, 30_000);
+
+  it("a host repair rule fixes the host and runs the check again without spending an iteration", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }), "02-check.md": HOST_CHECK } });
+    hostRepair(rig, `touch '${join(rig.root, "host-ok")}'`);
+    rig.addTask("repair");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- built\n", commit: "a.txt" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "repair" });
+    await rig.waitFor(run.id, (s) => s === "done");
+    const d = (await rig.engine.get(run.id))!;
+    expect(rig.calls().filter((c) => c.step === "01-build.md").length).toBe(1);
+    expect(d.run.iteration).toBe(1);
+    expect(await rig.engine.readOutput(run.id, "check-1.md")).toContain("Verdict: PASS");
+    const ev = await rig.engine.events(run.id);
+    expect(ev.some((e) => e.text.includes("running repair 1") && e.text.includes("input/output error"))).toBe(true);
+    expect(ev.filter((e) => e.kind === "verdict").map((e) => e.text)).toEqual(["02-check.md: PASS"]);
+  }, 30_000);
+
+  it("a host error the repair does not fix stops at the check instead of looping to the builder", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }), "02-check.md": HOST_CHECK } });
+    hostRepair(rig, "true");
+    rig.addTask("stillbroken");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- built\n", commit: "a.txt" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "stillbroken" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.run.note).toContain("02-check.md failed with a host error that `true` did not fix");
+    expect([d.run.step, d.run.iteration]).toEqual(["02-check.md", 1]);
+    expect(rig.calls().filter((c) => c.step === "01-build.md").length).toBe(1);
+    // The API cannot set or clear repairs: only the host file does.
+    await rig.s.hosts.upsert({ name: "local", kind: "local", label: "Mac", repair: [{ match: ".", run: "echo api" }] });
+    expect((await rig.s.hosts.get("local"))!.repair).toEqual([{ match: "input/output error", run: "true", max: 1 }]);
   }, 30_000);
 
   it("reject on a human step without on_fail cancels the run and keeps the branch", async () => {
@@ -450,10 +529,59 @@ describe("engine: secrets", () => {
     expect((await rig.engine.get(run.id))!.secrets).toEqual([]);
   }, 30_000);
 
+  it("mid-run: a message answers a secret wait: the request closes and the same session resumes with it", async () => {
+    rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.grant("STAGING_SESSION", "sess_staging_123456");   // the project has another way in
+    rig.addTask("answered");
+    rig.plan({ steps: { "01-build.md": [
+      { needSecret: "STAGING_PASSWORD" },
+      { needSecret: "STAGING_SESSION" },   // told to use another secret, it asks for that one
+      { needSecret: "STAGING_SESSION", write: "## Summary\n\n- signed in with the session\n", echoEnv: "STAGING_SESSION" },
+    ] } });
+    const run = await rig.engine.dispatch("demo", { task: "answered" });
+    await rig.waitFor(run.id, (s) => s === "waiting-secrets");
+    const sent = await rig.engine.message(run.id, "Use STAGING_SESSION instead of the password.");
+    expect(sent.state === "queued" || sent.state === "running").toBe(true);
+    await rig.waitFor(run.id, (s) => s === "done");
+    const calls = rig.calls();
+    expect(calls.length).toBe(3);
+    expect(calls[1].resume).toBe(calls[0].session);
+    expect(calls[1].prompt).toContain("This run was waiting for `STAGING_PASSWORD`. It was not granted");
+    expect(calls[1].prompt).toContain("Use STAGING_SESSION instead of the password.");
+    expect(calls[1].prompt).not.toContain("Finish without");   // closing the request did not wake the run a second time
+    expect(calls[2].resume).toBe(calls[0].session);
+    expect(calls[2].secretEnv).toBe("sess_staging_123456");
+    expect(rig.requests.map((r) => [r.name, r.state])).toEqual([["STAGING_PASSWORD", "denied"], ["STAGING_SESSION", "granted"]]);
+    const evs = await rig.engine.events(run.id);
+    expect(evs.some((e) => e.kind === "secret" && e.text.includes("no longer waiting for STAGING_PASSWORD"))).toBe(true);
+    expect(JSON.stringify(evs)).not.toContain("sess_staging_123456");
+  }, 30_000);
+
+  it("a message to a run waiting for a preflight secret starts it without the secret; the first agent step gets the message", async () => {
+    rig = makeRig({ settings: { secrets: ["NOPE_KEY"] }, steps: {
+      "00-seed.md": STEP({ kind: "script", writes: "seed.md" }, "```sh\necho seeded\n```"),
+      "01-build.md": STEP({ kind: "agent", writes: "build.md" }),
+    } });
+    rig.addTask("pre-answer");
+    rig.plan({ steps: { "01-build.md": [{ write: "## Summary\n\n- built without the key\n" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "pre-answer" });
+    await rig.waitFor(run.id, (s) => s === "waiting-secrets");
+    await rig.engine.message(run.id, "NOPE_KEY is only for deploys; build without it.");
+    await rig.waitFor(run.id, (s) => s === "done");
+    const calls = rig.calls();
+    expect(calls.map((c) => c.step)).toEqual(["01-build.md"]);
+    expect(calls[0].resume).toBeNull();
+    expect(calls[0].prompt).toContain("This run was waiting for `NOPE_KEY`. It was not granted");
+    expect(calls[0].prompt).toContain("NOPE_KEY is only for deploys; build without it.");
+    expect(rig.requests.map((r) => [r.name, r.state])).toEqual([["NOPE_KEY", "denied"]]);
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.steps.find((x) => x.file === "00-seed.md")?.state).toBe("done");   // the steps before the message's step still ran
+  }, 30_000);
+
   it("preflight with an agent adds the secrets it names", async () => {
     rig = makeRig({ settings: { preflight: "agent", secrets: ["DECLARED"] }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md", secrets: ["STEP_KEY"] }) } });
     rig.addTask("pf", { secrets: ["TASK_KEY"] });
-    rig.plan({ preflight: [{ answer: "Secret: OPENAI_API_KEY — calls the model\nSecret: DECLARED — dup" }] });
+    rig.plan({ preflight: [{ answer: "Secret: OPENAI_API_KEY — calls the model\nSecret: DECLARED — dup\nLater: VAULT_ONLY — read by staging" }] });
     rig.secretValues.set("DECLARED", "xxxx");
     const res = await rig.engine.preflight("demo", { task: "pf" });
     expect(res.secrets.map((x) => [x.name, x.source, x.status])).toEqual([
@@ -463,6 +591,17 @@ describe("engine: secrets", () => {
     const call = rig.calls()[0];
     expect(call.readOnly).toBe(true);
     expect(call.cwd).toBe(rig.repo);
+  }, 30_000);
+
+  it("preflight does not wait for a secret only a deployed environment reads", async () => {
+    rig = makeRig({ settings: { preflight: "agent" }, steps: { "01-build.md": STEP({ kind: "agent", writes: "build.md" }) } });
+    rig.addTask("deploy");
+    rig.plan({ preflight: [{ answer: "Later: CLOUDFLARE_EMAIL_API_TOKEN — read by the staging deployment from the vault" }], steps: { "01-build.md": [{ write: "## Summary\n\n- built\n" }] } });
+    const run = await rig.engine.dispatch("demo", { task: "deploy" });
+    await rig.waitFor(run.id, (s) => s === "done");
+    expect(rig.requests).toEqual([]);
+    const ev = await rig.engine.events(run.id);
+    expect(ev.some((e) => e.kind === "secret" && e.text.includes("deploy-time secrets, not waited for") && e.text.includes("CLOUDFLARE_EMAIL_API_TOKEN"))).toBe(true);
   }, 30_000);
 });
 

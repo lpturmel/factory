@@ -113,15 +113,27 @@ export function resumeMessage(kind: "paused" | "feedback" | "secrets", detail: s
   }
 }
 
+/**
+ * A resume message with the output file named. The resumed session may be an earlier iteration's, whose own
+ * prompt named that iteration's file: without this it writes there, and the engine, finding nothing at this
+ * iteration's path, throws the turn away and starts a fresh session.
+ */
+export function withOutputFile(message: string, outPath: string, iteration: number): string {
+  return `${message}\n\nYour output file for this turn (iteration ${iteration}):\nWrite: ${outPath}\nWrite it there, not to a file an earlier iteration's instructions named.`;
+}
+
 export const PREFLIGHT_PROMPT = (taskText: string, declared: string[]) => [
   "You are the factory's preflight check. Do not edit anything and do not run commands that change state.",
-  "Read the task below and skim the repository enough to tell which secrets the work will need:",
-  "API keys, tokens, passwords, credentials, or env vars whose values are secret.",
+  "Read the task below and skim the repository enough to tell which secrets this run will need the values of:",
+  "API keys, tokens, passwords, credentials, or env vars whose values are secret, that a step must read to build, run or test the change on this machine.",
+  "The run waits for each of those before it starts, so list only what it cannot do its work without.",
+  "Leave out secrets only a deployed environment reads (staging or production config, a vault, CI settings): the run writes the code that reads them but never needs their values, and its tests use fakes. Name those on a `Later:` line instead; the run does not wait for them.",
   declared.length ? `Already declared (no need to list again): ${declared.join(", ")}.` : "",
   "",
-  "Answer with one line per secret, exactly in this form, and nothing else:",
-  "Secret: NAME — why it is needed",
-  "If the task needs no secret beyond those, answer exactly: Secret: none",
+  "Answer with one line per secret, exactly in these forms, and nothing else:",
+  "Secret: NAME — why this run needs its value",
+  "Later: NAME — where it is used once deployed",
+  "If the run needs no secret beyond those, answer exactly: Secret: none",
   "",
   "<task>",
   taskText.trim(),

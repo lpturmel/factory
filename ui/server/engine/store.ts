@@ -33,6 +33,9 @@ export interface HistoryEntry {
   output: string | null;
   state: "done" | "failed" | "skipped" | "invalid";
   at: string;
+  /** Script steps with on_fail: HEAD and the worktree's content id (git tree) the script ran on. */
+  head?: string | null;
+  content?: string | null;
 }
 
 export interface Pending { step: string; session: string | null; message: string | null }
@@ -81,7 +84,7 @@ export interface RunDoc {
   /** The harness turn in flight, if any. */
   active: { step: string; session: string | null; iteration: number } | null;
   /** The review lanes of the review step in flight (or last run), for one iteration; session ids to resume them. */
-  lanes?: { step: string; iteration: number; items: (LaneStatus & { session: string | null })[] } | null;
+  lanes?: { step: string; iteration: number; /** HEAD when the lanes started: settled lanes are kept only while it stays. */ head?: string | null; items: (LaneStatus & { session: string | null })[] } | null;
   /** Spawns per output file (an agent gets two tries to write it). */
   attempts: Record<string, number>;
   feedback: number;

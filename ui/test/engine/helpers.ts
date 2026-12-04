@@ -183,7 +183,8 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
       req.state = "granted";
       return req;
     },
-    deny: async (id) => { const req = requests.find((x) => x.id === id)!; req.state = "denied"; return req; },
+    // Like the real service, a denial tells the engine at once.
+    deny: async (id) => { const req = requests.find((x) => x.id === id)!; req.state = "denied"; await s.engine.onSecretsChanged(); return req; },
     status: async (name, p) => status(name, p),
     resolve: async (p, names) => Object.fromEntries(names.filter((n) => status(n, p) === "granted").map((n) => [n, secretValues.get(n)!])),
     redactor: async () => {

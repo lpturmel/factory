@@ -15,8 +15,10 @@ export interface FakeAction {
   commit?: string;
   /** A shell command run in the cwd (after `commit`, before writing the output), e.g. to resolve a merge. */
   sh?: string;
-  /** File a secret request for this name and stop without writing, unless the env already has it. */
+  /** File a secret request for this name and stop (ending with `WAITING-FOR-SECRET NAME`), unless the env already has it. */
   needSecret?: string;
+  /** With needSecret: write the output (`write`/`verdict`) before stopping, as an agent that saves a provisional review does. */
+  writeFirst?: boolean;
   /** Print this text as an assistant message (secret values here test redaction). */
   say?: string;
   /** Print the value of this env var as assistant text. */
@@ -65,6 +67,16 @@ if (writes) writeFileSync(stateFile("writes"), writes);
 const out = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 const say = (text: string) => out({ type: "assistant", message: { content: [{ type: "text", text }] } });
 
+function writeOutput(): void {
+  if (!writes || (act.write === undefined && !act.verdict)) return;
+  const it = process.env.FACTORY_ITERATION ?? "1";
+  const text = act.write !== undefined
+    ? act.write.replace(/\{iteration\}/g, it)
+    : `## Summary\n\n- fake ${step} iteration ${it}\n\n## Verdict\n\nVerdict: ${act.verdict}\n${act.extra ? "\n" + act.extra + "\n" : ""}`;
+  mkdirSync(dirname(writes), { recursive: true });
+  writeFileSync(writes, text);
+}
+
 out({ type: "system", subtype: "init", session_id: session, model: "fake" });
 if (act.sleepMs) await Bun.sleep(act.sleepMs);
 if (act.say) say(act.say);
@@ -76,7 +88,8 @@ if (readOnly) {
     const reqDir = join(dir, "secret-requests");
     mkdirSync(reqDir, { recursive: true });
     writeFileSync(join(reqDir, `${act.needSecret}.json`), JSON.stringify({ name: act.needSecret, run: process.env.FACTORY_RUN_ID }));
-    say(`need ${act.needSecret}; stopping`);
+    if (act.writeFirst) writeOutput();
+    say(`WAITING-FOR-SECRET ${act.needSecret}`);
     out({ type: "result", subtype: "success", session_id: session, total_cost_usd: 0.01, usage: { input_tokens: 5, output_tokens: 5 }, result: "waiting for secret" });
     process.exit(0);
   }
@@ -92,14 +105,7 @@ if (readOnly) {
       env: { ...process.env, GIT_AUTHOR_NAME: "fake", GIT_AUTHOR_EMAIL: "fake@example.com", GIT_COMMITTER_NAME: "fake", GIT_COMMITTER_EMAIL: "fake@example.com" },
     });
   }
-  if (writes && (act.write !== undefined || act.verdict)) {
-    const it = process.env.FACTORY_ITERATION ?? "1";
-    const text = act.write !== undefined
-      ? act.write.replace(/\{iteration\}/g, it)
-      : `## Summary\n\n- fake ${step} iteration ${it}\n\n## Verdict\n\nVerdict: ${act.verdict}\n${act.extra ? "\n" + act.extra + "\n" : ""}`;
-    mkdirSync(dirname(writes), { recursive: true });
-    writeFileSync(writes, text);
-  }
+  writeOutput();
 }
 out({ type: "result", subtype: "success", session_id: session, total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5 }, result: `${step} done` });
 process.exit(act.exit ?? 0);

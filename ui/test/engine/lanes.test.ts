@@ -381,6 +381,81 @@ describe("engine: review lanes", () => {
     expect((await rig.engine.get(run.id))!.run.waiting_on).toEqual({ human: "approve" });
   }, 30_000);
 
+  it("a lane that wrote a provisional review, then asked for a secret, is resumed on grant; its first verdict is not final", async () => {
+    rig = makeRig({ steps: REVIEW_STEPS, verifyText: VERIFY });
+    rig.addTask("provisional");
+    rig.plan({ steps: {
+      "01-build.md": [BUILD],
+      "02-review.md#gates": [GATES_OK], "02-review.md#code": [codeLane(true)],
+      "02-review.md#security": [{ needSecret: "SCANNER_TOKEN", writeFirst: true, verdict: "FAIL", extra: CHECKS([["Authz on every new entry point", false]]) }, SEC_OK],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "provisional" });
+    await rig.waitFor(run.id, (s) => s === "waiting-secrets");
+    const lane = (await rig.engine.get(run.id))!.steps.find((x) => x.file === "02-review.md")!.lanes!.find((l) => l.key === "security")!;
+    expect([lane.state, lane.verdict]).toEqual(["waiting", null]);
+    const req = rig.requests.find((x) => x.name === "SCANNER_TOKEN")!;
+    await rig.s.secrets.grant(req.id, { value: "scan-777777", grants: ["demo"] });
+    await rig.engine.onSecretsChanged();
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const calls = rig.calls();
+    expect(calls.filter((c) => c.step === "01-build.md").length).toBe(1);   // no FAIL loop back to the builder
+    const sec = calls.filter((c) => c.step === "02-review.md#security");
+    expect(sec.length).toBe(2);
+    expect(sec[1].resume).toBe(sec[0].session);
+    expect(sec[1].prompt).toContain("`SCANNER_TOKEN` is now available");
+    expect((await rig.engine.get(run.id))!.run.waiting_on).toEqual({ human: "approve" });
+  }, 30_000);
+
+  it("a message to a review waiting for a lane's secret resumes that lane with the message; the other lanes are kept", async () => {
+    rig = makeRig({ steps: REVIEW_STEPS, verifyText: VERIFY });
+    rig.addTask("lane-answer");
+    rig.plan({ steps: {
+      "01-build.md": [BUILD],
+      "02-review.md#gates": [GATES_OK], "02-review.md#code": [codeLane(true)],
+      "02-review.md#security": [{ needSecret: "SCANNER_PASSWORD", writeFirst: true, verdict: "FAIL", extra: CHECKS([["Authz on every new entry point", false]]) }, SEC_OK],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "lane-answer" });
+    await rig.waitFor(run.id, (s) => s === "waiting-secrets");
+    await rig.engine.message(run.id, "Skip the scanner; read the authz middleware instead.");
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const calls = rig.calls();
+    expect(calls.filter((c) => c.step === "02-review.md#gates").length).toBe(1);
+    expect(calls.filter((c) => c.step === "02-review.md#code").length).toBe(1);
+    const sec = calls.filter((c) => c.step === "02-review.md#security");
+    expect(sec.length).toBe(2);
+    expect(sec[1].resume).toBe(sec[0].session);
+    expect(sec[1].prompt).toContain("This run was waiting for `SCANNER_PASSWORD`. It was not granted");
+    expect(sec[1].prompt).toContain("Skip the scanner; read the authz middleware instead.");
+    expect(rig.requests.map((r) => [r.name, r.state])).toEqual([["SCANNER_PASSWORD", "denied"]]);
+    expect((await rig.engine.get(run.id))!.run.waiting_on).toEqual({ human: "approve" });
+  }, 30_000);
+
+  it("reviews every lane again when the builder committed since, even within the same iteration", async () => {
+    rig = makeRig({ steps: REVIEW_STEPS, verifyText: VERIFY, settings: { max_iterations: 1 } });
+    rig.addTask("stale");
+    rig.plan({ steps: {
+      "01-build.md": [BUILD, { write: "## Summary\n\n- fixed the off by one\n", commit: "fix.txt" }],
+      "02-review.md#gates": [GATES_OK], "02-review.md#code": [codeLane(false), codeLane(true)], "02-review.md#security": [SEC_OK],
+    } });
+    const run = await rig.engine.dispatch("demo", { task: "stale" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    expect((await rig.engine.get(run.id))!.run.note).toContain("out of iterations (1/1)");
+    // The message sends the builder back at the same iteration; it commits a fix.
+    await rig.engine.message(run.id, "Fix the off by one.");
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    const d = (await rig.engine.get(run.id))!;
+    expect(d.run.waiting_on).toEqual({ human: "approve" });
+    expect(d.run.iteration).toBe(1);
+    const calls = rig.calls();
+    for (const lane of ["gates", "code", "security"]) {
+      const cs = calls.filter((c) => c.step === `02-review.md#${lane}`);
+      expect(cs.length).toBe(2);
+      expect(cs[1].resume).toBeNull();
+    }
+    const ev = await rig.engine.events(run.id);
+    expect(ev.some((e) => e.text.includes("HEAD moved since the last review of iteration 1"))).toBe(true);
+  }, 60_000);
+
   it("retries a lane that wrote nothing, once, without re-running the others", async () => {
     rig = makeRig({ steps: REVIEW_STEPS, verifyText: VERIFY });
     rig.addTask("retry");

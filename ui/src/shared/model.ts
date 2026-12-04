@@ -27,6 +27,20 @@ export interface Host {
   status?: "ok" | "unreachable" | "unknown";
   harnesses?: Partial<Record<HarnessId, { installed: boolean; version?: string | null }>>;
   checked_at?: string | null;
+  /** Host repairs, in order. Set only by editing the host's file ($FACTORY_HOME/hosts/<name>.md), never through the API. */
+  repair?: RepairRule[];
+}
+
+/**
+ * When a script step fails and its output matches `match` (a case-insensitive regex), the engine runs `run`
+ * with `sh -c` on the host, then runs the step again without spending an iteration. At most `max` times
+ * (default 1) per step per iteration; a host error no rule fixes stops the run for you at that step,
+ * instead of sending it back to the builder, which cannot fix the host.
+ */
+export interface RepairRule {
+  match: string;
+  run: string;
+  max?: number;
 }
 
 // ---------- harnesses ----------

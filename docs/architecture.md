@@ -181,6 +181,17 @@ started_at / updated_at / finished_at
 ```
 Body: one `- HH:MM:SS text` line per notable event.
 
+`hosts/<name>.md` (`local` always exists; its file is optional)
+```yaml
+kind: ssh               # local | ssh
+ssh: me@devbox
+label: devbox
+repair:                 # optional; only a hand edit of this file sets it, never the API
+  - match: "input/output error|Cannot connect to the Docker daemon"   # case-insensitive regex on a failing script step's output
+    run: "docker desktop restart && until docker info >/dev/null 2>&1; do sleep 2; done"
+    max: 1              # runs per step per iteration (1–5, default 1)
+```
+
 `secrets/<NAME>.md` (no value, ever)
 ```yaml
 name: STRIPE_TEST_KEY
@@ -211,8 +222,10 @@ Body: the comment or review text.
 
 1. **Preflight.** Union of declared secrets (project, steps, task) plus, with
    `preflight: agent`, one short read-only harness turn that lists the secrets
-   the task will need (`Secret: NAME — why`). Missing or ungranted names become
+   the run needs the values of (`Secret: NAME — why`). Missing or ungranted names become
    secret requests; the run sits in `waiting-secrets` and never starts a step.
+   Secrets only a deployed environment reads (staging config, a vault, CI) come
+   back as `Later: NAME — where`: logged as a run event, never waited for.
 2. **Worktree.** `git worktree add -b factory/<run-id> .factory/worktrees/<run-id> <base>` on the project's host.
 3. **Steps** in file order (skipping `when` mismatches). Agent steps spawn the
    step's runner with a prompt assembled from: the step body, the inlined
@@ -242,7 +255,21 @@ Body: the comment or review text.
    `factory-step` skill tells them so, and tells them not to merge or rebase
    the base or stop over conflicts with it. `local` mode never pushes.
 4. **Verdicts.** A failing verdict with `on_fail` jumps back and increments
-   `iteration`. Out of iterations → `needs-you`.
+   `iteration`. Out of iterations → `needs-you`; resume, a message or a reject
+   then allows three more loops back (`resumeIterations`), not one.
+   **Script failures the builder can't fix.** A script step records the HEAD
+   and content (git tree of the whole worktree) it ran on. When it fails:
+   - Output matching one of the host's `repair:` rules runs that rule's command
+     on the host (killed by pause and cancel), then the step again, at the
+     same iteration. With every matching rule used up, the run stops in
+     `needs-you` at that step; resume runs the step again.
+   - Failing again on the same HEAD or the same content as its last failure
+     means the `on_fail` step changed nothing (no commit, or a commit and its
+     revert): the run stops in `needs-you` at the step instead of looping, and
+     no iteration is spent. Resume runs the step again; a message goes to the
+     builder.
+   A resumed session is told its output file (`Write: <path>`) even when its
+   own first prompt named an earlier iteration's file.
    **PR description.** In the PR merge modes the PR body is a brief for the
    human (`engine/prbody.ts`): a status line, `## Needs your attention`
    (unchecked checklist items and failing checks first, then review and build
@@ -260,7 +287,9 @@ Body: the comment or review text.
    verdict is PASS only when every lane passes; the builder reads that file.
    `run.md` keeps each lane's state and session under `lanes:`, so a pause, a
    message, a secret wait or a retry keeps the lanes that finished this
-   iteration and resumes (or restarts) the others. Pause, cancel and message
+   iteration on the same HEAD and resumes (or restarts) the others; once HEAD
+   moves (a message sent the builder back and it committed), every lane
+   reviews again. Pause, cancel and message
    stop every lane. `factory check` takes a lock per worktree, so lanes run
    the suite one at a time.
 5. **Mid-run secret.** An agent that needs a secret runs
@@ -273,7 +302,12 @@ Body: the comment or review text.
    to stop. With no open request to wait on, the engine resumes the session
    (or the review step's unfinished lanes) right away, with the secret in
    the env. It skips this when the secret is no longer usable, so a revoked
-   secret cannot loop the turn.
+   secret cannot loop the turn. A review lane that ends with
+   `WAITING-FOR-SECRET NAME` stays unsettled even if it wrote a provisional
+   review first, so the resume reaches its session. A message sent while the
+   run waits answers the wait: the engine closes the open requests (denied),
+   resumes at once with a note naming the secrets not granted plus the
+   message, and in preflight carries on to the steps without them.
 6. **Merge.** With every step passed, the worktree clean and commits ahead,
    the engine updates the base (`git fetch origin <base>` and `origin/<base>`
    in the PR modes, the local `<base>` in `local` mode) and checks whether the
@@ -372,7 +406,9 @@ read `$FACTORY_HOME`, the other repos and (with the keychain unlocked) ask
 for anything that user can. Secret grants, the agent-port split and run
 tokens are policy that keeps well-behaved agents in their lane, not
 isolation. For real isolation run agents on an ssh host (another user or
-machine) or in a sandboxed harness.
+machine) or in a sandboxed harness. A host's `repair:` commands run outside
+any harness, as that user, so only a hand edit of `hosts/<name>.md` sets
+them: the hosts API neither sets nor clears them.
 
 ## Server layout (`ui/server/`)
 

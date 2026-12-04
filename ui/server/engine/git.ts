@@ -13,6 +13,33 @@ async function gitOk(conn: HostConn, cwd: string, args: string[]): Promise<strin
   return r.stdout.trim();
 }
 
+/** The worktree's HEAD commit; null when git cannot say. */
+export async function headOf(conn: HostConn, wt: string): Promise<string | null> {
+  const r = await git(conn, wt, ["rev-parse", "HEAD"], { timeoutMs: 60_000 }).catch(() => null);
+  return r && r.code === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+}
+
+/**
+ * The git tree id of everything in the worktree right now: committed, staged, modified and untracked files
+ * (ignored ones left out), through a copy of the index so the real one is never touched (the copy keeps its
+ * stat cache, so only changed files are hashed). Two equal ids mean the code is the same, however it got there
+ * (no commits, or a commit and its revert). Null when git cannot say.
+ */
+export async function contentId(conn: HostConn, wt: string): Promise<string | null> {
+  const script = [
+    "set -e",
+    'idx="$(mktemp)"',
+    'trap \'rm -f "$idx"\' EXIT',
+    'real="$(git rev-parse --git-path index)"',
+    'if [ -f "$real" ]; then cp "$real" "$idx"; else rm -f "$idx"; GIT_INDEX_FILE="$idx" git read-tree HEAD; fi',
+    'GIT_INDEX_FILE="$idx" git add -A',
+    'GIT_INDEX_FILE="$idx" git write-tree',
+  ].join("\n");
+  const r = await conn.exec(["sh", "-c", script], { cwd: wt, timeoutMs: 120_000 }).catch(() => null);
+  const id = r && r.code === 0 ? r.stdout.trim().split("\n").at(-1)?.trim() ?? "" : "";
+  return /^[0-9a-f]{40,64}$/.test(id) ? id : null;
+}
+
 export const worktreePath = (repo: string, runId: string) => `${repo}/.factory/worktrees/${runId}`;
 export const branchName = (runId: string) => `factory/${runId}`;
 

@@ -39,12 +39,16 @@ export function shBlock(body: string): string | null {
 
 export const SECRET_NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
 
-/** `Secret: NAME — why` lines from a preflight answer. `Secret: none` yields nothing. */
-export function secretLines(text: string): { name: string; why: string }[] {
+/**
+ * `Secret: NAME — why` lines from a preflight answer (`label` "Later" reads the deploy-time ones instead).
+ * `Secret: none` yields nothing.
+ */
+export function secretLines(text: string, label: "Secret" | "Later" = "Secret"): { name: string; why: string }[] {
   const out: { name: string; why: string }[] = [];
   const seen = new Set<string>();
+  const re = new RegExp(`^\\s*[-*]?\\s*\`?${label}\`?\\s*:\\s*\`?([A-Za-z][A-Za-z0-9_]*)\`?\\s*(?:[—–:-]+\\s*(.*))?$`, "i");
   for (const l of text.split(/\r?\n/)) {
-    const m = /^\s*[-*]?\s*`?Secret`?\s*:\s*`?([A-Za-z][A-Za-z0-9_]*)`?\s*(?:[—–:-]+\s*(.*))?$/i.exec(l);
+    const m = re.exec(l);
     if (!m) continue;
     const name = m[1];
     if (!SECRET_NAME.test(name) || name === "NONE" || seen.has(name)) continue;
@@ -52,6 +56,16 @@ export function secretLines(text: string): { name: string; why: string }[] {
     out.push({ name, why: (m[2] ?? "").trim() });
   }
   return out;
+}
+
+/**
+ * Names a turn said it is waiting for: `WAITING-FOR-SECRET NAME`, the line `factory secret need` tells the agent
+ * to end its turn with (several may share a line).
+ */
+export function waitingSecrets(texts: string[]): string[] {
+  const out = new Set<string>();
+  for (const t of texts) for (const m of t.matchAll(/WAITING-FOR-SECRET\s+`?([A-Z][A-Z0-9_]*)`?/g)) if (SECRET_NAME.test(m[1])) out.add(m[1]);
+  return [...out];
 }
 
 export const resolveWrites = (writes: string | null, iteration: number): string | null =>

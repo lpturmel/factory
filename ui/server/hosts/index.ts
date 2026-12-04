@@ -2,7 +2,7 @@
 // `local` always exists, implicitly; its file (when present) only holds the latest check.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HarnessId, Host } from "../../src/shared/model.ts";
+import type { HarnessId, Host, RepairRule } from "../../src/shared/model.ts";
 import { HARNESS_IDS } from "../../src/shared/model.ts";
 import { badRequest, HttpError, notFound } from "../core/http.ts";
 import { listMd, nowIso, readMdOrNull, removeFile, writeMd } from "../core/md.ts";
@@ -27,7 +27,23 @@ function normalize(name: string, data: Record<string, unknown>): Host {
   else h.status = "unknown";
   if (data.harnesses && typeof data.harnesses === "object") h.harnesses = data.harnesses as Host["harnesses"];
   if (typeof data.checked_at === "string" || data.checked_at === null) h.checked_at = data.checked_at as string | null;
+  const repair = repairRules(data.repair);
+  if (repair.length) h.repair = repair;
   return h;
+}
+
+/** The host file's `repair:` list; entries without a string `match` and `run`, or whose `match` is not a valid regex, are dropped. */
+export function repairRules(raw: unknown): RepairRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RepairRule[] = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object") continue;
+    const { match, run, max } = r as Record<string, unknown>;
+    if (typeof match !== "string" || !match.trim() || typeof run !== "string" || !run.trim()) continue;
+    try { new RegExp(match, "im"); } catch { continue; }
+    out.push({ match, run, max: Number.isInteger(max) && (max as number) >= 1 && (max as number) <= 5 ? (max as number) : 1 });
+  }
+  return out;
 }
 
 function validate(h: Partial<Host> & { name: string }): void {
@@ -55,7 +71,9 @@ export function createHosts(s: Services): HostService {
 
   async function save(h: Host): Promise<Host> {
     const prev = await readMdOrNull(file(h.name));
-    const data: Record<string, unknown> = { ...(prev?.data ?? {}), ...h };
+    // Repairs run unsandboxed shell commands: only a hand edit of the file sets them, so its list is kept as written.
+    const { repair: _repair, ...rest } = h;
+    const data: Record<string, unknown> = { ...(prev?.data ?? {}), ...rest };
     if (h.kind === "local") { delete data.ssh; delete data.port; }
     await writeMd(file(h.name), data, prev?.body ?? "");
     s.bus.emit({ type: "host", host: h.name });

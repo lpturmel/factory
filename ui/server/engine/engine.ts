@@ -16,12 +16,12 @@ import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { nowIso, parseMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
 import type { EngineService, HarnessEvent, HostConn, Proc, Services, TurnSpec } from "../core/services.ts";
-import { abortMerge, addWorktree, commitsAhead, conflictsWith, editPrBody, findOpenPr, openDraftPr, pushBranch, resolveBaseRef, mergeLocal, mergePr, removeWorktree } from "./git.ts";
+import { abortMerge, addWorktree, commitsAhead, conflictsWith, contentId, editPrBody, findOpenPr, headOf, openDraftPr, pushBranch, resolveBaseRef, mergeLocal, mergePr, removeWorktree } from "./git.ts";
 import { buildPrBody, type PrStatus } from "./prbody.ts";
-import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets } from "./parse.ts";
+import { parseChecks, parseVerdict, resolveWrites, SAFE_NAME, secretLines, shBlock, summaryBullets, waitingSecrets } from "./parse.ts";
 import { laneFile, laneFilePattern, laneTouched, planLanes, sectionBody, type Lane } from "./lanes.ts";
-import { buildPrompt, CONFLICT_PROMPT, CONFLICT_STEP, CONFLICT_VERDICTS, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage } from "./prompt.ts";
-import { imageType, insideRun, MAX_SHOT_BYTES, MAX_SHOTS_PER_OUTPUT, RunStore, SHOT_FILE, SHOTS_DIR, summarize, type RunDoc } from "./store.ts";
+import { buildPrompt, CONFLICT_PROMPT, CONFLICT_STEP, CONFLICT_VERDICTS, isVerifyStep, loadSkill, PREFLIGHT_PROMPT, resumeMessage, withOutputFile } from "./prompt.ts";
+import { imageType, insideRun, MAX_SHOT_BYTES, MAX_SHOTS_PER_OUTPUT, RunStore, SHOT_FILE, SHOTS_DIR, summarize, type HistoryEntry, type RunDoc } from "./store.ts";
 import { runTurn } from "./turn.ts";
 
 export interface EngineOptions {
@@ -34,6 +34,10 @@ export interface EngineOptions {
   maxAttempts?: number;
   /** Fresh sessions tried on a merge conflict with the base before the run goes to needs-you. */
   maxConflictSessions?: number;
+  /** Loops back a run out of iterations gets when you resume, message or reject it. */
+  resumeIterations?: number;
+  /** Time limit of one host repair command (see Host.repair). */
+  repairTimeoutMs?: number;
 }
 
 export interface Engine extends EngineService {
@@ -61,6 +65,11 @@ const TERMINAL: RunState[] = ["done", "failed", "cancelled"];
 /** The resume note for secrets a turn now has in its env. */
 const nowAvailable = (names: string[]) =>
   `${names.map((n) => `\`${n}\``).join(", ")} ${names.length > 1 ? "are" : "is"} now available as environment variable${names.length > 1 ? "s" : ""} (${names.map((n) => "$" + n).join(", ")}).`;
+/** The resume note for secrets a human answered with a message instead of granting. */
+const answeredInstead = (names: string[]) => {
+  const many = names.length > 1;
+  return `This run was waiting for ${names.map((n) => `\`${n}\``).join(", ")}. ${many ? "They were" : "It was"} not granted: the human answered with the message below instead, and ${many ? "those requests are" : "that request is"} closed. Do not wait for ${many ? "them" : "it"}. If you still need a secret (the message may name another one), ask for it with \`factory secret need NAME\`.`;
+};
 const applies = (step: Step, kind: "task" | "goal") => !step.when || step.when === "always" || step.when === kind;
 
 /** A step that reviews the run's work: it uses the verification skill or its role is reviewer. */
@@ -78,12 +87,22 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   const SCRIPT_TIMEOUT = opts.scriptTimeoutMs ?? 30 * 60_000;
   const MAX_ATTEMPTS = opts.maxAttempts ?? 2;
   const MAX_CONFLICT_SESSIONS = opts.maxConflictSessions ?? 2;
+  const RESUME_ITERATIONS = opts.resumeIterations ?? 3;
+  const REPAIR_TIMEOUT = opts.repairTimeoutMs ?? 10 * 60_000;
   const CANCEL_WAIT = 10_000;
+
+  /**
+   * You unblocked a run that was out of iterations: room for RESUME_ITERATIONS more loops back. One was not
+   * enough: the next failing check spent it, and the run stopped for you again after a single round.
+   */
+  const regrant = (x: RunDoc) => { if (x.iteration >= x.max_iterations) x.max_iterations = x.iteration + RESUME_ITERATIONS; };
 
   const driving = new Map<string, Promise<void>>();
   /** Run id → its harness or script processes in flight (several while review lanes run in parallel). */
   const procs = new Map<string, Set<Proc>>();
   const interrupts = new Map<string, "pause" | "cancel" | "message">();
+  /** Runs whose secret wait a message is ending: closing their requests must not wake them a second time. */
+  const answering = new Set<string>();
   const redactors = new Map<string, (t: string) => string>();
   /** Run id → the secret values runEnv actually put in its env. Memory only, never written anywhere:
    *  a value revoked or expired mid-run is still in the agent's env, so it stays redacted for that run. */
@@ -370,11 +389,13 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
 
   // ---------- preflight ----------
 
-  async function computePreflight(ctx: Ctx, req: { runner: Runner; taskSlug: string }, agent: boolean, hooks?: { runId: string }): Promise<{ result: PreflightResult; agentNames: string[] }> {
+  async function computePreflight(ctx: Ctx, req: { runner: Runner; taskSlug: string }, agent: boolean, hooks?: { runId: string }): Promise<{ result: PreflightResult; agentNames: string[]; later: { name: string; why: string }[] }> {
     const entries: PreflightResult["secrets"] = [];
     for (const x of declaredSecrets(ctx)) entries.push({ name: x.name, why: x.why, source: x.source, status: "missing" });
     let note: string | null = null;
     const agentNames: string[] = [];
+    /** Deploy-time secrets the agent named: the run never needs their values, so it does not wait for them. */
+    let later: { name: string; why: string }[] = [];
     if (agent) {
       const spec: TurnSpec = {
         runner: req.runner,
@@ -394,17 +415,19 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         });
         if (hooks) untrack(hooks.runId, spawned);
         if (res.code !== 0) note = `preflight agent exited ${res.code}${res.stderr.length ? ": " + res.stderr.slice(-3).join(" ").slice(0, 300) : ""}`;
-        for (const sl of secretLines(res.texts.join("\n"))) {
+        const answer = res.texts.join("\n");
+        for (const sl of secretLines(answer)) {
           if (entries.some((e) => e.name === sl.name)) continue;
           entries.push({ name: sl.name, why: sl.why || "the preflight agent asked for it", source: "agent", status: "missing" });
           agentNames.push(sl.name);
         }
+        later = secretLines(answer, "Later").filter((l) => !entries.some((e) => e.name === l.name));
       } catch (e) {
         note = `preflight agent failed: ${(e as Error).message}`;
       }
     }
     for (const e of entries) e.status = await s.secrets.status(e.name, ctx.project.slug).catch(() => "missing" as const);
-    return { result: { secrets: entries, ready: entries.every((e) => e.status === "granted"), note }, agentNames };
+    return { result: { secrets: entries, ready: entries.every((e) => e.status === "granted"), note }, agentNames, later };
   }
 
   async function phasePreflight(d: RunDoc, ctx: Ctx): Promise<void> {
@@ -412,10 +435,15 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const agent = ctx.settings.preflight === "agent" && !d.agent_secrets_checked;
     if (agent) await event(d, "step", "preflight", "preflight: asking the agent which secrets the task needs");
     interrupts.delete(d.id);
-    const { result, agentNames } = await computePreflight(ctx, { runner, taskSlug: d.task }, agent, { runId: d.id });
+    const { result, agentNames, later } = await computePreflight(ctx, { runner, taskSlug: d.task }, agent, { runId: d.id });
     interrupts.delete(d.id);
     const now = await mustRead(d.id);
     if (now.state !== "running") return;   // paused or cancelled during the agent turn
+    if (later.length) {
+      const list = later.map((l) => `${l.name}${l.why ? ` (${l.why})` : ""}`).join("; ");
+      await update(d.id, () => {}, `preflight: not waiting for deploy-time secrets: ${list}`);
+      await event(d, "secret", "preflight", `deploy-time secrets, not waited for (set them up before deploying): ${list}`, { names: later.map((l) => l.name) });
+    }
     const missing = result.secrets.filter((x) => x.status !== "granted");
     await update(d.id, (x) => {
       x.agent_secrets_checked = true;
@@ -538,7 +566,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
   }
 
   async function execStep(d: RunDoc, ctx: Ctx, step: Step): Promise<Outcome> {
-    if (step.kind !== "agent" && d.pending) await update(d.id, (x) => { x.pending = null; });
+    // Only this step's own pending resume: a message meant for a later agent step waits for that step.
+    if (step.kind !== "agent" && d.pending?.step === step.file) await update(d.id, (x) => { x.pending = null; });
     if (step.kind === "human") return humanStep(d, ctx, step);
     if (step.kind === "script") return scriptStep(d, ctx, step);
     return agentStep(d, ctx, step);
@@ -565,12 +594,16 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     return { kind: "goto", target: "", why: `${step.file} said ${v}` };
   }
 
-  async function finishVerdict(d: RunDoc, step: Step, v: string, output: string): Promise<Outcome> {
+  async function recordVerdict(d: RunDoc, step: Step, v: string, output: string, ran?: Pick<HistoryEntry, "head" | "content">): Promise<void> {
     const pass = v === step.verdict[0]?.toUpperCase();
     await update(d.id, (x) => {
-      x.history.push({ step: step.file, iteration: x.iteration, verdict: v, output, state: pass ? "done" : "failed", at: nowIso() });
+      x.history.push({ step: step.file, iteration: x.iteration, verdict: v, output, state: pass ? "done" : "failed", at: nowIso(), ...ran });
     }, `${step.file} → ${v}${output ? ` (${output})` : ""}`);
     await event(d, "verdict", step.file, `${step.file}: ${v}`, { verdict: v, output });
+  }
+
+  async function finishVerdict(d: RunDoc, step: Step, v: string, output: string, ran?: Pick<HistoryEntry, "head" | "content">): Promise<Outcome> {
+    await recordVerdict(d, step, v, output, ran);
     const out = verdictOutcome(step, v);
     if (out.kind === "goto" && !out.target) {
       await needsYou(d, `${step.file} said ${v}`);
@@ -586,6 +619,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     if (!SAFE_NAME.test(writes)) { await needsYou(d, `${step.file}: bad writes name ${writes}`); return { kind: "stop" }; }
     await event(d, "step", step.file, `${step.file}: running script`);
     const env = await runEnv(d, ctx, { FACTORY_STEP: step.file, FACTORY_ITERATION: String(d.iteration) });
+    // The code a looping script runs on, to tell a failure the builder can fix from one on code it did not change.
+    const ran: Pick<HistoryEntry, "head" | "content"> = step.on_fail ? { head: await headOf(ctx.conn, d.worktree!), content: await contentId(ctx.conn, d.worktree!) } : {};
     interrupts.delete(d.id);
     const proc = ctx.conn.spawn(["sh", "-c", script], { cwd: d.worktree!, env, timeoutMs: step.timeout_minutes ? step.timeout_minutes * 60_000 : SCRIPT_TIMEOUT });
     track(d.id, proc);
@@ -605,7 +640,79 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     await writeFile(join(await runDir(d.id), writes), text, "utf8");
     await event(d, "tool-result", step.file, `exit ${code}: ${tail.slice(-1500)}`);
     const sv: Step = step.verdict.length ? step : { ...step, verdict: allowed };
-    return finishVerdict(d, sv, v, writes);
+    if (code !== 0) {
+      const held = await hostTrouble(d, ctx, step, redact(lines.join("\n")), ran);
+      if (held === "retry") return { kind: "retry" };
+      if (held) {
+        await recordVerdict(d, sv, v, writes, ran);
+        await needsYou(d, held);
+        return { kind: "stop" };
+      }
+    }
+    return finishVerdict(d, sv, v, writes, ran);
+  }
+
+  /** One line of a failing script's output worth quoting: the first matching `re`, else the last that reads like an error. */
+  function quoteLine(output: string, re?: RegExp): string {
+    const ls = output.split("\n").map((l) => l.trim()).filter(Boolean);
+    const hit = (re && ls.find((l) => re.test(l))) || [...ls].reverse().find((l) => /error|fail|fatal|panic/i.test(l)) || ls.at(-1) || "(no output)";
+    return hit.length > 200 ? `${hit.slice(0, 199)}…` : hit;
+  }
+
+  /**
+   * A failing script step that looping back to its on_fail step cannot fix, because the builder can't fix the
+   * host and won't change code that isn't broken. Returns "retry" to run the step again (a repair ran; no
+   * iteration spent), a needs-you note to stop the run at this step (resume runs it again), or null to loop as usual.
+   * - The output matches one of the host's repair rules: run the first with runs left this iteration, then the
+   *   step again. None left: stop for you.
+   * - It failed on the same code as its last failure (same HEAD, or the same content after a commit and its
+   *   revert): the step it loops back to changed nothing, so another round would only repeat. Stop for you.
+   */
+  async function hostTrouble(d: RunDoc, ctx: Ctx, step: Step, output: string, ran: Pick<HistoryEntry, "head" | "content">): Promise<"retry" | string | null> {
+    const rules = (ctx.conn.host.repair ?? []).map((r, i) => ({ r, n: i + 1, re: new RegExp(r.match, "im") })).filter((x) => x.re.test(output));
+    for (const { r, n, re } of rules) {
+      const key = `${step.file}#${d.iteration}#repair-${n}`;
+      const used = (await mustRead(d.id)).attempts[key] ?? 0;
+      const max = r.max ?? 1;
+      if (used >= max) continue;
+      const line = quoteLine(output, re);
+      await update(d.id, (x) => { x.attempts[key] = used + 1; x.note = `${step.file}: repairing the host`; }, `${step.file} hit a host error (${line}); running repair ${n}: ${r.run}`);
+      await event(d, "status", step.file, `${step.file}: host error "${line}"; running repair ${n} \`${r.run}\` (${used + 1} of ${max} this iteration)`, { repair: n, run: r.run });
+      const res = await runRepair(d, ctx, r.run);
+      if (res === "interrupted") return "retry";   // run.md already says what happens next
+      if (res.code === 0) {
+        await event(d, "status", step.file, `repair ${n} done; running ${step.file} again (iteration ${d.iteration}, none spent)`);
+        return "retry";
+      }
+      await event(d, "error", step.file, `repair ${n} exited ${res.code}${res.tail ? `: ${res.tail}` : ""}`);
+    }
+    if (rules.length) {
+      const cmds = rules.map((x) => `\`${x.r.run}\``).join(", ");
+      return `${step.file} failed with a host error that ${cmds} did not fix: ${quoteLine(output, rules[0].re)}. Fix the host, then resume: ${step.file} runs again, no iteration spent.`;
+    }
+    if (!step.on_fail) return null;
+    const last = [...d.history].reverse().find((h) => h.step === step.file);
+    if (!last || last.state !== "failed") return null;
+    const sameHead = !!ran.head && last.head === ran.head;
+    const sameContent = !!ran.content && last.content === ran.content;
+    if (!sameHead && !sameContent) return null;
+    return `${step.file} failed again on unchanged code (${step.on_fail} changed nothing since its last failure): ${quoteLine(output)}. Likely the host or a flaky check, not the code. Fix it and resume to run ${step.file} again (no iteration spent), or message the builder.`;
+  }
+
+  /** A host repair command, killed by pause and cancel like a step's own process. */
+  async function runRepair(d: RunDoc, ctx: Ctx, command: string): Promise<{ code: number; tail: string } | "interrupted"> {
+    interrupts.delete(d.id);
+    const proc = ctx.conn.spawn(["sh", "-c", command], { cwd: ctx.project.path, timeoutMs: REPAIR_TIMEOUT });
+    track(d.id, proc);
+    const lines: string[] = [];
+    const keep = (l: string) => { lines.push(l); if (lines.length > 50) lines.shift(); };
+    proc.onStdoutLine(keep);
+    proc.onStderrLine(keep);
+    const code = await proc.exited;
+    untrack(d.id, proc);
+    if (interrupts.get(d.id)) { interrupts.delete(d.id); return "interrupted"; }
+    const redact = forRun(d.id, await refreshRedactor(d.project));
+    return { code, tail: redact(lines.filter((l) => l.trim()).slice(-5).join(" ")).slice(-300) };
   }
 
   async function onHarnessEvent(id: string, project: string, stepLabel: string, harness: HarnessId, ev: HarnessEvent): Promise<void> {
@@ -727,7 +834,8 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     if (pending) {
       const msg = pending.message ?? resumeMessage("paused", "");
       resumeSession = pending.session;
-      prompt = resumeSession ? msg : `${await fullPrompt()}\n\n## Note\n\n${msg}\n`;
+      prompt = !resumeSession ? `${await fullPrompt()}\n\n## Note\n\n${msg}\n`
+        : writes ? withOutputFile(msg, `${outDir}/${writes}`, d.iteration) : msg;
     } else {
       prompt = await fullPrompt();
       if (writes) {
@@ -882,8 +990,15 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const pending = d.pending && d.pending.step === step.file ? d.pending : null;
     const settled = (l: LaneItem) => l.state === "done" || l.state === "failed" || l.state === "skipped";
 
-    // This iteration's lane states (kept across re-entries), reconciled with verify.md as it is now.
-    const prev = d.lanes && d.lanes.step === step.file && d.lanes.iteration === d.iteration ? d.lanes.items : [];
+    // This iteration's lane states (kept across re-entries), reconciled with verify.md as it is now. Only while
+    // HEAD is the commit they judged: a message can send the builder back within the same iteration, and a lane
+    // kept from before its commits would hand the new code the old verdict without looking at it.
+    const head = await headOf(ctx.conn, wt);
+    const same = !!d.lanes && d.lanes.step === step.file && d.lanes.iteration === d.iteration && head !== null && d.lanes.head === head;
+    if (d.lanes && d.lanes.step === step.file && d.lanes.iteration === d.iteration && !same && d.lanes.items.some(settled)) {
+      await event(d, "status", step.file, `${step.file}: HEAD moved since the last review of iteration ${d.iteration}; reviewing every lane again`);
+    }
+    const prev = same ? d.lanes!.items : [];
     const items: LaneItem[] = lanes.map((l) => {
       const p = prev.find((x) => x.key === l.key);
       if (p && settled(p)) return { ...p, title: l.title };
@@ -909,7 +1024,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     const todo = lanes.map((l, i) => ({ lane: l, i })).filter(({ i }) => items[i].state === "waiting");
     await update(d.id, (x) => {
       x.pending = null;
-      x.lanes = { step: step.file, iteration: x.iteration, items };
+      x.lanes = { step: step.file, iteration: x.iteration, head, items };
       for (const { lane, i } of todo) {
         items[i].state = "running";
         const resumed = pending && items[i].session;
@@ -928,6 +1043,23 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         const it = x.lanes?.step === step.file ? x.lanes.items.find((l) => l.key === key) : null;
         if (it) Object.assign(it, patch);
       });
+      /** Lane key → the secrets its turn ended waiting for (its `WAITING-FOR-SECRET` lines). */
+      const asked = new Map<string, string[]>();
+      /**
+       * Lanes that ended waiting for one of `names` go back to waiting, so the resume reaches their session: a lane
+       * may write a provisional review before it stops, and that verdict would otherwise settle it for good.
+       */
+      const reopenAskers = async (names: string[]) => {
+        const keys = todo.map((t) => t.lane.key).filter((k) => (asked.get(k) ?? []).some((n) => names.includes(n)));
+        if (!keys.length) return;
+        await update(d.id, (x) => {
+          for (const it of x.lanes?.step === step.file ? x.lanes.items : []) {
+            if (!keys.includes(it.key) || !settled(it)) continue;
+            Object.assign(it, { state: "waiting", verdict: null, output: null, passed: 0, note: `waiting for secrets: ${asked.get(it.key)!.join(", ")}` });
+          }
+        });
+        for (const k of keys) await event(d, "status", `${step.file}#${k}`, `${step.file}#${k}: waiting for secrets ${asked.get(k)!.join(", ")}; its review is not final`);
+      };
 
       const runLane = async (lane: Lane, item: LaneItem): Promise<LaneResult> => {
         const label = `${step.file}#${lane.key}`;
@@ -937,7 +1069,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         const lw = laneFile(writes, lane.key);
         const resumeSession = pending ? item.session : null;
         let prompt: string;
-        if (resumeSession) prompt = pending!.message ?? resumeMessage("paused", "");
+        if (resumeSession) prompt = withOutputFile(pending!.message ?? resumeMessage("paused", ""), `${outDir}/${lw}`, d.iteration);
         else {
           prompt = buildPrompt({
             step, runId: d.id, project: d.project, kind: d.kind, iteration: d.iteration, maxIterations: d.max_iterations,
@@ -964,6 +1096,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         });
         untrack(d.id, spawned);
         if (res.session) await setLane(lane.key, { session: res.session });
+        asked.set(lane.key, waitingSecrets(res.texts));
         if (interrupts.get(d.id)) { await setLane(lane.key, { state: "waiting" }); return { kind: "interrupted" }; }
         if (res.code !== 0) await event(d, "error", label, `${harness.versionCommand()[0]} exited ${res.code}${res.stderr.length ? ": " + res.stderr.slice(-5).join("\n") : ""}`);
 
@@ -1009,6 +1142,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const open = (await s.secrets.requests("open").catch(() => [])).filter((r) => r.run === d.id);
       if (open.length) {
         const names = [...new Set(open.map((r) => r.name))];
+        await reopenAskers(names);
         await update(d.id, (x) => {
           x.state = "waiting-secrets";
           x.waiting_on = { secrets: names };
@@ -1023,11 +1157,12 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       // A lane asked for a secret that was already granted and stopped: resume the unfinished lanes now.
       const late = await grantedSinceSpawn(d, env);
       if (late.length) {
+        await reopenAskers(late);
         await resumeWithSecrets(d, step.file, null, late);
         return { kind: "retry" };
       }
 
-      const broken =results.map((r, k) => ({ r, lane: todo[k].lane })).filter((x) => x.r.kind !== "ok");
+      const broken = results.map((r, k) => ({ r, lane: todo[k].lane })).filter((x) => x.r.kind !== "ok");
       const hard = broken.find((x) => x.r.kind === "error");
       if (hard) { await needsYou(d, (hard.r as { why: string }).why); return { kind: "stop" }; }
       if (broken.length) {
@@ -1464,7 +1599,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         return summarize(await mustRead(id));
       }
       const out = await wake(id, (x) => {
-        if (x.iteration >= x.max_iterations && x.state === "needs-you") x.max_iterations = x.iteration + 1;
+        if (x.state === "needs-you") regrant(x);
         if (x.budget_usd != null && x.cost_usd >= x.budget_usd) x.budget_usd = null;
       }, "resumed");
       return summarize(out);
@@ -1537,7 +1672,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         const out = await wake(id, (x) => {
           x.history.push({ step: st.file, iteration: x.iteration, verdict: "REJECT", output: null, state: "failed", at: nowIso() });
           x.iteration += 1;
-          if (x.iteration > x.max_iterations) x.max_iterations = x.iteration;
+          regrant(x);
           x.step = target;
           x.note = `rejected: ${why}`.slice(0, 300);
         }, `rejected → back to ${target}`);
@@ -1567,7 +1702,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const resumeCol: TaskStatus = rp >= 0 && msgSteps.findIndex((x) => x.file === target) >= rp ? "review" : "doing";
       const name = await writeFeedback(d, text, "message from you");
       const fresh = await mustRead(id);
-      const msg = resumeMessage("feedback", `${text.trim()}\n\n(Saved as ${fresh.worktree ?? ""}/.factory/run/${name}.)`);
+      const msg = resumeMessage("feedback", fresh.worktree ? `${text.trim()}\n\n(Saved as ${fresh.worktree}/.factory/run/${name}.)` : text.trim());
       const pending = { step: target, session: fresh.active?.step === target ? fresh.active.session : (fresh.sessions[target] ?? null), message: msg };
       if (fresh.state === "running") {
         await update(id, (x) => { x.pending = pending; x.step = target; if (x.phase !== "steps") x.phase = "steps"; });
@@ -1575,15 +1710,42 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         return summarize(await mustRead(id));
       }
       if (fresh.state === "waiting-secrets") {
-        await update(id, (x) => { if (x.pending) x.pending.message = [x.pending.message, msg].filter(Boolean).join("\n\n"); else x.pending = pending; });
-        return summarize(await mustRead(id));
+        // The message answers the wait: close the requests it was on and resume now, with the message.
+        const open = (await s.secrets.requests("open").catch(() => [])).filter((r) => r.run === id);
+        const waited = [...new Set([...(fresh.waiting_on?.secrets ?? []), ...open.map((r) => r.name)])];
+        const usable = await Promise.all(waited.map(async (n) => (await s.secrets.status(n, fresh.project).catch(() => "missing")) === "granted"));
+        const names = waited.filter((_, i) => !usable[i]);
+        const ready = waited.filter((_, i) => usable[i]);
+        answering.add(id);
+        try {
+          for (const r of open) {
+            // Still open but usable now: settle it as granted (so the resumed turn's env has it), else close it.
+            const close = names.includes(r.name)
+              ? s.secrets.deny(r.id)
+              : s.secrets.request({ name: r.name, project: r.project, run: r.run, task: r.task, harness: r.harness, why: r.why });
+            await close.catch((e) => console.warn(`[engine] message ${id}: close request ${r.id}:`, (e as Error).message));
+          }
+        } finally { answering.delete(id); }
+        const preflight = fresh.phase === "preflight";
+        const out = await wake(id, (x) => {
+          const message = [
+            names.length ? answeredInstead(names) : null, ready.length && !preflight ? nowAvailable(ready) : null,
+            preflight ? null : x.pending?.message, msg,
+          ].filter(Boolean).join("\n\n");
+          x.pending = !preflight && x.pending ? { ...x.pending, message } : { ...pending, message };
+          // Past preflight without the secrets it waited for, as approving would; the steps before `target` still run.
+          if (preflight) { x.phase = "steps"; x.agent_secrets_checked = true; }
+          x.note = "message from you";
+        }, `resuming ${preflight ? "past preflight" : (fresh.pending?.step ?? target)} with your message${names.length ? `; no longer waiting for ${names.join(", ")}` : ""}`);
+        if (names.length) await event(fresh, "secret", fresh.step, `answered with a message instead: no longer waiting for ${names.join(", ")}`, { names });
+        return summarize(out);
       }
       const out = await wake(id, (x) => {
         x.pending = pending;
         x.step = target;
         x.phase = "steps";
         x.approved = null;
-        if (x.iteration >= x.max_iterations) x.max_iterations = x.iteration + 1;
+        regrant(x);
         x.note = "message from you";
       }, `resuming ${target} with your message`);
       // Moving to the same column the resumed loop's syncCard targets, so their order doesn't matter.
@@ -1597,6 +1759,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       const all = await s.secrets.requests().catch(() => []);
       for (const d of docs) {
         redactors.delete(d.project);
+        if (answering.has(d.id)) continue;   // message() is resuming it
         const mine = all.filter((r) => r.run === d.id);
         const names = d.waiting_on?.secrets ?? [];
         if (mine.some((r) => r.state === "open" && names.includes(r.name))) continue;
