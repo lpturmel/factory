@@ -37,10 +37,11 @@ when it applies and what to look for, and tune lanes in the front matter.
 
 - [ ] Scope: the change does what the task (as scoped in `spec.md`) asks, and nothing outside it
 - [ ] Correctness: no blocking findings
-  - logic errors, unhandled errors and edge cases on the changed paths
-  - broken contracts between modules (callers, types, formats the change affects)
-  - concurrency and resource handling (leaks, locks, cleanup) where the code touches them
-  - the change follows the repository's conventions and existing patterns
+  - logic errors, unhandled errors and edge cases on both backend and frontend paths (including HTTP status discrimination such as `404` vs. transient `5xx`/network errors, retry paths and caching of failures)
+  - broken contracts between modules and with external third-party APIs (required vs. optional fields, `2xx` error/rejection envelopes, and test fakes matching real provider constraints)
+  - queries and migrations: transactions where needed, additive/reversible-safe migrations, and supporting indexes for new `WHERE`/`ORDER BY` lookups (especially on unauthenticated routes)
+  - concurrency, config boundary validation and resource handling (leaks, locks, cleanup, header/URL safety)
+  - the change follows the repository's conventions, error traits and existing patterns
 - [ ] Tests: new or changed behavior is covered; no test was weakened, skipped, deleted or special-cased to pass
 - [ ] Docs: user-facing docs or help text are updated where the behavior they describe changed
 
@@ -48,5 +49,6 @@ when it applies and what to look for, and tune lanes in the front matter.
 
 - [ ] Security (when the change touches authentication, authorization, secrets, untrusted input or network exposure): no blocking findings
   - access checks on every new or changed entry point
-  - secrets never logged, returned in errors or written to disk in clear
-  - untrusted input validated; no injection through queries or shell commands
+  - secrets and tokens never logged, returned in errors, written to disk in clear, or exposed by derived `Debug`/`Serialize` on types holding them ("nothing logs/serializes it today" is blocking)
+  - untrusted input validated; no injection through queries, templates or shell commands
+  - abuse, spam and resource-exhaustion (DoS) on unauthenticated endpoints (amplification, unindexed lookups, attacker-controlled text echoed into outbound messages); fixable in-scope mitigations are blocking even on escalating PRs

@@ -52,6 +52,48 @@ to look for.
 - Don't fix anything. You verify; the build step fixes. You may run read-only
   commands and the project's checks.
 
+### Blocking findings vs. nits
+
+Do not downgrade a real defect to a nit or defer it to a human approver.
+Even when a change will escalate for human approval, fixable defects fail
+the review lane so the builder resolves them before escalation.
+
+Always treat these as **blocking** (fail the item with `file:line — what → fix`):
+- **Security, abuse or DoS on new or changed paths** whenever an in-scope
+  mitigation exists (for example: unauthenticated spam/amplification,
+  attacker-controlled text echoed into outbound messages, or an unindexed
+  database scan on an unauthenticated endpoint).
+- **Secret or token exposure in type representations:** any type holding
+  plaintext or sealed secrets/tokens whose derived `Debug`, `Display` or
+  `Serialize` can emit them. "Nothing logs or serializes it today" is not a
+  pass.
+- **Broken error, retry or state handling:** conflating transient server/network
+  errors (`5xx`, `429`, offline) with permanent client errors (`404`),
+  permanently caching transient failures, or ignoring soft errors/rejections
+  inside a `2xx` external API response.
+- **Explicit repo rule violations in newly added code:** if a project rule or
+  skill forbids a pattern (such as `< 16px` mobile inputs, missing
+  `std::error::Error` on public errors, or unvalidated startup credentials),
+  new code must follow it even if older code elsewhere predates the rule.
+
+Leave **nits** for genuinely optional style, naming, or out-of-scope follow-ups
+(such as data-rewriting migrations or product decisions outside `spec.md`).
+
+### Lane ownership and external APIs
+
+- **No cracks between lanes:** a code-correctness lane covers **both backend
+  and frontend logic** (data fetching, HTTP status discrimination, retries,
+  caching, edge cases) unless another lane explicitly owns frontend logic. A
+  visual/UI lane focuses on UI behavior and design, not as an excuse for
+  frontend logic bugs to go unchecked.
+- **Outbound third-party APIs and test fakes:** when a diff adds or changes a
+  client for an external API, check the request/response contract against the
+  provider's official documentation (required vs. optional fields, structured
+  vs. primitive shapes, and `2xx` error/rejection envelopes) whenever docs or
+  web lookup are available—not only against the PR's own test fake. Verify that
+  any new fake enforces the provider's real constraints instead of accepting
+  looser payloads. If docs cannot be checked, say so in the evidence.
+
 ### Run it, don't just read it
 
 If a claim can be run in a few minutes, the evidence is the run.
