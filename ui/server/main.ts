@@ -142,30 +142,34 @@ export async function startServer(opts: { home?: string; port?: number; agentPor
   s.backlog.start();
   s.scheduler.start();
   // Under the LaunchAgent: pull merges into this checkout, rebuild, and restart (update/index.ts).
-  if (process.env.FACTORY_AUTO_UPDATE === "1") {
-    createUpdater({
-      repo: resolve(import.meta.dir, "..", ".."),
-      running: async () => (await s.engine.list({ active: true })).filter((r) => r.state === "running").length,
-    }).start();
-  }
+  const updater = process.env.FACTORY_AUTO_UPDATE === "1"
+    ? createUpdater({
+        repo: resolve(import.meta.dir, "..", ".."),
+        running: async () => (await s.engine.list({ active: true })).filter((r) => r.state === "running").length,
+      })
+    : null;
+  updater?.start();
   console.log(`factory: http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${server.port} (${isLoopbackBind(hostname) ? "loopback only" : "loopback + tailscale only"})  agents: http://127.0.0.1:${agentServer.port}  (home ${s.paths.home})`);
-  return { server, agentServer, services: s };
+  return { server, agentServer, services: s, updater };
 }
 
 if (import.meta.main) {
-  const { server, agentServer, services } = await startServer();
+  const { server, agentServer, services, updater } = await startServer();
   let shuttingDown = false;
   const onSignal = (sig: NodeJS.Signals) => {
-    if (shuttingDown) return;
+    if (shuttingDown) {
+      process.exit(sig === "SIGINT" ? 130 : 143);
+    }
     shuttingDown = true;
     console.log(`factory: received ${sig}, stopping active runs...`);
+    updater?.stop();
     services.inbox.stop();
     services.usage.stop();
     services.backlog.stop();
     services.scheduler.stop();
     server.stop(true);
     agentServer.stop(true);
-    void services.engine.shutdown().finally(() => process.exit(0));
+    void Promise.race([services.engine.shutdown(), Bun.sleep(10_000)]).finally(() => process.exit(0));
   };
   process.on("SIGTERM", () => onSignal("SIGTERM"));
   process.on("SIGINT", () => onSignal("SIGINT"));
