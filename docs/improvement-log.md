@@ -12,6 +12,45 @@ proposal. "Proposals for you" are changes the card can't make itself (this
 repo's `.factory/`, other projects' `.factory/`, engine and UI logic): tick or
 delete one once you've handled it, and the card leaves it alone.
 
+## 2026-12-04 · factory-20261204-0500-b75f
+
+Window: 2026-12-03T05:00:20Z → 2026-12-04T05:00:04Z · Runs: factory 1 (done 1), platform 3 (done 2, needs-you 1). This run is excluded. The previous 14 days hold exactly last night's 20 runs, so that column is last night's table.
+
+| Measure | This window | Previous 14 days |
+|---|---|---|
+| Runs that needed the human (needs-you, a message or waiting on secrets) | 2 of 4 (`platform-20261203-0430-74f9`, `platform-20261203-1744-a145`) | 4 of 20 |
+| Human messages (feedback files) | 5 (74f9 ×2, a145 ×3) | 4 |
+| Spec NEEDS-INFO | 0 | 3 |
+| Approve ESCALATE | 1 (a145) | 1 |
+| Review passed on the first try | 0 of 4 (9eb8 security; 74f9 UI; 0fa2 UI + code; a145 code + API) | 14 of 19 |
+| Mean iterations | 5.0 (20 / 4; 3.0 without a145) | 1.4 |
+| Failed or cancelled | 0 | 0 |
+| Escapes (problems found after a passing review) | 2 (a145 review-10 PASS → ci-10 E2E 403 at `e2e/tests/email.rs:69,:112`; 74f9 and 0fa2 UI lanes ticked light mode readable, then the human's platform #301 fixed light-theme contrast, mostly older app-wide debt, and added a contrast test) | 2 |
+| UI changes reviewed with screenshots | 3 of 3 (74f9, 0fa2, a145, by platform's UI lane) | 1 of 11 |
+| API changes reviewed with real requests | 0 of 1 (a145 `POST /v1/auth/verify-email`, judged from bindings and code) | 0 of 2 |
+| Runs with a UI or API claim ticked without running what could be run | 1 (a145 API lane) | 12 |
+| CI red on a run's PR or on the base after its merge | 1 (a145 PR #302: E2E runs 47230298837, 47240125494; the scheduled base E2E 47073838588 after web-only #297 failed in environment startup and is not attributed) | 0 |
+
+Where the human was needed, and why only one change follows:
+
+- `74f9`: secret request for staging console credentials denied; the human supplied a session cookie instead. The secrets gate stays.
+- `a145`: 6 out-of-iterations stops while builds 3-8 changed no code on a broken Docker host (proposal 1), new E2E tests first run and red in CI twice (proposal 2), and an ESCALATE over a new infra dependency and auth surface, a gate that stays.
+
+### Earlier changes
+
+- 2026-12-03 #1 (`factory screenshot`): helped, partly. a145 used it in build-1 (`screenshots/build-1/`) and its UI lane (`screenshots/review-10-ui/`). Hand-written Playwright persisted where a state needed a mocked `/api`, a cookie or clicks: 74f9 build (`pw/shots*.mjs`), 0fa2 build and both lanes, a145 UI lane after the helper captured a blank state. Kept; watch for a cookie- and route-mock-capable helper if this repeats.
+- 2026-12-03 #2 (`factory-verification` "Run it, don't just read it"): no signal yet. No factory UI or API run in the window; platform's UI lanes already asked for screenshots, and a145's API lane still read code (0 of 1). The FAILs in 74f9 and 0fa2 were real blockers, not nits. No revert.
+
+### Changes
+
+1. `skills/factory-step/SKILL.md`, `## Before you finish`: a builder whose step changed code reads the project's `$FACTORY_PROJECT_ROOT/.factory/verify.md` (its prompt doesn't include it), checks the items that apply the way their guidance says (for a screen: each changed state, including loading, empty and error, at desktop and the narrowest spec width, with `factory screenshot`), fixes what fails and says what it checked. Evidence: `platform-20261203-0430-74f9` took 4 iterations as its UI lane failed 3 times on items in platform's `verify.md` (a failed request shown as "No deployments yet", endless skeletons, layout shifts, clipped error states at phone width); build-1 shot only loaded states and said loading was "covered only by inspection". `platform-20261203-1604-0fa2` took 3 iterations: review-1 found an overflow at 1440 and a skeleton→loaded shift, and build-1 took no screenshots. Root cause: `engine.ts` passes the checklist only to verify steps. Expect: UI runs' build-1 outputs name the checklist items they checked, with images under `screenshots/build-1/`; fewer UI-lane FAILs on loading, error, layout-shift and narrow-width items; first-try passes rise and mean iterations fall below 3 for UI runs. Watch that build turns don't grow much longer.
+
+### Proposals for you
+
+- [ ] Engine: when a build reports a host blocker it can't fix (and changed no code), stop the run once with that reason instead of looping build→checks until iterations run out. Why: in `platform-20261203-1744-a145`, builds 3-8 changed no code; from build-5 on they said "A human has to unblock this" (corrupt Docker Desktop containerd store). The run hit 3 out-of-iterations stops (22:14, 22:32, 22:58Z), two answered by a bare `resumed` before the human repaired Docker at 23:41Z; feedback-2 asks to "stop and report rather than keep rewriting code". First seen 2026-12-04, seen 1×.
+- [ ] platform `.factory/` (build step or checks): when a diff adds or changes `e2e/**`, smoke-test it locally before review (start the fakes from `e2e/fakes` with that directory first on `sys.path`, run the changed target where possible), and have the review's Tests item name the CI E2E run rather than tick new E2E tests from reading. Why: in a145 the new E2E target first ran in CI and was red twice, 47230298837 (`e2e/fakes/email.py` shadowed Python's `email`) and 47240125494 (403 at `e2e/tests/email.rs:69,:112`, uninvited fixtures), each costing a human message (feedback-2, feedback-3), the second after review-10 passed. First seen 2026-12-04, seen 1×.
+- [ ] `.factory/checks.md` (this repo): install locked dependencies before testing, e.g. `(cd ui && bun install --frozen-lockfile)` before `bun test`. Why: worktrees start without `ui/node_modules`, so the first `factory check` fails with "Cannot find package 'yaml'/'marked'"; seen in this run before any change, and earlier in factory 8c81 and 53e7, which ran `bun install` by hand. First seen 2026-12-04, seen 1×.
+
 ## 2026-12-03 · factory-20261203-0500-9eb8
 
 Window: 2026-11-26T05:00Z → 2026-12-03T05:00Z (first night: last 7 days) · Runs: factory 17 (done 17), platform 3 (done 2, waiting-secrets 1). This run is excluded. The 14 days before the window hold no runs, so there is no comparison yet.
