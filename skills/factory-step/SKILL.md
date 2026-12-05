@@ -56,11 +56,13 @@ and run it again.
 
 If your step changed code, a fresh review checks it next against the project's
 checklist, `$FACTORY_PROJECT_ROOT/.factory/verify.md`, which your prompt doesn't
-include. Read it (if it exists) and check yourself the items that apply to your
-change, the way their guidance says: for a screen, each changed state
-(including loading, empty and error) at desktop and the narrowest width the
-spec names, with `factory screenshot`. Fix what fails, and say in your output
-what you checked.
+include. That holds on every iteration that changes code, including one that
+only fixes a review's findings: the review judges every item again, not just
+the ones it failed. Read the whole file (if it exists), not its top, and check
+yourself the items that apply to your change, the way their guidance says: for
+a screen, each changed state (including loading, empty and error) at desktop
+and the narrowest width the spec names, with `factory screenshot`. Fix what
+fails, and say in your output what you checked.
 
 ## Secrets
 

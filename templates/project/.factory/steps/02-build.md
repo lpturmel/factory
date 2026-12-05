@@ -15,7 +15,9 @@ You build one iteration of this run in the worktree, and commit.
   - the latest `review-<n>.md`: its unchecked items under `## Checks` and its
     notes for the builder,
   - every `feedback-*.md` (the human's words; they override the spec where
-    they conflict).
+    they conflict),
+  - the project checklist again, all of it, before you finish (`factory-step`,
+    Before you finish): the review re-judges every item.
 - Your own earlier `build-<n>.md`, for context.
 
 ## Rules
