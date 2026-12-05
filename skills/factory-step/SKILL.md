@@ -51,16 +51,22 @@ work on your own and finish.
 
 Run `factory check` from the worktree. It runs the project's checks
 (`.factory/checks.md`) and ends with `CHECKS PASS` or `CHECKS FAIL`. Put the
-result in your output. If checks fail and fixing them is your job, fix them
-and run it again.
+result in your output. If checks fail and fixing them is your job, fix the
+cause within the spec's scope and run it again. Don't work around a failure
+your change didn't cause (the host, a flaky test, a service that's down) in
+build, CI or check config: leave it, say in your output what blocks and what
+you ran, and finish. A bug you find outside the spec goes in your output as a
+follow-up, not into this change.
 
 If your step changed code, a fresh review checks it next against the project's
 checklist, `$FACTORY_PROJECT_ROOT/.factory/verify.md`, which your prompt doesn't
-include. Read it (if it exists) and check yourself the items that apply to your
-change, the way their guidance says: for a screen, each changed state
-(including loading, empty and error) at desktop and the narrowest width the
-spec names, with `factory screenshot`. Fix what fails, and say in your output
-what you checked.
+include. That holds on every iteration that changes code, including one that
+only fixes a review's findings: the review judges every item again, not just
+the ones it failed. Read the whole file (if it exists), not its top, and check
+yourself the items that apply to your change, the way their guidance says: for
+a screen, each changed state (including loading, empty and error) at desktop
+and the narrowest width the spec names, with `factory screenshot`. Fix what
+fails, and say in your output what you checked.
 
 ## Secrets
 
