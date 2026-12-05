@@ -34,7 +34,9 @@ You build one iteration of this run in the worktree, and commit.
   verify list, settings).
 - Update tests as the feature needs; never weaken, skip or special-case a test
   to pass. The review fails that.
-- Run `factory check` before you finish. If it fails, fix the cause.
+- Run `factory check` before you finish. If it fails, fix the cause within
+  the spec's scope; don't work around a failure your change didn't cause
+  (see `factory-step`).
 - If you can't finish (a contradiction in the spec, missing access), commit
   what is sound and say exactly what blocks you.
 

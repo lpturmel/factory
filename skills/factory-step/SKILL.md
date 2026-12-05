@@ -51,8 +51,12 @@ work on your own and finish.
 
 Run `factory check` from the worktree. It runs the project's checks
 (`.factory/checks.md`) and ends with `CHECKS PASS` or `CHECKS FAIL`. Put the
-result in your output. If checks fail and fixing them is your job, fix them
-and run it again.
+result in your output. If checks fail and fixing them is your job, fix the
+cause within the spec's scope and run it again. Don't work around a failure
+your change didn't cause (the host, a flaky test, a service that's down) in
+build, CI or check config: leave it, say in your output what blocks and what
+you ran, and finish. A bug you find outside the spec goes in your output as a
+follow-up, not into this change.
 
 If your step changed code, a fresh review checks it next against the project's
 checklist, `$FACTORY_PROJECT_ROOT/.factory/verify.md`, which your prompt doesn't
