@@ -15,6 +15,36 @@
 .run-attn-detail { color: var(--stone); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-attn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
+/* inline questions form inside the attention banner */
+.run-attn-q { flex-direction: column; align-items: stretch; gap: var(--sp-4); }
+.run-attn-q-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); }
+.run-attn-q-head strong { font-weight: 500; }
+.q-form { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.q-list { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.q-item { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border-radius: 12px; background: var(--slab); border: 1px solid var(--line-soft); min-width: 0; }
+.q-head { display: flex; align-items: flex-start; gap: var(--sp-3); min-width: 0; }
+.q-num { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--ember-bg); color: var(--ember); font-family: var(--mono); font-size: 11px; font-weight: 600; margin-top: 1px; }
+.q-text { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; flex: 1; }
+.q-prompt { font-size: 14.5px; font-weight: 500; color: var(--bone); line-height: 1.4; overflow-wrap: anywhere; }
+.q-ctx { font-size: 13px; color: var(--stone); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.q-opts { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.q-opt { display: flex; align-items: flex-start; gap: var(--sp-3); min-height: var(--ctl); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--well); cursor: pointer; transition: border-color var(--quick) ease, background var(--quick) ease; }
+.q-opt:hover { border-color: var(--line-hover); background: var(--raise); }
+.q-opt.on { border-color: var(--ember); background: var(--ember-bg); }
+.q-opt input[type="radio"] { appearance: none; -webkit-appearance: none; flex: none; width: 16px; height: 16px; margin: 2px 0 0; border-radius: 50%; border: 1.5px solid var(--line-strong); background: var(--slab); position: relative; cursor: pointer; transition: border-color var(--quick) ease; }
+.q-opt.on input[type="radio"] { border-color: var(--ember); }
+.q-opt.on input[type="radio"]::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--ember); }
+.q-opt-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.q-opt-label { font-size: 13.5px; font-weight: 500; color: var(--bone); overflow-wrap: anywhere; }
+.q-opt-desc { font-size: 12.5px; color: var(--stone); line-height: 1.4; overflow-wrap: anywhere; }
+.q-opt.on .q-opt-desc { color: var(--bone-2); }
+.q-custom { margin-top: var(--sp-1); }
+.q-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.q-status { font-size: 12.5px; color: var(--stone); }
+@media (pointer: coarse) {
+  .q-opt { min-height: var(--hit); }
+}
+
 .run-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-6); }
 
 /* steps: a vertical rail; the dashed iris bracket marks the fail → build loop */

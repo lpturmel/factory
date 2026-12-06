@@ -133,10 +133,15 @@ function NeedsCard(props: { run: RunSummary; project: string }) {
         <Show when={att()?.action === "secrets"}>
           <a class="btn approve" href={href("/secrets")}>Grant key</a>
         </Show>
+        <Show when={att()?.action === "answer"}>
+          <a class="btn approve" href={runHref(r())}>Answer</a>
+        </Show>
         <Show when={att()?.action === "resume"}>
           <button type="button" class="btn approve" disabled={busy()} onClick={() => void act("resume")}>{busy() ? "Resuming…" : "Resume"}</button>
         </Show>
-        <a class="btn text" href={runHref(r())}>Open run</a>
+        <Show when={att()?.action !== "answer"}>
+          <a class="btn text" href={runHref(r())}>Open run</a>
+        </Show>
       </div>
     </article>
   );

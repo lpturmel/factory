@@ -178,7 +178,7 @@ export interface Attention {
   headline: string;
   /** The full engine note, or null when it adds nothing beyond the headline. */
   detail: string | null;
-  action: "approve" | "secrets" | "resume";
+  action: "approve" | "secrets" | "answer" | "resume";
 }
 
 const stepName = (file: string): string => file.replace(/^\d+-/, "").replace(/\.md$/, "");
@@ -214,6 +214,12 @@ export function attention(r: RunSummary | null | undefined): Attention | null {
       : "Needs secrets";
     const d = detailOf(headline);
     return { headline, detail: d && /^waiting for secrets:/.test(d) ? null : d, action: "secrets" };
+  }
+  const qCount = r.waiting_on?.questions ?? 0;
+  if (qCount > 0) {
+    const who = r.step ? stepName(r.step) : "agent";
+    const headline = clip(`${who} has ${qCount} ${qCount === 1 ? "question" : "questions"}`, HEADLINE_MAX);
+    return { headline, detail: detailOf(headline), action: "answer" };
   }
   const headline = note ? noteHeadline(note) : "Needs you";
   return { headline, detail: detailOf(headline), action: "resume" };

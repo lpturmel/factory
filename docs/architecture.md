@@ -175,7 +175,7 @@ checks: {passed: 7, total: 10}
 branch: factory/api-server-20261201-1530-ab12
 worktree: /Users/me/dev/api-server/.factory/worktrees/...
 sessions: {03-build.md: "<harness session id>"}
-waiting_on: null        # null | {secrets: [NAME]} | {human: "approve"}
+waiting_on: null        # null | {secrets: [NAME]} | {human: "approve"} | {questions: N}
 pr: null
 started_at / updated_at / finished_at
 ```
@@ -256,7 +256,14 @@ Body: the comment or review text.
    the base or stop over conflicts with it. `local` mode never pushes.
 4. **Verdicts.** A failing verdict with `on_fail` jumps back and increments
    `iteration`. Out of iterations → `needs-you`; resume, a message or a reject
-   then allows three more loops back (`resumeIterations`), not one.
+   then allows three more loops back (`resumeIterations`), not one. A failing
+   verdict without `on_fail` (such as `01-spec.md` `NEEDS-INFO` or an agent
+   approver's `ESCALATE`) stops the run in `needs-you`. If the step's output
+   has a `## Questions` section (`ui/src/shared/questions.ts`), the engine
+   records `waiting_on: {questions: N}` and `GET /api/runs/:id` returns the
+   parsed `questions` (each with its suggested options); the run page shows
+   them inline with selectable choices and a custom "Other" answer field that
+   posts to `/api/runs/:id/message` and resumes the step.
    **Script failures the builder can't fix.** A script step records the HEAD
    and content (git tree of the whole worktree) it ran on. When it fails:
    - Output matching one of the host's `repair:` rules runs that rule's command

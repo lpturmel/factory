@@ -10,6 +10,7 @@ import { ACTIVE_RUN_STATES, HARNESS_LABELS, TASK_STATUSES, formatRunner, parseRu
 import { ApiError, type Transport } from "./api.ts";
 import { slugify } from "./format.ts";
 import { nextAfter, parseCron } from "../shared/cron.ts";
+import { parseQuestions } from "../shared/questions.ts";
 
 export class MockHttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -345,9 +346,37 @@ export class MockBackend {
     const ms = this.makeRun("factory", "markdown-steps", { kind: "goal", state: "done", runner: "claude-code/sonnet/high", step: "03-review.md", iteration: 2, checks: [8, 8], started: 60 * 28, finished: 60 * 26, note: "All 8 checks pass · merged", pr: 39 }, at);
     ms.iterations = [{ n: 1, passed: 5, total: 8 }, { n: 2, passed: 8, total: 8 }];
 
-    const rl = this.makeRun("api-server", "rate-limit", { kind: "task", state: "running", runner: "codex/default/high", step: "01-spec.md", started: 6, note: "Writing the spec" }, at);
+    const rl = this.makeRun("api-server", "rate-limit", { kind: "task", state: "needs-you", runner: "codex/default/high", step: "01-spec.md", started: 6, note: "01-spec.md said NEEDS-INFO", waiting_on: { questions: 2 } }, at);
+    const rlSpec = [
+      "# Spec",
+      "",
+      "## Summary",
+      "",
+      "- Needs two product decisions before scoping the rate-limit middleware",
+      "- Existing keys live in `src/auth/keys.ts` with no quota columns yet",
+      "",
+      "## Verdict",
+      "",
+      "Decision: NEEDS-INFO",
+      "Risk: medium",
+      "",
+      "## Questions",
+      "",
+      "1. **How should the limit window be tracked across API replicas?**",
+      "   - **In-memory sliding window per process (Recommended)** — zero new infrastructure, matches the single-node deploy today.",
+      "   - **Redis token bucket** — exact global counts across replicas, requires adding Redis to local dev and CI.",
+      "   - **Postgres counter table** — durable without Redis, adds a write per request.",
+      "",
+      "2. **What should happen when a key exceeds its limit?**",
+      "   - **Return 429 with Retry-After header** — standard HTTP throttling; clients back off cleanly.",
+      "   - **Log and warn only (soft limit)** — observe real traffic first without rejecting requests.",
+      "",
+    ].join("\n");
+    rl.outputs.set("spec.md", rlSpec);
+    const rlStep = rl.steps.find((s) => s.file === "01-spec.md");
+    if (rlStep) { rlStep.output = "spec.md"; rlStep.verdict = "NEEDS-INFO"; rlStep.summary = ["Needs two product decisions before scoping the rate-limit middleware"]; }
     this.ev(rl, "status", "dispatched · worktree factory/rate-limit", now - 6 * MIN);
-    this.ev(rl, "step", "01-spec.md: READY · risk low", now - 4 * MIN);
+    this.ev(rl, "verdict", "01-spec.md: NEEDS-INFO", now - 4 * MIN);
 
     const oc = this.makeRun("mobile-app", "offline-crash", { kind: "goal", state: "running", runner: "antigravity/default/high", host: "devbox", step: "02-build.md", iteration: 1, checks: [2, 5], started: 22, note: "Iteration 1 · 2 of 5 checks pass" }, at);
     const t = this.projects.get("mobile-app")!.tasks.find((x) => x.slug === "offline-crash")!;
@@ -469,8 +498,18 @@ export class MockBackend {
 
   private runDetail(r: MRun): RunDetail {
     const files = [...r.outputs.entries()].map(([name, text]) => ({ name, size: text.length, mtime: r.sum.updated_at }));
+    let questions: RunDetail["questions"];
+    if (r.sum.state === "needs-you" && !r.sum.waiting_on?.human && r.sum.step) {
+      const out = r.steps.find((s) => s.file === r.sum.step)?.output;
+      const text = out ? r.outputs.get(out) : null;
+      if (text) {
+        const parsed = parseQuestions(text);
+        if (parsed.length) questions = parsed;
+      }
+    }
     return structuredClone({
       run: r.sum, steps: r.steps, checklist: r.checklist, iterations: r.iterations, secrets: r.secrets, files, screenshots: r.shots, log: r.log,
+      ...(questions ? { questions } : {}),
       branch: `factory/${r.sum.task}`, worktree: `${this.projects.get(r.sum.project)?.meta.displayPath}/.factory/worktrees/${r.sum.id}`, cost: r.cost,
     });
   }

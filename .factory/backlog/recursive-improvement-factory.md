@@ -4,13 +4,13 @@ status: done
 kind: goal
 order: 17
 created_at: 2026-12-03T04:42:19Z
-updated_at: 2026-12-04T05:13:42Z
+updated_at: 2026-12-05T05:15:26Z
 schedule_since: 2026-12-03T04:42:25Z
 schedule: 0 0 * * *
 schedule_enabled: true
-run: factory-20261204-0500-b75f
-schedule_last_at: 2026-12-04T05:00:03.968Z
-schedule_last: dispatched factory-20261204-0500-b75f
+run: factory-20261205-0500-2b07
+schedule_last_at: 2026-12-05T05:00:16.198Z
+schedule_last: dispatched factory-20261205-0500-2b07
 ---
 
 The recursive improvement factory. Every night at 00:00 this card looks at how the factory's agents did since it last ran, and makes the factory's directives a little better: clearer for the agents, better outcomes, verification that catches what the human would catch, and less of the human's attention where a safe default exists. Each night builds on the one before. It measures, makes a few small changes, writes down what it expects to happen, and the next night checks whether it did. Nobody is awake when it runs.

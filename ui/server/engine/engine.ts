@@ -12,6 +12,7 @@ import type {
   RunEventKind, RunState, RunStepStatus, RunSummary, Step, Task, TaskStatus,
 } from "../../src/shared/model.ts";
 import { ACTIVE_RUN_STATES, EFFORTS, formatRunner, HARNESS_IDS, linkedIssue, parseRunner, screenshotStem } from "../../src/shared/model.ts";
+import { parseQuestions } from "../../src/shared/questions.ts";
 import { badRequest, conflict, HttpError, notFound } from "../core/http.ts";
 import { nowIso, parseMd } from "../core/md.ts";
 import { SLUG } from "../core/paths.ts";
@@ -605,11 +606,12 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     await event(d, "verdict", step.file, `${step.file}: ${v}`, { verdict: v, output });
   }
 
-  async function finishVerdict(d: RunDoc, step: Step, v: string, output: string, ran?: Pick<HistoryEntry, "head" | "content">): Promise<Outcome> {
+  async function finishVerdict(d: RunDoc, step: Step, v: string, output: string, ran?: Pick<HistoryEntry, "head" | "content">, outputText?: string): Promise<Outcome> {
     await recordVerdict(d, step, v, output, ran);
     const out = verdictOutcome(step, v);
     if (out.kind === "goto" && !out.target) {
-      await needsYou(d, `${step.file} said ${v}`);
+      const qCount = outputText ? parseQuestions(outputText).length : 0;
+      await needsYou(d, `${step.file} said ${v}`, qCount ? (x) => { x.waiting_on = { questions: qCount }; } : undefined);
       return { kind: "stop" };
     }
     return out;
@@ -965,7 +967,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       await update(d.id, (x) => { x.history.push({ step: step.file, iteration: x.iteration, verdict: null, output: bad, state: "invalid", at: nowIso() }); });
       return giveUpOrRetry(`${step.file}: no \`Verdict: ${step.verdict.join("|")}\` line in ${writes}`);
     }
-    return finishVerdict(d, step, v, writes);
+    return finishVerdict(d, step, v, writes, undefined, text);
   }
 
   /**
@@ -1228,7 +1230,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
     await writeFile(join(dir, writes), merged, "utf8");
     await ctx.conn.writeFile(`${outDir}/${writes}`, merged);
     const v = await scoreReview(d, ctx, step, merged, writes, all ? PASS : FAIL);
-    return finishVerdict(await mustRead(d.id), step, v ?? FAIL, writes);
+    return finishVerdict(await mustRead(d.id), step, v ?? FAIL, writes, undefined, merged);
   }
 
   // ---------- merge ----------
@@ -1576,6 +1578,16 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       for (const h of d.history) if (!known.has(h.step)) { known.add(h.step); stepRows.push(await rowFor(h.step, "agent", null)); }
       let log: string[] = r.body.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
       if (log.length > 500) log = log.slice(-500);
+      let questions: RunDetail["questions"];
+      if (d.state === "needs-you" && !d.waiting_on?.human && d.step) {
+        const stopOut = stepRows.find((row) => row.file === d.step)?.output;
+        if (stopOut) {
+          try {
+            const parsed = parseQuestions(await readFile(join(dir, stopOut), "utf8"));
+            if (parsed.length) questions = parsed;
+          } catch { /* output file missing */ }
+        }
+      }
       return {
         run: summarize(d),
         steps: stepRows,
@@ -1585,6 +1597,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         files: await store.files(id),
         screenshots: await store.screenshots(id),
         log,
+        ...(questions ? { questions } : {}),
         branch: d.branch,
         worktree: d.worktree,
         cost: { usd: d.cost_usd || null, tokens: d.tokens || null },

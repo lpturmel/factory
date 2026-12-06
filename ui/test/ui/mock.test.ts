@@ -215,6 +215,19 @@ describe("runs", () => {
     const f = m.handle("GET", `/api/runs/${vaultId(m)}/files/spec.md`) as { text: string };
     expect(f.text).toContain("## Summary");
   });
+  test("a NEEDS-INFO run exposes parsed questions and resumes when answered", () => {
+    const m = fresh();
+    const id = tasks(m, "api-server").find((t) => t.slug === "rate-limit")!.run!.id;
+    const before = m.handle("GET", `/api/runs/${id}`) as RunDetail;
+    expect(before.run.state).toBe("needs-you");
+    expect(before.run.waiting_on).toEqual({ questions: 2 });
+    expect(before.questions?.length).toBe(2);
+    expect(before.questions![0].options.length).toBe(3);
+    const after = m.handle("POST", `/api/runs/${id}/message`, { text: "1. In-memory sliding window" }) as RunSummary;
+    expect(after.state).toBe("running");
+    expect(after.waiting_on).toBeNull();
+    expect((m.handle("GET", `/api/runs/${id}`) as RunDetail).questions).toBeUndefined();
+  });
 });
 
 describe("projects", () => {

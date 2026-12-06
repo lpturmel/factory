@@ -8,8 +8,9 @@ import "../styles/run.css";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useParams } from "@solidjs/router";
-import type { CheckItem, LaneStatus, RunDetail, RunEvent, RunScreenshot, RunStepStatus, RunSummary, Step } from "../shared/model.ts";
+import type { CheckItem, LaneStatus, RunDetail, RunEvent, RunQuestion, RunScreenshot, RunStepStatus, RunSummary, Step } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES } from "../shared/model.ts";
+import { type QuestionAnswer, answeredCount, emptyAnswers, formatQuestionAnswers } from "../shared/questions.ts";
 import { useLive } from "../data/store.tsx";
 import { ApiError, type RunAction, api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
@@ -165,8 +166,9 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
         </header>
 
         <Show when={att()}>
-          <AttentionBanner run={r()} steps={props.detail.steps} busy={busy()}
-            onApprove={() => void act("approve")} onReject={() => setDialog("reject")} onResume={() => void act("resume")} onOpen={setFile} />
+          <AttentionBanner run={r()} steps={props.detail.steps} questions={props.detail.questions} busy={busy()}
+            onApprove={() => void act("approve")} onReject={() => setDialog("reject")} onResume={() => void act("resume")}
+            onMessage={() => setDialog("message")} onAnswer={(text) => act("message", { text })} onOpen={setFile} />
         </Show>
 
         <div class="run-body">
@@ -255,40 +257,191 @@ function stoppingStep(run: RunSummary, steps: RunStepStatus[]): RunStepStatus | 
 }
 
 function AttentionBanner(props: {
-  run: RunSummary; steps: RunStepStatus[]; busy: RunAction | null;
-  onApprove: () => void; onReject: () => void; onResume: () => void; onOpen: (f: string) => void;
+  run: RunSummary; steps: RunStepStatus[]; questions?: RunQuestion[]; busy: RunAction | null;
+  onApprove: () => void; onReject: () => void; onResume: () => void; onMessage: () => void;
+  onAnswer: (text: string) => Promise<boolean>; onOpen: (f: string) => void;
 }) {
   const a = () => attention(props.run)!;
   const [more, setMore] = createSignal(false);
   const step = () => stoppingStep(props.run, props.steps);
   const context = () => step()?.summary[0] ?? null;
+  const qs = () => props.questions ?? [];
+  const verdict = () => step()?.verdict?.toUpperCase() ?? null;
+  const isEscalated = () => a().action === "resume" && verdict() === "ESCALATE";
+  const isVerdictStop = () => a().action === "resume" && !!verdict();
+  const qHeadline = () => {
+    const n = qs().length;
+    const who = props.run.step ? stepName(props.run.step) : "agent";
+    return `${who} has ${n} ${n === 1 ? "question" : "questions"}`;
+  };
   return (
-    <section class="run-attn" role="region" aria-label="Needs you">
-      <Ping />
-      <div class="run-attn-main">
-        <strong class="t-ember">{a().headline}</strong>
-        <Show when={context()}><Clamp lines={2} class="quiet" title={context()!}>{context()}</Clamp></Show>
-        <Show when={step()?.output}>
-          <button type="button" class="linkish mono" onClick={() => props.onOpen(step()!.output!)}>{step()!.output}</button>
-        </Show>
-        <Show when={more() && a().detail}><p class="run-attn-detail">{a().detail}</p></Show>
+    <Show when={qs().length > 0} fallback={
+      <section class="run-attn" role="region" aria-label="Needs you">
+        <Ping />
+        <div class="run-attn-main">
+          <strong class="t-ember">{a().headline}</strong>
+          <Show when={context()}><Clamp lines={2} class="quiet" title={context()!}>{context()}</Clamp></Show>
+          <Show when={step()?.output}>
+            <button type="button" class="linkish mono" onClick={() => props.onOpen(step()!.output!)}>{step()!.output}</button>
+          </Show>
+          <Show when={more() && a().detail}><p class="run-attn-detail">{a().detail}</p></Show>
+        </div>
+        <div class="run-attn-actions">
+          <Show when={a().detail}>
+            <button type="button" class="btn text sm" aria-expanded={more() ? "true" : "false"} onClick={() => setMore(!more())}>{more() ? "less ▴" : "details ▾"}</button>
+          </Show>
+          <Show when={a().action === "approve"}>
+            <button type="button" class="btn approve" disabled={!!props.busy} onClick={() => props.onApprove()}>{props.busy === "approve" ? "Approving…" : "Approve"}</button>
+            <button type="button" class="btn" disabled={!!props.busy} onClick={() => props.onReject()}>Reject</button>
+          </Show>
+          <Show when={a().action === "secrets"}>
+            <a class="btn approve" href={href("/secrets")}><Icon name="key" size={14} />Grant secrets</a>
+          </Show>
+          <Show when={a().action === "answer"}>
+            <button type="button" class="btn approve" disabled={!!props.busy} onClick={() => props.onMessage()}><Icon name="message" size={14} />Reply</button>
+          </Show>
+          <Show when={a().action === "resume"}>
+            <Show when={isEscalated()}>
+              <button type="button" class="btn approve" disabled={!!props.busy} onClick={() => props.onApprove()}>{props.busy === "approve" ? "Approving…" : "Approve"}</button>
+              <button type="button" class="btn" disabled={!!props.busy} onClick={() => props.onMessage()}>Reply</button>
+              <button type="button" class="btn" disabled={!!props.busy} onClick={() => props.onReject()}>Reject</button>
+            </Show>
+            <Show when={isVerdictStop() && !isEscalated()}>
+              <button type="button" class="btn approve" disabled={!!props.busy} onClick={() => props.onMessage()}><Icon name="message" size={14} />Reply</button>
+              <button type="button" class="btn" disabled={!!props.busy} onClick={() => props.onResume()}>{props.busy === "resume" ? "Resuming…" : "Resume"}</button>
+            </Show>
+            <Show when={!isVerdictStop()}>
+              <button type="button" class="btn approve" disabled={!!props.busy} onClick={() => props.onResume()}>{props.busy === "resume" ? "Resuming…" : "Resume"}</button>
+            </Show>
+          </Show>
+        </div>
+      </section>
+    }>
+      <section class="run-attn run-attn-q" role="region" aria-label="Questions from the agent">
+        <div class="run-attn-q-head">
+          <Ping />
+          <strong class="t-ember">{qHeadline()}</strong>
+          <span class="grow" />
+          <Show when={step()?.output}>
+            <button type="button" class="linkish mono" onClick={() => props.onOpen(step()!.output!)}>Read {step()!.output}</button>
+          </Show>
+        </div>
+        <QuestionsForm questions={qs()} stepLabel={props.run.step ? stepName(props.run.step) : "agent"} busy={props.busy} onSubmit={props.onAnswer} />
+      </section>
+    </Show>
+  );
+}
+
+/** Interactive answer picker for an agent's `## Questions`: suggested choices + a custom "Other" answer per question. */
+function QuestionsForm(props: {
+  questions: RunQuestion[]; stepLabel: string; busy: RunAction | null;
+  onSubmit: (text: string) => Promise<boolean>;
+}) {
+  const [answers, setAnswers] = createSignal<QuestionAnswer[]>(emptyAnswers(props.questions));
+  const customRefs: (HTMLTextAreaElement | undefined)[] = [];
+  const qKey = createMemo(() => props.questions.map((q) => `${q.question}\0${q.options.map((o) => `${o.label}\0${o.description ?? ""}`).join("\0")}`).join("\n"));
+  createEffect(qKey, () => { setAnswers(emptyAnswers(props.questions)); });
+
+  const patch = (i: number, next: Partial<QuestionAnswer>) =>
+    setAnswers((cur) => cur.map((a, k) => (k === i ? { ...a, ...next } : a)));
+
+  const pickOption = (i: number, choice: number | "other") => {
+    patch(i, { choice });
+    if (choice === "other") requestAnimationFrame(() => customRefs[i]?.focus());
+  };
+
+  const count = () => answeredCount(props.questions, answers());
+  const canSubmit = () => count() > 0 && !props.busy;
+
+  const submit = () => {
+    const text = formatQuestionAnswers(props.questions, answers());
+    if (text) void props.onSubmit(text);
+  };
+
+  const statusText = () => {
+    const n = props.questions.length;
+    const c = count();
+    if (c === 0) return "Pick a choice or write your own answer";
+    if (n > 1 && c < n) return `${c} of ${n} answered · unanswered use the agent's default`;
+    return `Resumes ${props.stepLabel} with your ${n === 1 ? "answer" : "answers"}`;
+  };
+
+  return (
+    <form class="q-form" onSubmit={(e) => { e.preventDefault(); if (canSubmit()) submit(); }}>
+      <ol class="q-list">
+        <For each={props.questions} keyed={false}>
+          {(q, i) => {
+            const ans = () => answers()[i] ?? { choice: q().options.length ? null : "other", custom: "" };
+            const name = `run-q-${i}`;
+            return (
+              <li class="q-item">
+                <div class="q-head">
+                  <Show when={props.questions.length > 1}><span class="q-num num">{i + 1}</span></Show>
+                  <div class="q-text">
+                    <p class="q-prompt">{q().question}</p>
+                    <Show when={q().context}><p class="q-ctx">{q().context}</p></Show>
+                  </div>
+                </div>
+                <Show when={q().options.length > 0} fallback={
+                  <div class="field q-custom">
+                    <div class="field-head">
+                      <label class="field-label" for={`${name}-custom`}>Your answer</label>
+                      <DictateButton target={() => customRefs[i]} what="an answer" />
+                    </div>
+                    <textarea id={`${name}-custom`} ref={(el) => { customRefs[i] = el; }} rows="2" class="textarea"
+                      placeholder="Write your answer…" value={ans().custom}
+                      onInput={(e) => patch(i, { choice: "other", custom: e.currentTarget.value })}
+                      onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSubmit()) { e.preventDefault(); submit(); } }} />
+                  </div>
+                }>
+                  <div class="q-opts" role="radiogroup" aria-label={q().question}>
+                    <For each={q().options} keyed={false}>
+                      {(o, k) => {
+                        const selected = () => ans().choice === k;
+                        return (
+                          <label class={["q-opt", { on: selected() }]}>
+                            <input type="radio" name={name} checked={selected()} onChange={() => pickOption(i, k)} />
+                            <span class="q-opt-body">
+                              <span class="q-opt-label">{o().label}</span>
+                              <Show when={o().description}><span class="q-opt-desc">{o().description}</span></Show>
+                            </span>
+                          </label>
+                        );
+                      }}
+                    </For>
+                    <label class={["q-opt", "q-opt-other", { on: ans().choice === "other" }]}>
+                      <input type="radio" name={name} checked={ans().choice === "other"} onChange={() => pickOption(i, "other")} />
+                      <span class="q-opt-body">
+                        <span class="q-opt-label">Other</span>
+                        <span class="q-opt-desc">Write your own answer</span>
+                      </span>
+                    </label>
+                  </div>
+                  <Show when={ans().choice === "other"}>
+                    <div class="field q-custom">
+                      <div class="field-head">
+                        <label class="field-label" for={`${name}-other`}>Your answer</label>
+                        <DictateButton target={() => customRefs[i]} what="an answer" />
+                      </div>
+                      <textarea id={`${name}-other`} ref={(el) => { customRefs[i] = el; }} rows="2" class="textarea"
+                        placeholder="Write your answer…" value={ans().custom}
+                        onInput={(e) => patch(i, { choice: "other", custom: e.currentTarget.value })}
+                        onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSubmit()) { e.preventDefault(); submit(); } }} />
+                    </div>
+                  </Show>
+                </Show>
+              </li>
+            );
+          }}
+        </For>
+      </ol>
+      <div class="q-foot">
+        <button type="submit" class="btn approve" disabled={!canSubmit()}>
+          {props.busy === "message" ? "Sending…" : props.questions.length === 1 ? "Send answer" : "Send answers"}
+        </button>
+        <span class="q-status">{statusText()}</span>
       </div>
-      <div class="run-attn-actions">
-        <Show when={a().detail}>
-          <button type="button" class="btn text sm" aria-expanded={more() ? "true" : "false"} onClick={() => setMore(!more())}>{more() ? "less ▴" : "details ▾"}</button>
-        </Show>
-        <Show when={a().action === "approve"}>
-          <button type="button" class="btn approve" disabled={!!props.busy} onClick={() => props.onApprove()}>{props.busy === "approve" ? "Approving…" : "Approve"}</button>
-          <button type="button" class="btn" disabled={!!props.busy} onClick={() => props.onReject()}>Reject</button>
-        </Show>
-        <Show when={a().action === "secrets"}>
-          <a class="btn approve" href={href("/secrets")}><Icon name="key" size={14} />Grant secrets</a>
-        </Show>
-        <Show when={a().action === "resume"}>
-          <button type="button" class="btn approve" disabled={!!props.busy} onClick={() => props.onResume()}>{props.busy === "resume" ? "Resuming…" : "Resume"}</button>
-        </Show>
-      </div>
-    </section>
+    </form>
   );
 }
 

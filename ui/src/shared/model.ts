@@ -211,6 +211,19 @@ export interface PreflightResult {
 
 export interface CheckItem { text: string; state: "pass" | "fail" | "pending" | "running"; note?: string | null }
 
+/** One suggested choice under an agent's question. */
+export interface RunQuestionOption {
+  label: string;
+  description?: string | null;
+}
+
+/** One question the stopping step asked the human (parsed from its `## Questions` section). */
+export interface RunQuestion {
+  question: string;
+  context?: string | null;
+  options: RunQuestionOption[];
+}
+
 export interface RunSummary {
   id: string;
   project: string;
@@ -224,7 +237,7 @@ export interface RunSummary {
   iteration: number;
   max_iterations: number;
   checks: { passed: number; total: number } | null;
-  waiting_on: { secrets?: string[]; human?: string } | null;
+  waiting_on: { secrets?: string[]; human?: string; questions?: number } | null;
   pr: { number: number; url: string } | null;
   started_at: string;
   updated_at: string;
@@ -266,6 +279,8 @@ export interface RunDetail {
   /** Images a step or review lane kept as evidence ($FACTORY_SCREENSHOT_DIR), by output file. */
   screenshots: RunScreenshot[];
   log: string[];                // run.md body lines
+  /** Questions the stopping step asked (parsed from its `## Questions` section), when the run waits on you. */
+  questions?: RunQuestion[];
   branch: string | null;
   worktree: string | null;
   cost: { usd: number | null; tokens: number | null };

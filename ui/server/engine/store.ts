@@ -60,7 +60,7 @@ export interface RunDoc {
   /** What the run branched from and diffs against: `origin/<base>` for PR merge modes (fetched), else the local base. */
   base_ref?: string | null;
   sessions: Record<string, string>;
-  waiting_on: { secrets?: string[]; human?: string } | null;
+  waiting_on: { secrets?: string[]; human?: string; questions?: number } | null;
   pr: { number: number; url: string } | null;
   started_at: string;
   updated_at: string;

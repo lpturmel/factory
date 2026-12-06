@@ -203,6 +203,73 @@ describe("engine: task runs", () => {
     expect(d.run.max_iterations).toBe(5);
   }, 30_000);
 
+  it("exposes parsed questions on NEEDS-INFO and resumes the step when answered", async () => {
+    rig = makeRig({ steps: {
+      "01-spec.md": STEP({ kind: "agent", role: "spec-writer", writes: "spec.md", verdict: ["READY", "NEEDS-INFO"] }),
+      "02-build.md": STEP({ kind: "agent", role: "builder", writes: "build-{iteration}.md" }),
+    } });
+    rig.addTask("ambiguous");
+    const needsInfo = [
+      "## Summary",
+      "",
+      "- Needs two product decisions before building",
+      "",
+      "## Verdict",
+      "",
+      "Decision: NEEDS-INFO",
+      "",
+      "## Questions",
+      "",
+      "1. **Where should state live?**",
+      "   - **Markdown files** — matches the rest of the app",
+      "   - **SQLite** — faster queries",
+      "",
+      "2. **What is the default retention?**",
+      "   - 7 days",
+      "   - 30 days",
+      "",
+    ].join("\n");
+    rig.plan({ steps: {
+      "01-spec.md": [
+        { write: needsInfo },
+        { write: "## Summary\n\n- Spec ready\n\n## Verdict\n\nDecision: READY\n" },
+      ],
+      "02-build.md": [{ write: "## Summary\n\n- built\n", commit: "done.txt" }],
+    } });
+
+    const run = await rig.engine.dispatch("demo", { task: "ambiguous" });
+    await rig.waitFor(run.id, (s) => s === "needs-you");
+    let d = (await rig.engine.get(run.id))!;
+    expect(d.run.waiting_on).toEqual({ questions: 2 });
+    expect(d.questions).toEqual([
+      {
+        question: "Where should state live?",
+        options: [
+          { label: "Markdown files", description: "matches the rest of the app" },
+          { label: "SQLite", description: "faster queries" },
+        ],
+      },
+      {
+        question: "What is the default retention?",
+        options: [
+          { label: "7 days", description: null },
+          { label: "30 days", description: null },
+        ],
+      },
+    ]);
+
+    await rig.engine.message(run.id, "Answers to your questions:\n\n1. **Where should state live?**\n   Markdown files — matches the rest of the app\n2. **What is the default retention?**\n   14 days");
+    await rig.waitFor(run.id, (s) => s === "done");
+    d = (await rig.engine.get(run.id))!;
+    expect(d.run.waiting_on).toBeNull();
+    expect(d.questions).toBeUndefined();
+    const specCalls = rig.calls().filter((c) => c.step === "01-spec.md");
+    expect(specCalls.length).toBe(2);
+    expect(specCalls[1].resume).toBe(specCalls[0].session);
+    expect(specCalls[1].prompt).toContain("Markdown files");
+    expect(specCalls[1].prompt).toContain("14 days");
+  }, 30_000);
+
   it("retries a step that wrote nothing once, then needs you", async () => {
     rig = makeRig({ steps: { "01-build.md": STEP({ kind: "agent", writes: "build-{iteration}.md" }) } });
     rig.addTask("silent");

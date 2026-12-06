@@ -75,7 +75,13 @@ Risk: low | medium | high
 
 ## Questions
 
-<NEEDS-INFO only: up to three specific questions, each with the options you see>
+<NEEDS-INFO only: up to three specific questions. Write each as a numbered item
+with its suggested options as indented bullets, recommended option first; the
+factory UI displays these as selectable choices plus a custom-answer box.>
+
+1. <specific question>
+   - **<option 1>** — <why recommended or main tradeoff>
+   - **<option 2>** — <main tradeoff>
 ```
 
 Risk: `low` (local, easily reverted, well-tested area), `medium` (several

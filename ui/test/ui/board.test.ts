@@ -164,6 +164,13 @@ describe("attention", () => {
       .toEqual({ headline: "Ready for your approval", detail: null, action: "approve" });
   });
 
+  test("questions", () => {
+    expect(ny("01-spec.md said NEEDS-INFO", { step: "01-spec.md", waiting_on: { questions: 1 } }))
+      .toEqual({ headline: "spec has 1 question", detail: "01-spec.md said NEEDS-INFO", action: "answer" });
+    expect(ny("01-spec.md said NEEDS-INFO", { step: "01-spec.md", waiting_on: { questions: 3 } }))
+      .toEqual({ headline: "spec has 3 questions", detail: "01-spec.md said NEEDS-INFO", action: "answer" });
+  });
+
   test("secrets, one and two", () => {
     const one = attention(run({ state: "waiting-secrets", waiting_on: { secrets: ["GITHUB_TOKEN"] }, note: "waiting for secrets: GITHUB_TOKEN" }));
     expect(one).toEqual({ headline: "Needs secret GITHUB_TOKEN", detail: null, action: "secrets" });
