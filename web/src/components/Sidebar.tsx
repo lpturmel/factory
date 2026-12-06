@@ -1,5 +1,7 @@
-import { LayoutDashboard, Plus, Settings, FolderGit2, Eye, X, KeyRound, CalendarClock } from "lucide-react";
-import type { ProjectSummary } from "../../../shared/types.ts";
+import { api } from "../api/client.ts";
+import { useEffect, useRef, useState } from "react";
+import { LayoutDashboard, Plus, Settings, Box, Layers, Factory, Radio, X, KeyRound, CalendarClock } from "lucide-react";
+import type { ProjectSummary, UsageReport } from "../../../shared/types.ts";
 
 export type Route =
   | { page: "overview" }
@@ -10,225 +12,188 @@ export type Route =
   | { page: "scheduled" }
   | { page: "settings" };
 
+export function Brand() {
+  return (
+    <span className="brand">
+      <svg viewBox="0 0 32 32" fill="currentColor" aria-hidden>
+        <path d="M2 6 5 3h25l-5 7H2zm0 7h21l-5 7H2zm0 10h13l-5 7H2z" />
+      </svg>
+      Factory <span className="badge">v4</span>
+    </span>
+  );
+}
+
+export function ProjectMark({ slug }: { slug: string }) {
+  const index = slug === "factory" ? 3 : [...slug].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 3, 0);
+  const Icon = [Layers, Radio, Box, Factory][index];
+  return <Icon size={17} color={["#b5a0ff", "#67d1f7", "#ffac78", "var(--green)"][index]} aria-hidden />;
+}
+
 export function Sidebar({
   route,
   projects,
-  readyCount,
-  attentionCount,
-  runningCount,
   mobileOpen,
   onCloseMobile,
   onNavigate,
+  connected,
 }: {
   route: Route;
   projects: ProjectSummary[];
-  readyCount: number;
-  attentionCount: number;
-  runningCount: number;
-  mobileOpen?: boolean;
-  onCloseMobile?: () => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
   onNavigate: (r: Route) => void;
+  connected: boolean;
 }) {
-  const go = (r: Route) => {
-    onNavigate(r);
-    onCloseMobile?.();
-  };
-
-  const content = (
-    <aside className="w-60 shrink-0 border-r border-zinc-800/80 bg-zinc-950 flex flex-col h-screen sticky top-0">
-      <div className="px-4 py-4 border-b border-zinc-800/80 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => go({ page: "overview" })}
-          className="flex items-center gap-2 text-left cursor-pointer"
-        >
-          <div className="h-6 w-6 rounded-md bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center">
-            <div className="h-2 w-2 rounded-xs bg-emerald-400" />
-          </div>
-          <span className="font-semibold tracking-tight text-sm text-zinc-100">Factory</span>
-          <span className="text-[10px] font-mono text-zinc-500 bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded">
-            v4
-          </span>
+  const [usage, setUsage] = useState<UsageReport[]>();
+  useEffect(() => {
+    let active = true;
+    const refresh = () =>
+      api
+        .usage()
+        .then((data) => {
+          if (active) setUsage(data);
+        })
+        .catch(() => {
+          if (active) setUsage([]);
+        });
+    void refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    if (mobileOpen) dialog.showModal();
+    else dialog.close();
+    const query = matchMedia("(min-width:861px)");
+    const close = () => dialog.close();
+    query.addEventListener("change", close);
+    return () => query.removeEventListener("change", close);
+  }, [mobileOpen]);
+  const link = (r: Route, label: string, icon: React.ReactNode, extra?: React.ReactNode) => (
+    <button
+      key={r.page === "project" ? r.slug : r.page}
+      aria-current={
+        route.page === r.page && (r.page !== "project" || (route.page === "project" && r.slug === route.slug))
+          ? "page"
+          : undefined
+      }
+      onClick={() => {
+        onCloseMobile();
+        onNavigate(r);
+      }}
+    >
+      {icon}
+      <span className="truncate">{label}</span>
+      {extra}
+    </button>
+  );
+  const rail = (
+    <aside className="rail">
+      <div className="line">
+        <a href="#/overview" onClick={onCloseMobile}>
+          <Brand />
+        </a>
+        <button className="mobile-only" aria-label="Close navigation" onClick={onCloseMobile}>
+          <X />
         </button>
-        {onCloseMobile && (
-          <button
-            type="button"
-            onClick={onCloseMobile}
-            className="md:hidden rounded p-1 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
       </div>
-
-      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
-        <div className="space-y-0.5">
-          <button
-            type="button"
-            onClick={() => go({ page: "overview" })}
-            className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
-              route.page === "overview"
-                ? "bg-zinc-800/90 text-zinc-100"
-                : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <LayoutDashboard className="h-4 w-4" />
-              Overview
-            </span>
-            <span className="flex items-center gap-1">
-              {readyCount > 0 && (
-                <span
-                  title="Passed — ready for your review"
-                  className="rounded-full bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 text-[11px] font-semibold"
-                >
-                  {readyCount}
-                </span>
-              )}
-              {attentionCount > 0 && (
-                <span
-                  title="Needs input or blocked"
-                  className="rounded-full bg-amber-500/20 text-amber-300 px-1.5 py-0.5 text-[11px] font-semibold"
-                >
-                  {attentionCount}
-                </span>
-              )}
-              {runningCount > 0 && (
-                <span
-                  title="Running now"
-                  className="rounded-full bg-sky-500/20 text-sky-300 px-1.5 py-0.5 text-[11px] font-semibold"
-                >
-                  {runningCount}
-                </span>
-              )}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => go({ page: "scheduled" })}
-            className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
-              route.page === "scheduled"
-                ? "bg-zinc-800/90 text-zinc-100"
-                : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
-            }`}
-          >
-            <CalendarClock className="h-4 w-4" />
-            Scheduled
-          </button>
-
-          <button
-            type="button"
-            onClick={() => go({ page: "secrets" })}
-            className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
-              route.page === "secrets"
-                ? "bg-zinc-800/90 text-zinc-100"
-                : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
-            }`}
-          >
-            <KeyRound className="h-4 w-4" />
-            Secrets
-          </button>
-        </div>
-
-        <div className="space-y-1">
-          <div className="px-2.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Projects</span>
-            <button
-              type="button"
-              onClick={() => go({ page: "onboard" })}
-              title="Add project"
-              className="rounded p-1 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {projects.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => go({ page: "onboard" })}
-              className="w-full text-left rounded-lg border border-dashed border-zinc-800 px-3 py-2.5 text-xs text-zinc-400 hover:border-emerald-500/40 hover:text-zinc-200 transition-colors cursor-pointer"
-            >
-              + Onboard your first repo
-            </button>
-          ) : (
-            <div className="space-y-0.5">
-              {projects.map((p) => {
-                const active = route.page === "project" && route.slug === p.slug;
-                return (
-                  <button
-                    key={p.slug}
-                    type="button"
-                    onClick={() => go({ page: "project", slug: p.slug })}
-                    className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors cursor-pointer ${
-                      active
-                        ? "bg-zinc-800/90 text-zinc-100 font-medium"
-                        : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <FolderGit2 className="h-4 w-4 shrink-0 text-zinc-500" />
-                      <span className="truncate">{p.name}</span>
-                      {p.config.visual && (
-                        <span title="Visual/UI app (screenshots enabled)">
-                          <Eye className="h-3 w-3 text-emerald-400/70 shrink-0" />
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex items-center gap-1 shrink-0">
-                      {p.counts.readyForReview > 0 && (
-                        <span className="h-2 w-2 rounded-full bg-emerald-400" title="Ready for review" />
-                      )}
-                      {p.counts.blocked > 0 && <span className="h-2 w-2 rounded-full bg-amber-400" title="Needs attention" />}
-                      {p.counts.active > 0 && <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" title="Running" />}
-                      <span className="text-[11px] font-mono text-zinc-500">{p.counts.backlog}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+      <nav>
+        {link({ page: "overview" }, "Overview", <LayoutDashboard />)}
+        {link({ page: "scheduled" }, "Scheduled", <CalendarClock />)}
+        {link({ page: "secrets" }, "Secrets", <KeyRound />)}
       </nav>
-
-      <div className="p-2.5 border-t border-zinc-800/80 space-y-1">
+      <div className="line rail-label">
+        Projects
         <button
-          type="button"
-          onClick={() => go({ page: "onboard" })}
-          className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors cursor-pointer ${
-            route.page === "onboard"
-              ? "bg-zinc-800/90 text-zinc-100 font-medium"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
-          }`}
+          title="Add project"
+          aria-label="Add project"
+          onClick={() => {
+            onCloseMobile();
+            onNavigate({ page: "onboard" });
+          }}
         >
-          <Plus className="h-4 w-4" />
-          Add Project
-        </button>
-        <button
-          type="button"
-          onClick={() => go({ page: "settings" })}
-          className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors cursor-pointer ${
-            route.page === "settings"
-              ? "bg-zinc-800/90 text-zinc-100 font-medium"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
-          }`}
-        >
-          <Settings className="h-4 w-4" />
-          Settings
+          <Plus />
         </button>
       </div>
+      {projects.map((p) =>
+        link(
+          { page: "project", slug: p.slug },
+          p.name,
+          <ProjectMark slug={p.slug} />,
+          <small className="ml-auto" title="Backlog">
+            {p.counts.backlog}
+          </small>,
+        ),
+      )}
+      {!projects.length && link({ page: "onboard" }, "Add project", <Plus />)}
+      <div className="limits">
+        <div className="rail-label">Provider usage</div>
+        {(["claude-code", "codex"] as const).map((id) => {
+          const report = usage?.find((r) => r.harness === id);
+          const windows = report?.windows.filter((w) => w.resetsAt > Date.now()) ?? [];
+          return (
+            <div className="meter" key={id}>
+              <strong>{id === "codex" ? "Codex" : "Claude Code"}</strong>
+              {windows.length ? (
+                windows.map((w) => (
+                  <div className="quota" key={w.label} title={"Observed " + new Date(w.observedAt).toLocaleString()}>
+                    <div className="line">
+                      <span>{w.label ?? "Session"}</span>
+                      <span>{Math.round(w.percent)}%</span>
+                    </div>
+                    <div
+                      className="track"
+                      role="meter"
+                      aria-label={id + " " + w.label + " used"}
+                      aria-valuenow={w.percent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <i style={{ width: w.percent + "%" }} />
+                    </div>
+                    <small>
+                      Resets{" "}
+                      {new Date(w.resetsAt).toLocaleString(undefined, {
+                        weekday: "short",
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                    </small>
+                  </div>
+                ))
+              ) : (
+                <small>{usage ? (report?.reason ?? "No current limit data") : "Checking limits…"}</small>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <footer>
+        {link({ page: "settings" }, "Settings", <Settings />)}
+        <div className="online">
+          <span className="dot" style={{ background: connected ? "var(--green)" : "var(--amber)" }} />
+          {connected ? "Local · Connected" : "Reconnecting…"}
+        </div>
+      </footer>
     </aside>
   );
-
   return (
     <>
-      <div className="hidden md:block">{content}</div>
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex bg-black/60 backdrop-blur-[2px]" onClick={onCloseMobile}>
-          <div onClick={(e) => e.stopPropagation()}>{content}</div>
-        </div>
-      )}
+      <div className="desktop-rail">{rail}</div>
+      <dialog
+        ref={ref}
+        className="nav-dialog"
+        onClose={onCloseMobile}
+        onClick={(e) => {
+          if (e.target === ref.current) onCloseMobile();
+        }}
+      >
+        {mobileOpen && rail}
+      </dialog>
     </>
   );
 }

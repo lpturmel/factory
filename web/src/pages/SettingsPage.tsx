@@ -40,7 +40,7 @@ export function SettingsPage() {
   };
 
   return (
-    <form onSubmit={handleSave} className="max-w-3xl mx-auto p-6 space-y-6">
+    <form onSubmit={handleSave} className="secondary-page">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-zinc-100">Global Settings</h1>
@@ -94,7 +94,7 @@ export function SettingsPage() {
                   <div className="text-sm font-medium text-zinc-100">{ROLE_LABELS[role].title}</div>
                   <div className="text-xs text-zinc-500">{ROLE_LABELS[role].hint}</div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="runner-fields">
                   <select
                     value={runner.harness}
                     onChange={(e) => {
@@ -124,7 +124,7 @@ export function SettingsPage() {
                         runners: { ...settings.runners, [role]: { ...runner, model: e.target.value } },
                       })
                     }
-                    className="w-28 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-mono text-zinc-100"
+                    className="rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-mono text-zinc-100"
                   />
                   <datalist id={`models-${role}`}>
                     {(info?.models ?? ["default"]).map((m) => (

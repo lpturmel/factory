@@ -10,9 +10,11 @@ export interface TurnSpec {
 }
 
 export interface HarnessEvent {
+  costUsd?: number;
   kind: "session" | "text" | "tool" | "tool-result" | "error" | "done";
   text?: string;
   sessionId?: string;
+  isError?: boolean;
 }
 
 export interface HarnessAdapter {

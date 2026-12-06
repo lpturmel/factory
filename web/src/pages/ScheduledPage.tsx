@@ -91,7 +91,7 @@ export function ScheduledPage({
   };
 
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-6">
+    <div className="secondary-page">
       <header className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Scheduled Tasks</h1>
@@ -239,7 +239,7 @@ export function ScheduledPage({
         <div className="space-y-3">
           {schedules.map((s) => (
             <div key={s.id} className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-1.5 min-w-0 flex-1">
+              <div className="space-y-1.5 min-w-0 flex-1 max-sm:basis-full">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-mono text-zinc-400 bg-zinc-950 border border-zinc-800 px-2 py-0.5 rounded">
                     {s.projectName}
@@ -257,7 +257,7 @@ export function ScheduledPage({
                   <code className="text-xs font-mono text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded">{s.cron}</code>
                 </div>
 
-                <div className="text-sm font-semibold text-zinc-100">{s.title}</div>
+                <div className="text-base font-semibold text-zinc-100">{s.title}</div>
                 {s.body && <p className="text-xs text-zinc-400 line-clamp-2">{s.body}</p>}
 
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500 pt-0.5">

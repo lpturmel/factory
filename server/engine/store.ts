@@ -23,6 +23,7 @@ import { projectRunsDir, runDir, runEventsPath, runMdPath, runsRootDir } from ".
 import { bus } from "../core/bus.ts";
 
 export interface StoredRunData {
+  costUsd?: number;
   schemaVersion?: number;
   id: string;
   project: string;
@@ -83,6 +84,7 @@ function formatTimeline(entries: RunTimelineEntry[]): string {
 export function toRunSummary(data: StoredRunData): RunSummary {
   return {
     id: data.id,
+    costUsd: data.costUsd,
     project: data.project,
     projectName: data.projectName,
     taskSlug: data.taskSlug,
@@ -137,6 +139,7 @@ export function loadStoredRun(projectSlug: string, runId: string): { data: Store
   const data: StoredRunData = {
     schemaVersion: 4,
     id: String(d.id ?? runId),
+    costUsd: typeof d.costUsd === "number" ? d.costUsd : undefined,
     project: String(d.project ?? projectSlug),
     projectName: String(d.projectName ?? projectSlug),
     taskSlug: String(d.taskSlug ?? ""),
@@ -328,6 +331,7 @@ export function appendRunEvent(
   stage: RunStage | "system",
   kind: RunEventRecord["kind"],
   text: string,
+  iteration?: number,
 ): RunEventRecord {
   const path = runEventsPath(projectSlug, runId);
   let seq = eventCounters.get(runId);
@@ -338,6 +342,7 @@ export function appendRunEvent(
   eventCounters.set(runId, seq);
 
   const event: RunEventRecord = {
+    iteration,
     seq,
     at: new Date().toISOString(),
     stage,

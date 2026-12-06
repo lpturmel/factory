@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { reportUsage } from "./usage.ts";
 import { EFFORTS } from "../../shared/types.ts";
 import { clip, type HarnessAdapter, type HarnessEvent, type TurnSpec } from "./types.ts";
 
@@ -84,6 +85,8 @@ export const codexAdapter: HarnessAdapter = {
         return [];
       }
       if (!o || typeof o !== "object") return [];
+      const window = o.rate_limits?.primary ?? o.payload?.rate_limits?.primary;
+      if (window) reportUsage("codex", window.used_percent, window.resets_at);
       switch (o.type) {
         case "thread.started":
           return typeof o.thread_id === "string" ? [{ kind: "session", sessionId: o.thread_id }] : [];
@@ -97,9 +100,9 @@ export const codexAdapter: HarnessAdapter = {
           return evs;
         }
         case "turn.completed":
-          return [{ kind: "done", text: lastAgentText || undefined }];
+          return [{ kind: "done", text: lastAgentText || undefined, isError: false }];
         case "turn.failed":
-          return [{ kind: "error", text: String(o.error?.message ?? "turn failed") }, { kind: "done" }];
+          return [{ kind: "error", text: String(o.error?.message ?? "turn failed") }, { kind: "done", isError: true }];
         case "error":
           return [{ kind: "error", text: String(o.message ?? "error") }];
         default:

@@ -77,6 +77,17 @@ describe("review & build parsing", () => {
     const bullets = parseBuildWhatChanged("## What changed\n- Added dark mode toggle\n- Added unit tests\n");
     expect(bullets).toEqual(["Added dark mode toggle", "Added unit tests"]);
   });
+
+  test("does not report '0 issue(s) found' on unparseable or incomplete review output", () => {
+    const unparseable = parseReviewOutput("Some unexpected non-review output", ["Check A", "Check B"]);
+    expect(unparseable.verdict).toBe("FAIL");
+    expect(unparseable.summary).not.toContain("0 issue(s)");
+    expect(unparseable.summary).toContain("could not be parsed");
+
+    const incomplete = parseReviewOutput("Verdict: PASS\n- [x] Check A — ok", ["Check A", "Check B"]);
+    expect(incomplete.verdict).toBe("FAIL");
+    expect(incomplete.summary).toContain("1/2 required Definition of Done");
+  });
 });
 
 describe("Ask Agent proposal extraction", () => {

@@ -74,7 +74,7 @@ export function OnboardPage({ onComplete }: { onComplete: (slug: string) => void
   };
 
   return (
-    <div className="max-w-2xl mx-auto p-6 space-y-6">
+    <div className="secondary-page">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Onboard Project</h1>
         <p className="text-sm text-zinc-400 mt-1">

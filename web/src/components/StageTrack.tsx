@@ -1,58 +1,50 @@
+import { Check, Circle, Clock, Activity, CircleAlert } from "lucide-react";
 import type { RunStage, RunStatus } from "../../../shared/types.ts";
+import { stages } from "../runProgress.ts";
 
-const STAGES: Array<{ id: RunStage; label: string }> = [
-  { id: "spec", label: "Spec" },
-  { id: "build", label: "Build" },
-  { id: "checks", label: "Checks" },
-  { id: "review", label: "Review" },
-  { id: "merge", label: "Merge" },
-];
-
-export function StageTrack({ stage, status, compact = false }: { stage: RunStage; status: RunStatus; compact?: boolean }) {
-  const curIdx = STAGES.findIndex((s) => s.id === stage);
-
+export function StageTrack({ stage, status }: { stage: RunStage; status: RunStatus }) {
+  const active = stages.indexOf(stage);
+  const label: Record<RunStatus, string> = {
+    done: "Merged",
+    running: "Running",
+    queued: "Queued",
+    blocked: "Blocked",
+    interrupted: "Interrupted",
+    cancelled: "Cancelled",
+    "ready-for-review": "Waiting for merge approval",
+    "needs-input": "Needs input",
+  };
   return (
-    <div className={`flex flex-wrap items-center ${compact ? "gap-1" : "gap-1.5"}`}>
-      {STAGES.map((s, idx) => {
-        const isDone = status === "done" || idx < curIdx || (status === "ready-for-review" && idx < 4);
-        const isCurrent = status !== "done" && idx === curIdx;
-        const isError = isCurrent && (status === "blocked" || status === "interrupted");
-        const isWaiting = isCurrent && (status === "needs-input" || status === "ready-for-review");
-
-        let pillCls = "bg-zinc-900 text-zinc-500 border-zinc-800";
-        let dotCls = "bg-zinc-600";
-
-        if (isDone) {
-          pillCls = "bg-emerald-500/10 text-emerald-300 border-emerald-500/25";
-          dotCls = "bg-emerald-400";
-        } else if (isError) {
-          pillCls = "bg-rose-500/15 text-rose-300 border-rose-500/30";
-          dotCls = "bg-rose-400";
-        } else if (isWaiting && status === "ready-for-review") {
-          pillCls = "bg-emerald-500/15 text-emerald-200 border-emerald-400/40";
-          dotCls = "bg-emerald-400";
-        } else if (isWaiting) {
-          pillCls = "bg-amber-500/15 text-amber-200 border-amber-500/30";
-          dotCls = "bg-amber-400";
-        } else if (isCurrent && status === "running") {
-          pillCls = "bg-sky-500/15 text-sky-200 border-sky-400/35";
-          dotCls = "bg-sky-400 animate-pulse";
-        }
-
-        return (
-          <div key={s.id} className="flex items-center gap-1">
+    <>
+      <div className="mini-steps">
+        {stages.map((name, index) => {
+          const passed = status === "done" || index < active;
+          const current = index === active && !passed;
+          const waiting = status === "ready-for-review" || status === "needs-input" || status === "queued";
+          const Icon = passed
+            ? Check
+            : !current
+              ? Circle
+              : waiting
+                ? Clock
+                : status === "running"
+                  ? Activity
+                  : CircleAlert;
+          return (
             <span
-              className={`inline-flex items-center gap-1.5 rounded-md border font-medium ${pillCls} ${
-                compact ? "px-1.5 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"
-              }`}
+              key={name}
+              className={
+                passed ? "green" : !current ? "muted" : waiting ? "amber" : status === "running" ? "blue" : "red"
+              }
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${dotCls}`} />
-              {s.label}
+              <Icon size={15} aria-hidden />
+              {name}
+              <span className="sr-only">{passed ? " passed" : current ? label[status] : " pending"}</span>
             </span>
-            {idx < STAGES.length - 1 && <span className="text-zinc-700 text-xs">›</span>}
-          </div>
-        );
-      })}
-    </div>
+          );
+        })}
+      </div>
+      <small>{label[status]}</small>
+    </>
   );
 }

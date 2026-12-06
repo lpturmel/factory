@@ -3,7 +3,7 @@ import { localHost } from "../core/host.ts";
 import { claudeAdapter } from "./claude.ts";
 import { codexAdapter } from "./codex.ts";
 import { antigravityAdapter } from "./antigravity.ts";
-import type { HarnessAdapter, HarnessEvent, TurnSpec } from "./types.ts";
+import { clip, type HarnessAdapter, type HarnessEvent, type TurnSpec } from "./types.ts";
 
 export type { HarnessAdapter, HarnessEvent, TurnSpec };
 
@@ -36,6 +36,7 @@ export async function listHarnesses(): Promise<HarnessInfo[]> {
 }
 
 export interface TurnRunResult {
+  costUsd?: number;
   exitCode: number;
   sessionId?: string;
   finalText: string;
@@ -80,8 +81,29 @@ export async function runHarnessTurn(spec: TurnSpec, cb: TurnCallbacks = {}): Pr
 
   let sessionId = spec.resumeSession;
   const textChunks: string[] = [];
+  let costUsd: number | undefined;
   let doneText = "";
   let errorText = "";
+  let doneSeen = false;
+  let doneIsError = false;
+
+  const handleEvent = (ev: HarnessEvent) => {
+    if (ev.costUsd != null) costUsd = ev.costUsd;
+    if (ev.sessionId) sessionId = ev.sessionId;
+    if (ev.kind === "text" && ev.text) textChunks.push(ev.text);
+    if (ev.kind === "done") {
+      doneSeen = true;
+      if (ev.isError) {
+        doneIsError = true;
+      } else {
+        doneIsError = false;
+        errorText = "";
+        if (ev.text) doneText = ev.text;
+      }
+    }
+    if (ev.kind === "error" && ev.text) errorText = ev.text;
+    cb.onEvent?.(ev);
+  };
 
   const readStdout = async () => {
     const reader = proc.stdout.getReader();
@@ -95,23 +117,11 @@ export async function runHarnessTurn(spec: TurnSpec, cb: TurnCallbacks = {}): Pr
       while ((idx = buf.indexOf("\n")) !== -1) {
         const line = buf.slice(0, idx);
         buf = buf.slice(idx + 1);
-        for (const ev of parser(line)) {
-          if (ev.sessionId) sessionId = ev.sessionId;
-          if (ev.kind === "text" && ev.text) textChunks.push(ev.text);
-          if (ev.kind === "done" && ev.text) doneText = ev.text;
-          if (ev.kind === "error" && ev.text) errorText = ev.text;
-          cb.onEvent?.(ev);
-        }
+        for (const ev of parser(line)) handleEvent(ev);
       }
     }
     if (buf.trim()) {
-      for (const ev of parser(buf)) {
-        if (ev.sessionId) sessionId = ev.sessionId;
-        if (ev.kind === "text" && ev.text) textChunks.push(ev.text);
-        if (ev.kind === "done" && ev.text) doneText = ev.text;
-        if (ev.kind === "error" && ev.text) errorText = ev.text;
-        cb.onEvent?.(ev);
-      }
+      for (const ev of parser(buf)) handleEvent(ev);
     }
   };
 
@@ -120,11 +130,15 @@ export async function runHarnessTurn(spec: TurnSpec, cb: TurnCallbacks = {}): Pr
   if (cb.signal) cb.signal.removeEventListener("abort", onAbort);
 
   const allText = textChunks.join("\n\n").trim();
-  const finalText = (doneText || textChunks[textChunks.length - 1] || allText).trim();
-  const error = errorText || (exitCode !== 0 ? stderr.trim() || `Harness exited with code ${exitCode}` : undefined);
+  const failed = doneIsError || exitCode !== 0 || (!doneSeen && Boolean(errorText));
+  const finalText = failed ? "" : (doneText || textChunks[textChunks.length - 1] || allText).trim();
+  const error = failed
+    ? errorText || stderr.trim() || (allText ? clip(allText, 1500) : "") || `Harness exited with code ${exitCode}`
+    : undefined;
 
   return {
     exitCode,
+    costUsd,
     sessionId,
     finalText,
     allText,

@@ -181,6 +181,7 @@ export interface RunIterationRecord {
 }
 
 export interface RunSummary {
+  costUsd?: number;
   id: string;
   project: string;
   projectName: string;
@@ -227,6 +228,7 @@ export interface RunDetail extends RunSummary {
 }
 
 export interface RunEventRecord {
+  iteration?: number;
   seq: number;
   at: string;
   stage: RunStage | "system";
@@ -313,6 +315,20 @@ export interface DispatchRequest {
   mode?: TaskMode;
   mergeOverride?: DispatchMergeOverride;
   runners?: Partial<RoleRunners>;
+}
+
+export interface UsageReport {
+  harness: HarnessId;
+  windows: readonly UsageWindow[];
+  reason?: string;
+}
+
+export interface UsageWindow {
+  label?: string;
+  harness: HarnessId;
+  percent: number;
+  resetsAt: number;
+  observedAt: number;
 }
 
 export interface OverviewResponse {

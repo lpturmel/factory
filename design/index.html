@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Factory · Overview</title>
+<style>
+:root{color-scheme:dark;--bg:#09090b;--panel:#151518;--line:#2d2d32;--text:#f4f4f5;--sub:#c2c2cb;--muted:#a1a1ad;--green:#56dfac;--amber:#ffc363;--blue:#73c9ff;--red:#ff909c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button,.brand,.meta,.line,h2,.group,.actions,.diff,.mobile{display:flex;align-items:center;gap:10px}
+button{justify-content:center;border:1px solid transparent;border-radius:8px;background:none;padding:0 13px;min-height:38px;font-size:14px;font-weight:550;gap:8px}
+button:hover,select:hover{background:#25252a}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+svg{width:18px;height:18px;flex:none;vertical-align:middle}
+h1,h2,h3,p{margin:0}
+h1{font-size:32px;line-height:1.22;letter-spacing:-1px;font-weight:650}
+h2{font-size:18px;font-weight:600;letter-spacing:-.35px}
+h2 svg{color:var(--tone);width:21px;height:21px}
+h3{font-size:17px;line-height:1.36;letter-spacing:-.25px;font-weight:600;overflow-wrap:anywhere}
+aside{position:fixed;inset:0 auto 0 0;width:240px;background:#101012;border-right:1px solid #262629;padding:24px 15px 16px;display:flex;flex-direction:column;overflow:auto}
+.brand{font-size:21px;font-weight:650;letter-spacing:-.65px;padding:0 10px}
+.brand svg{width:29px;height:29px;color:var(--green)}
+.badge{font:500 12px/21px ui-monospace,Menlo,monospace;letter-spacing:0;color:var(--sub);background:#26262a;border-radius:6px;padding:0 7px}
+nav{display:grid;gap:4px;margin:30px 0}
+aside button{width:100%;justify-content:flex-start;color:var(--sub);gap:12px;min-height:41px;padding:0 11px;font-weight:500;font-size:15px}
+aside button.active{background:#26262a;color:white}
+.active>svg{color:var(--green)}
+.label{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;margin:0 11px 9px}
+.label button{width:28px;min-height:28px;padding:0;justify-content:center;margin-right:-6px}
+.push{margin-left:auto}
+.mark svg{width:17px;height:17px;stroke-width:2.3}
+.limits{margin-top:auto;padding:40px 0 19px}
+.meter{margin:13px 11px 0;color:var(--sub);font-size:13px}
+.meter span{float:right;font-variant-numeric:tabular-nums}
+.track{height:4px;margin-top:7px;background:#303035;border-radius:3px}
+.track i{display:block;height:100%;background:#9797a4;border-radius:inherit}
+footer{border-top:1px solid var(--line);padding-top:14px}
+.online{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);padding:12px 16px 4px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px #56dfac13}
+main{margin-left:240px;padding:42px clamp(24px,5vw,84px) 64px}
+.wrap{max-width:1050px;margin:auto}
+header,.line,article{display:flex;justify-content:space-between;gap:16px}
+header{align-items:flex-start;margin-bottom:36px;flex-wrap:wrap}
+header p{color:var(--muted);margin-top:6px}
+.actions{padding-top:3px;flex:none}
+.primary{background:var(--green);color:#07261c;font-weight:650}
+.primary:hover{background:#83ecc5}
+.secondary,select,input{background:#1b1b1f;border:1px solid #38383e;border-radius:8px}
+.picker{position:relative;display:flex;align-items:center}
+.picker svg{position:absolute;pointer-events:none;width:16px;right:11px;color:var(--sub)}
+select{appearance:none;padding:0 34px 0 13px;height:38px;font-size:14px;font-weight:500}
+section{margin-top:30px}
+h2 .badge{font-family:inherit;font-size:13px}
+.panel{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel);margin-top:13px}
+article{position:relative;align-items:center;padding:19px 22px}
+article+article{border-top:1px solid var(--line)}
+article:hover{background:#1b1b1e}
+.meta{gap:8px;color:var(--muted);font-size:13px;flex-wrap:wrap;margin-bottom:6px;line-height:1.45;font-variant-numeric:tabular-nums}
+.meta strong{color:#d6d6de;font-weight:500;display:flex;align-items:center;gap:7px}
+article p{margin-top:5px;color:var(--sub);font-size:14px}
+.end{display:flex;align-items:flex-end;flex-direction:column;gap:9px;flex:none}
+.decision{background:color-mix(in srgb,var(--tone) 10%,transparent);color:var(--tone);border-color:color-mix(in srgb,var(--tone) 24%,transparent);min-width:116px}
+.decision:hover{background:color-mix(in srgb,var(--tone) 18%,transparent)}
+.open:after{content:"";position:absolute;inset:0}
+.open svg{width:16px}
+.diff{font:13px ui-monospace,Menlo,monospace;color:var(--green);gap:9px}
+.minus{color:var(--red)}
+small{font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--muted)}
+.compact article{padding-block:16px}
+.compact h3{font-size:16px}
+.pipe{display:flex;gap:4px;width:130px}
+.pipe i{height:5px;flex:1;background:#393940;border-radius:2px}
+.pipe .past{background:#469b80}
+.pipe .now{background:var(--blue)}
+.stage{font-size:14px;color:var(--tone);font-weight:550}
+.stage small{margin-left:9px}
+.chev{color:var(--muted);padding:0;min-width:24px}
+.group{gap:18px;flex:none}
+.mobile,#shade{display:none}
+dialog{background:var(--panel);color:inherit;width:min(540px,94vw);padding:24px;border:1px solid #39393f;border-radius:16px;box-shadow:0 20px 100px #0008}
+dialog::backdrop{background:#000b}
+dialog p{color:var(--sub);margin:15px 0;overflow-wrap:anywhere}
+dialog .line{padding:13px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+dialog .actions{justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+dialog h2{font-size:21px;overflow-wrap:anywhere}
+dialog input{width:100%;padding:10px;margin:8px 0 16px;font-size:16px}
+dialog .line:first-child{border:0;padding-top:0;flex-wrap:nowrap}
+dialog .line button{padding:0;min-width:38px}
+@media(max-width:1060px){aside{width:211px}main{margin-left:211px;padding:30px 24px}.group{gap:8px}article{padding:17px}}
+@media(max-width:860px){
+aside{display:none;width:264px;z-index:3}
+body.menu aside{display:flex}
+body.menu #shade{display:block;position:fixed;inset:0;background:#000a;z-index:2}
+body.menu{overflow:hidden}
+.mobile{display:flex}
+.topbar{padding:8px 16px;border-bottom:1px solid var(--line);background:#101012}
+.topbar .brand{font-size:18px;padding:0}
+.topbar .brand svg{width:24px;height:24px}
+.topbar button,aside .mobile{padding:0;width:44px;justify-content:center}
+main{margin:0;padding:24px 20px 50px}
+button,select,aside button,.label button{min-height:44px}
+.label button{width:44px}
+}
+@media(max-width:640px){
+main{padding:21px 16px 44px}
+header{display:block;margin-bottom:26px}
+h1{font-size:27px}header p{font-size:14px}
+header .actions{margin-top:15px;justify-content:space-between;gap:6px}
+section{margin-top:25px}
+h2{font-size:17px}
+.panel{margin-top:11px}
+article{display:block;padding:16px}
+.meta{gap:6px;margin-bottom:8px}
+.end{flex-direction:row-reverse;align-items:center;justify-content:space-between;margin-top:14px}
+.group{margin-top:10px;justify-content:space-between}
+.group .end{margin:0;flex:1;flex-direction:row;flex-wrap:wrap;gap:6px}
+.pipe{width:36%}
+.chev{min-width:30px}
+.diff{flex-wrap:wrap;gap:5px}
+.diff small{width:100%}
+.decision{min-width:108px}
+dialog{padding:17px}
+}
+@media(max-width:365px){main{padding-inline:11px}header button,select{font-size:13px;padding-left:9px}header button{padding-right:9px;gap:4px}article{padding:13px}.meta{column-gap:5px}}
+#task{min-width:0;overflow-wrap:anywhere}
+#task .crumb{padding:0;color:var(--sub);min-height:32px;margin-bottom:16px}
+.crumb svg{transform:rotate(180deg)}
+#task h1{font-size:28px}
+#task .meta{margin-top:9px;font-size:14px}
+#task .line{flex-wrap:wrap}
+#task .meta>span{border-left:1px solid #44444b;padding-left:9px}
+#task .primary{flex:none}
+#task .status{display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:550;font-size:14px}
+#task .status svg{width:16px;height:16px}
+#task .state{margin:26px 0 12px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#task .state strong{font-size:17px}
+#task .state small{font-size:14px}
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.steps button{display:grid;justify-content:start;gap:5px;padding:14px 18px;border-radius:0;text-align:left;position:relative;font-size:15px}
+.steps button+button{border-left:1px solid var(--line)}
+.steps button[aria-current]{background:color-mix(in srgb,var(--ink) 7%,var(--panel));box-shadow:inset 0 3px var(--ink)}
+.steps button:hover,.attempt:hover{background:#222226}
+.steps button:focus-visible,.attempt:focus-visible,.tabs button:focus-visible{outline-offset:-3px}
+.steps b{font-size:12px;color:var(--muted);margin-right:5px;font-weight:500}
+#task .context{margin-top:14px;color:var(--sub);font-size:14px}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:28px;margin-top:28px}
+.workspace>div{min-width:0}
+.tabs{display:flex;gap:22px;border-bottom:1px solid var(--line)}
+.tabs button{border-radius:0;padding:0 1px;min-height:44px;color:var(--muted);font-weight:550}
+.tabs button[aria-pressed=true]{box-shadow:inset 0 -2px var(--green);color:var(--text)}
+.history h2{min-height:44px;font-size:16px}
+.history .panel{margin-top:0}
+.attempt{display:block;text-align:left;width:100%;padding:15px;border-radius:0}
+.attempt+.attempt{border-top:1px solid var(--line)}
+.attempt[aria-pressed=true]{background:#202024;box-shadow:inset 3px 0 var(--green)}
+.attempt small{display:block;font-weight:400;margin-top:6px}
+#task .attempt .status{font-size:13px;gap:4px}
+#task .attempt .line{gap:6px}
+#task .inspect{margin:22px 0 10px}
+#task .inspect h2{font-size:17px}
+#task .item{padding:15px 17px}
+#task .item+.item,#task details+details{border-top:1px solid var(--line)}
+#task .item p,#task details p{font-size:14px;color:var(--sub);margin-top:5px}
+#task .item strong{font-weight:550}
+#task .item .line{gap:6px}
+#task .panel{margin-top:10px}
+#task .history .panel{margin-top:0}
+#task summary{cursor:pointer;padding:14px 16px;font-size:14px}
+#task summary .status{float:right}
+#task pre{margin:0;background:#101012;padding:15px 16px;overflow:auto;font:13px/1.75 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--sub)}
+#task code{font-size:13px;color:var(--sub)}
+#task .event{display:grid;grid-template-columns:64px 1fr;gap:8px}
+#task form{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}
+#task input{min-width:0;flex:1;padding:10px}
+#task .hint{display:block;margin-top:24px}
+#task .mobilePick{display:none}
+@media(max-width:1160px){.workspace{grid-template-columns:minmax(0,1fr) 222px;gap:18px}.steps button{padding:13px 10px}.steps b{display:none}.attempt{padding:12px}.tabs{gap:14px}}
+@media(max-width:990px){
+.workspace{display:block;margin-top:20px}.history{display:none}
+#task .mobilePick{display:flex;margin:16px 0;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mobilePick select{appearance:auto;padding:0 7px;max-width:100%}
+}
+@media(max-width:640px){
+#task h1{font-size:23px}#task .crumb{margin-bottom:9px}
+#task .meta{font-size:13px}#task .state{margin:18px 0 10px;gap:4px}
+.steps button{padding:10px 1px;font-size:13px;justify-content:center;text-align:center;gap:4px}
+#task .steps .status{flex-direction:column;gap:3px;font-size:11px}
+.steps button span:first-child{order:2}
+#task .steps .status svg{width:18px;height:18px}
+#task .steps .status{display:contents}
+.steps button{justify-items:center}
+.steps .status svg{order:1}
+.steps .status em{order:3;font-size:11px;font-weight:500}
+.tabs{justify-content:space-between;gap:3px}
+.tabs button{font-size:13px}
+#task .item{padding:13px}
+#task .item .line{align-items:flex-start}
+#task .inspect{gap:6px}
+#task .event{grid-template-columns:1fr;gap:3px}
+#task .item strong{font-size:14px}
+#task input{flex-basis:100%;font-size:16px}
+}
+.status em{font-style:normal}
+.dispatch{width:min(580px,95vw);max-height:94dvh}
+.dispatch select{appearance:auto;width:100%;min-width:0;padding:0 9px;color:var(--text)}
+.dispatch label{display:grid;gap:7px;font-size:14px;color:var(--sub);min-width:0}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0 21px}
+.dispatch .matrix{display:grid;grid-template-columns:75px minmax(0,1.2fr) minmax(0,1fr);gap:10px;align-items:center}
+.matrix strong{font-size:14px;font-weight:500}
+.dispatch form .line{padding:10px 0;gap:4px}
+.dispatch .line button[type=button],.dispatch .copy{font-size:13px;color:var(--green);padding:0 4px}
+.dispatch .copy{margin-top:6px}
+.dispatch #scope{font-size:13px;color:var(--sub);margin:2px 0 12px}
+.dispatch .actions{border-top:1px solid var(--line);padding:16px 0 10px;margin:0}
+.agentMobile{display:none}
+@media(max-width:990px){.agentMobile{display:block;margin-top:16px}.agentMobile summary{background:var(--panel);border-radius:8px}}
+@media(max-width:640px){
+.dispatch{padding:15px}
+.dispatch .matrix{grid-template-columns:49px minmax(0,1.2fr) minmax(0,1fr);gap:7px}
+.dispatch select{font-size:13px;padding:0 3px}
+.dispatch h3{font-size:15px}
+.dispatch .pair{gap:8px}
+.dispatch .matrix strong{font-size:13px}
+}
+@media(max-width:365px){.dispatch .matrix{grid-template-columns:1fr 1fr}.matrix strong{grid-column:1/-1}.matrix small:first-child{display:none}}
+</style>
+<div id="shade"></div>
+<div class="mobile topbar"><button aria-label="Open navigation" onclick="menu(true)" id="toggle"></button><div class="brand"></div><span class="dot push" title="Connected"></span></div>
+<aside aria-label="Workspace">
+<div class="brand"></div>
+<nav></nav>
+<div class="label">Projects<button title="Add project" aria-label="Add project" onclick="add()" id="plus"></button></div>
+<div id="projects"></div>
+<div class="limits"><div class="label">Session usage</div>
+<div class="meter">Claude Code <span>62%</span><div class="track"><i style="width:62%"></i></div></div>
+<div class="meter">Codex <span>34%</span><div class="track"><i style="width:34%"></i></div></div></div>
+<footer><button id="settings" onclick="info('Settings')"></button><div class="online"><span class="dot"></span>Local · Connected</div></footer>
+</aside>
+<main><div class="wrap">
+<div id="overview"><header><div><h1>Overview</h1><p id="summary" aria-live="polite"></p></div>
+<div class="actions"><div class="picker"><select aria-label="Filter by project" id="filter"></select></div><button class="primary" onclick="dispatch()" id="add"></button></div></header>
+<div id="runs"></div>
+</div><div id="task" hidden></div></div></main>
+<dialog aria-labelledby="title"></dialog>
+<script>
+/*ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+*/
+const icons={"Clock":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-clock\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><polyline points=\"12 6 12 12 16 14\"></polyline></svg>","Circle":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-circle\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle></svg>","CircleX":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-circle-x\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"m15 9-6 6\"></path><path d=\"m9 9 6 6\"></path></svg>","X":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-x\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"></path><path d=\"m6 6 12 12\"></path></svg>","Menu":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-menu\" aria-hidden=\"true\"><path d=\"M4 12h16\"></path><path d=\"M4 18h16\"></path><path d=\"M4 6h16\"></path></svg>","Settings":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-settings\" aria-hidden=\"true\"><path d=\"M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z\"></path><circle cx=\"12\" cy=\"12\" r=\"3\"></circle></svg>","Plus":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-plus\" aria-hidden=\"true\"><path d=\"M5 12h14\"></path><path d=\"M12 5v14\"></path></svg>","ChevronDown":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-down\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"></path></svg>","Layers":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-layers\" aria-hidden=\"true\"><path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\"></path><path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\"></path><path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\"></path></svg>","Radio":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-radio\" aria-hidden=\"true\"><path d=\"M4.9 19.1C1 15.2 1 8.8 4.9 4.9\"></path><path d=\"M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5\"></path><circle cx=\"12\" cy=\"12\" r=\"2\"></circle><path d=\"M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5\"></path><path d=\"M19.1 4.9C23 8.8 23 15.1 19.1 19\"></path></svg>","Box":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-box\" aria-hidden=\"true\"><path d=\"M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z\"></path><path d=\"m3.3 7 8.7 5 8.7-5\"></path><path d=\"M12 22V12\"></path></svg>","Factory":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-factory\" aria-hidden=\"true\"><path d=\"M12 16h.01\"></path><path d=\"M16 16h.01\"></path><path d=\"M3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5a.5.5 0 0 0-.769-.422l-4.462 2.844A.5.5 0 0 1 15 10.5v-2a.5.5 0 0 0-.769-.422L9.77 10.922A.5.5 0 0 1 9 10.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z\"></path><path d=\"M8 16h.01\"></path></svg>","CircleCheck":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-circle-check\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"m9 12 2 2 4-4\"></path></svg>","MessageCircleQuestion":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-message-circle-question\" aria-hidden=\"true\"><path d=\"M7.9 20A9 9 0 1 0 4 16.1L2 22Z\"></path><path d=\"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3\"></path><path d=\"M12 17h.01\"></path></svg>","Activity":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-activity\" aria-hidden=\"true\"><path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"></path></svg>","GitMerge":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-git-merge\" aria-hidden=\"true\"><circle cx=\"18\" cy=\"18\" r=\"3\"></circle><circle cx=\"6\" cy=\"6\" r=\"3\"></circle><path d=\"M6 21V9a9 9 0 0 0 9 9\"></path></svg>","LayoutDashboard":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-layout-dashboard\" aria-hidden=\"true\"><rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\"></rect><rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\"></rect><rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\"></rect><rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\"></rect></svg>","CalendarClock":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-calendar-clock\" aria-hidden=\"true\"><path d=\"M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5\"></path><path d=\"M16 2v4\"></path><path d=\"M8 2v4\"></path><path d=\"M3 10h5\"></path><path d=\"M17.5 17.5 16 16.3V14\"></path><circle cx=\"16\" cy=\"16\" r=\"6\"></circle></svg>","KeyRound":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-key-round\" aria-hidden=\"true\"><path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\"></path><circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"></circle></svg>","ArrowRight":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-arrow-right\" aria-hidden=\"true\"><path d=\"M5 12h14\"></path><path d=\"m12 5 7 7-7 7\"></path></svg>","ChevronRight":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-right\" aria-hidden=\"true\"><path d=\"m9 18 6-6-6-6\"></path></svg>"};
+const $=s=>document.querySelector(s), icon=name=>icons[name], modal=$('dialog');
+const brand='<svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M2 6 5 3h25l-5 7H2zm0 7h21l-5 7H2zm0 10h13l-5 7H2z"/></svg>Factory';
+$('.topbar .brand').innerHTML=brand;
+$('aside .brand').innerHTML=brand+'<span class="badge">v4</span><button class="mobile push" aria-label="Close navigation" onclick="menu(false)">'+icon('X')+'</button>';
+$('#toggle').innerHTML=icon('Menu');
+$('#settings').innerHTML=icon('Settings')+'Settings';
+$('#plus').innerHTML=icon('Plus');
+$('#add').innerHTML=icon('Plus')+'Dispatch task';
+$('.picker').insertAdjacentHTML('beforeend',icon('ChevronDown'));
+const projects=[['Atlas','Layers','#b5a0ff',8],['Relay','Radio','#67d1f7',5],['Forge','Box','#ffac78',3],['Factory','Factory','#56dfac',6]];
+const groups=[['Ready for review','CircleCheck','green'],['Needs input','MessageCircleQuestion','amber'],['Running','Activity','blue'],['Recently completed','GitMerge','muted']];
+// Project, group, title, reference, time, estimated cost, context, evidence
+const runs=[
+[0,0,'Add team roles to workspace settings','#284','8m ago','2.18','Role changes affect who can invite and remove members.',[6,142,38]],
+[1,0,'Retry failed webhook deliveries','#119','21m ago','1.46','Retries change how long customers may wait for a delivery.',[4,86,12]],
+[2,1,'Set a retention policy for build logs','Goal loop','14m ago','0.92','How long should successful build logs be kept?'],
+[3,2,'Show usage limits by provider','Codex','4m 12s','0.84','Checks',2],
+[0,2,'Improve search across archived projects','Claude Code','2m 36s','0.51','Build',1],
+[1,2,'Deduplicate incoming events','Codex','7m 05s','1.37','Review',3],
+[3,3,'Keep the selected project after refresh','#76','32m ago','0.64','Merged'],
+[2,3,'Cache dependencies across builds','#98','1h ago','1.03','Merged']
+];
+const mark=i=>'<span class="mark" style="color:'+projects[i][2]+'">'+icon(projects[i][1])+'</span>';
+const diff=d=>'<div class="diff"><small>'+d[0]+' files</small> +'+d[1]+' <span class="minus">−'+d[2]+'</span></div>';
+let selected=-1;
+function choose(i){selected=i;menu(false);if(location.hash)location.hash='';render()}
+function render(){
+$('nav').innerHTML=[['Overview','LayoutDashboard'],['Scheduled','CalendarClock'],['Secrets','KeyRound']].map(([name,ic],i)=>`<button class="${!i&&selected<0?'active':''}" onclick="${i?"info('"+name+"')":"choose(-1)"}">${icon(ic)}${name}</button>`).join('');
+$('#projects').innerHTML=projects.map(([name,,,count],i)=>`<button class="${i===selected?'active':''}" onclick="choose(${i})">${mark(i)}${name}<small class="push" title="Backlog">${count}</small></button>`).join('');
+$('#filter').innerHTML=['All projects',...projects.map(p=>p[0])].map((s,i)=>`<option value="${i-1}">${s}</option>`).join('');
+$('#filter').value=selected;
+const list=runs.filter(r=>selected<0||r[0]===selected);
+const n=list.filter(r=>r[1]<2).length,m=list.filter(r=>r[1]===2).length;
+$('#summary').textContent=(n===1?'1 run needs':n+' runs need')+' your attention · '+m+' running';
+$('#runs').innerHTML=groups.map(([label,ic,color],g)=>{
+const rows=list.filter(r=>r[1]===g);
+return rows.length?`<section class="${g>1?'compact':''}" style="--tone:var(--${color})"><h2>${icon(ic)}${label}<span class="badge">${rows.length}</span></h2><div class="panel">${rows.map(row).join('')}</div></section>`:''
+}).join('')||'<p>No runs yet. New runs for this project will appear here.</p>';
+}
+function row(r){
+const [p,g,title,ref,time,cost,note,data]=r;
+const open=`onclick="detail(${runs.indexOf(r)})" aria-label="${g===0?'Review':g===1?'Answer':'Inspect'} — ${title}"`;
+return `<article><div><div class="meta"><strong>${mark(p)}${projects[p][0]}</strong> · ${ref} · ${isGoal(runs.indexOf(r))&&ref!=="Goal loop"?"Goal loop "+total(runs.indexOf(r))+"/8 · ":""}${g===2?'':time+' · '}<span title="Estimated cost">$${cost}</span></div><h3>${title}</h3>${g<2?'<p>'+note+'</p>':''}</div>
+${g<2?`<div class="end"><button class="open decision" ${open}>${g?'Answer':'Review'} ${icon('ArrowRight')}</button>${g?'':diff(data)}</div>`:
+`<div class="group"><div class="end"><span class="stage">${note}${g===2?'<small>'+time+'</small>':''}</span>${g===2?'<div class="pipe">'+Array.from({length:5},(_,j)=>'<i class="'+(j<data?'past':j===data?'now':'')+'"></i>').join('')+'</div>':''}</div><button class="open chev" ${open}>${icon('ChevronRight')}</button></div>`}</article>`;
+}
+function menu(on){
+document.body.classList.toggle('menu',on);
+$('main').inert=$('.topbar').inert=on;
+if(on)$('aside .mobile').focus();else if(matchMedia('(max-width:860px)').matches)$('#toggle').focus();
+}
+$('#shade').onclick=()=>menu(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('menu'))menu(false)});
+matchMedia('(max-width:860px)').onchange=()=>menu(false);
+$('#filter').onchange=e=>{selected=Number(e.target.value);render()};
+function show(title,body){
+if(document.body.classList.contains('menu'))menu(false);
+modal.innerHTML=`<div class="line"><h2 id="title">${title}</h2><button aria-label="Close" onclick="modal.close()">${icon('X')}</button></div>${body}<small>Design preview · Sample data only</small>`;
+modal.showModal();
+}
+function info(name){
+show(name,({Scheduled:'<p>Weekdays at 09:00 · Atlas</p><p>Check dependencies for updates</p>',Secrets:'<p>Relay · WEBHOOK_TOKEN</p><p>Value hidden · Available to the builder</p>',Settings:'<p>Builder · Codex</p><p>Reviewer · Claude Code</p><p>Scope changes require human approval.</p>'})[name]);
+}
+function add(){
+show('Add project','<form><label>Local path or GitHub repository<input required placeholder="owner/repository" pattern="[a-zA-Z0-9._/~ -]+"></label><button class="primary">Preview project</button></form><p></p>');
+$('dialog form').onsubmit=e=>{e.preventDefault();const name=$('dialog input').value.trim().split('/').filter(Boolean).pop();if(!name)return;projects.push([name,'Box','#b5a0ff',0]);modal.close();choose(projects.length-1)};
+}
+// Sample artifacts for each task. No network requests or repository mutations.
+const work=[
+['Limit workspace membership changes by role.','src/roles.ts','return role !== "viewer"','return role === "admin" || (role === "editor" && action === "invite")','Enforce invitation and removal permissions','Editors can invite members but cannot remove them.','roles'],
+['Retry a webhook after a timeout or server error. Never retry a client error. Stop after three retries.','src/delivery.ts','return send(event)','return retry(() => send(event), { retries: 3, when: transient })','Retry transient delivery failures','Timeouts and 5xx responses trigger another attempt.','delivery'],
+['Expire successful logs after the agreed retention window. Preserve failed builds.','jobs/cleanup.ts','return logs','return logs.filter(keepBuildLog)','Keep failed build logs','Failed builds remain available for diagnosis.','cleanup'],
+['Show each provider’s session usage and reset time in the workspace sidebar.','web/Usage.tsx','const usage = null','const usage = provider.sessionUsage','Read usage for each provider','Both provider fixtures include a reset time.','usage'],
+['Include archived projects in search only when the user requests them.','src/search.ts','return search(active)','return search(includeArchived ? all : active)','Search archived projects on request','Default search keeps archived records hidden.','search'],
+['Process each event once, including concurrent deliveries. Keep retries available after a failure.','src/events.ts','await handle(event)','await once(event.id, () => handle(event))','Ignore repeated event IDs','The handler runs once for duplicate deliveries.','events'],
+['Remember the selected project across page reloads.','web/project.ts','return projects[0]','return savedProject() ?? projects[0]','Restore the previous selection','Reloading restores the most recent project.','project'],
+['Reuse dependencies when the lockfile is unchanged. Rebuild the cache after any dependency change.','ci/cache.ts','const key = branch','const key = hash(lockfile)','Reuse a matching dependency cache','A second build reuses the previous installation.','cache']
+];
+const goals={
+1:[['Retry transient delivery failures','Timeout and HTTP 503 fixtures both retry.'],['Stop after three retries','Four total attempts, including the initial request.'],['Do not retry client errors','HTTP 400 and 429 each make a single request.'],['Record the final delivery outcome','The audit log records one result after the last attempt.']],
+2:[['Apply the chosen retention window',''],['Keep failed build logs','']],
+5:[['Ignore repeated event IDs','The replay test calls the handler once.'],['Handle concurrent deliveries','The lock covers simultaneous requests.'],['Release the lock after a failure','Retries can claim the event again.']],
+7:[['Reuse matching dependencies','The second build skips installation.'],['Invalidate after a lockfile change','The updated lockfile generates a new key.']]
+};
+const stages=['Spec','Build','Checks','Review','Merge'];
+const routeNames=['team-roles','webhook-retries','log-retention','provider-usage','archive-search','event-deduplication','project-selection','dependency-cache'];
+const escapeText=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const answers={};
+let current=-1,attempt=0,tab='Evidence',savedScroll=0;
+const total=i=>i===1?3:i===5?2:1;
+const isGoal=i=>!!goals[i];
+function detail(i){savedScroll=scrollY;location.hash='task/'+routeNames[i]}
+function route(){
+const i=routeNames.indexOf(location.hash.slice(6));
+if(document.body.classList.contains('menu'))menu(false);
+$('#overview').hidden=i>=0;$('#task').hidden=i<0;
+current=i;
+if(i<0){document.title='Factory · Overview';render();scrollTo(0,savedScroll);return}
+attempt=total(i);tab=assignments[i]?'Spec':'Evidence';paint();scrollTo(0,0);
+}
+window.addEventListener('hashchange',route);
+function status(label){
+const [tone,ic]=['Passed','Merged'].includes(label)?['green','CircleCheck']:label==='Failed'?['red','CircleX']:['Approval','Input'].includes(label)?['amber','Clock']:label==='Running'?['blue','Activity']:['muted','Circle'];
+return `<span class="status" style="--ink:var(--${tone})">${icon(ic)}<em>${label}</em></span>`
+}
+function states(i,a){
+if(i===1&&a===1)return ['Passed','Passed','Failed','Skipped','Pending'];
+if(a<total(i))return ['Passed','Passed','Passed','Failed','Pending'];
+const [,g,,,,,,step]=runs[i];
+const active=[4,0,step,5][g];
+return stages.map((s,j)=>j<active?(j===4?'Merged':'Passed'):j===active?['Approval','Input','Running'][g]:'Pending');
+}
+function reason(i,a){
+if(i===1&&a===1)return 'The retry limit test made five requests instead of four.';
+if(i===1&&a===2)return 'The reviewer found that HTTP 400 responses still triggered a retry.';
+if(i===5&&a===1)return 'Concurrent requests both reached the handler.';
+return runs[i][6];
+}
+function summary(i,a){
+if(i===1)return ['Added retries for failed deliveries.','Capped retries at three after the initial attempt.','Restricted retries to timeouts and server errors.'][a-1];
+if(i===5)return a===1?'Stored processed event IDs.':'Added an atomic claim before invoking the handler.';
+return work[i][4]+'.';
+}
+function verdict(i,a){
+const s=states(i,a);
+return s.includes('Failed')?'Failed':s[3]==='Passed'?'Passed':s.includes('Input')?'Input':'Running'
+}
+function selectAttempt(a){attempt=a;tab='Evidence';paint()}
+function switchTab(name){tab=name;paint();document.querySelector('.tabs [aria-pressed=true]').focus({preventScroll:true})}
+function inspectStep(j){
+if(j===4){
+  const state=states(current,attempt)[4];
+  show('Merge',status(state)+'<p>'+(state==='Merged'?'Merged into main.':state==='Approval'?'Checks and review passed. '+runs[current][6]:'Merge waits for checks, review and any required approval.')+'</p>');
+  return;
+}
+switchTab(['Spec','Changes','Evidence','Evidence','Transcript'][j]);
+const el=document.getElementById(['spec','changes','checks','review','events'][j]);
+el?.scrollIntoView({block:'nearest'});
+}
+function confirmMerge(){
+show('Approve &amp; merge?',`<p>${runs[current][2]} · ${runs[current][3]}</p><p>This preview moves the task to Recently completed.</p><div class="actions"><button class="secondary" onclick="modal.close()">Cancel</button><button class="primary" onclick="finish(current)">Confirm merge</button></div>`);
+}
+function finish(i){
+const r=runs[i],resume=r[1]===1;
+r[1]=resume?2:3;r[4]=resume?'0m 00s':'just now';r[6]=resume?'Build':'Merged';
+if(resume){r[3]='Codex';r[7]=1}
+modal.close();render();paint();scrollTo(0,0)
+}
+const roles=['Spec','Build','Review'];
+const defaults=[['Claude Code','High'],['Codex','Medium'],['Claude Code','High']];
+const assignments={};
+const backlog=[
+  ['Export team members as CSV','Include active members and their roles.','Preserve Unicode names in the export'],
+  ['Add delivery history filters','Filter webhook history by response status.','Keep the filter when changing pages'],
+  ['Group builds by branch','Show the latest build for each branch.','Sort branches by last build time'],
+  ['Search the task backlog','Match task titles across local projects.','Clear the query without losing project context']
+];
+function agents(i){
+  return assignments[i]?.agents || (i===4?[defaults[0],['Claude Code','Medium'],defaults[2]]:defaults);
+}
+function agentPanel(i){
+  return '<div class="panel">'+agents(i).map(([name,effort],j)=>`<div class="item line"><small>${roles[j]}</small><div style="text-align:right">${name}<br><small>${effort} reasoning</small></div></div>`).join('')+'</div>';
+}
+function dropdown(id,label,options,value){
+  return `<select id="${id}" aria-label="${label}">${options.map(opt=>`<option ${opt===value?'selected':''}>${opt}</option>`).join('')}</select>`;
+}
+function dispatch(){
+  const available=backlog.map((task,p)=>({task,p})).filter(({p})=>selected<0||selected===p);
+  if(!available.length){show('Dispatch task','<p>No backlog tasks for this project.</p>');return}
+  modal.classList.add('dispatch');
+  show('Dispatch task',`
+  <form id="launch">
+    <label>Backlog task<select id="backlog">${available.map(({task,p})=>`<option value="${p}">${projects[p][0]} · ${task[0]}</option>`).join('')}</select></label>
+    <div class="pair"><label>Execution mode${dropdown('mode','Execution mode',['Normal task','Goal loop'])}</label>
+    <label>Merge gate${dropdown('gate','Merge gate',['Let spec decide','Always review','Auto-merge'])}</label></div>
+    <div class="line"><h3>Agents for this run</h3><button type="button" onclick="setAgents(defaults)">Reset to defaults</button></div>
+    <div class="matrix">
+    <small>Stage</small><small>Harness</small><small>Reasoning</small>
+    ${roles.map((role,j)=>`<strong>${role}</strong>${dropdown('h'+j,role+' harness',['Claude Code','Codex','Antigravity'],defaults[j][0])}${dropdown('e'+j,role+' reasoning',['Low','Medium','High','Extra high'],defaults[j][1])}`).join('')}
+    </div>
+    <button type="button" class="copy" onclick="setAgents(roles.map(()=>readAgents()[1]))">Use Build settings for all stages</button>
+    <p id="scope" aria-live="polite"></p>
+    <div class="actions"><button type="button" class="secondary" onclick="modal.close()">Cancel</button><button class="primary">Start run ${icon('ArrowRight')}</button></div>
+  </form>`);
+  $('#launch').onchange=updateScope;
+  $('#launch').onsubmit=e=>{
+    e.preventDefault();
+    const p=Number($('#backlog').value),[title,spec,criterion]=backlog[p];
+    const i=runs.length,agents=readAgents();
+    assignments[i]={agents,gate:$('#gate').value};
+    runs.push([p,2,title,agents[0][0],'0m 00s','0.00','Spec',0]);
+    routeNames.push('preview-'+i);
+    work.push([spec,'','','',criterion,'','']);
+    if($('#mode').value==='Goal loop')goals[i]=[[criterion,''],[spec,'']];
+    modal.close();render();detail(i);
+  };
+  updateScope();
+}
+function readAgents(){return roles.map((_,j)=>[$('#h'+j).value,$('#e'+j).value])}
+function setAgents(values){
+  values.forEach(([h,e],j)=>{$('#h'+j).value=h;$('#e'+j).value=e});
+  updateScope();
+}
+function updateScope(){
+  const changed=readAgents().filter((pair,j)=>pair.some((v,k)=>v!==defaults[j][k])).length;
+  $('#scope').textContent=(changed?changed+' stage'+(changed===1?'':'s')+' customized':'Using workspace defaults')+' · '+($('#mode').value==='Goal loop'?'Applies to every iteration of this run.':'Workspace settings stay unchanged.');
+}
+modal.addEventListener('close',()=>modal.classList.remove('dispatch'));
+
+function paint(){
+const i=current,a=attempt,r=runs[i], [p,g,title,ref,time,cost,note,step]=r;
+const s=states(i,a),past=a<total(i),goal=isGoal(i),failed=s.indexOf('Failed');
+const where=past?failed:[4,0,step,4][g];
+const headline=past?stages[failed]+' failed':g===0?'Waiting for merge approval':g===1?'Spec needs your input':g===3?'Merged into main':stages[where]+' in progress';
+const attempts=Array.from({length:total(i)},(_,j)=>total(i)-j);
+const currentText=past?'Viewing iteration '+a+' · Latest is '+total(i):'Step '+(where+1)+' of 5';
+const mode=goal?'Goal loop · Iteration '+a+' of 8':'Normal task';
+const context=past?reason(i,a):g===2?[agents(i)[0].join(' · ')+' reasoning · Merge gate · '+assignments[i]?.gate,'Editing '+work[i][1],'Running the '+work[i][6]+' test suite.','Validating the implementation against the acceptance criteria.'][step]:g===3?'Merged '+time+'. All checks and agent review passed.':note;
+document.title=title+' · Factory';
+$('#task').innerHTML=`
+<button class="crumb" onclick="location.hash=''">${icon('ChevronRight')}Overview</button>
+<div class="line"><h1>${title}</h1>${!past&&g===0?'<button class="primary" onclick="confirmMerge()">'+icon('GitMerge')+'Approve &amp; merge</button>':''}</div>
+<div class="meta"><strong>${mark(p)}${projects[p][0]}</strong><span>${mode}</span><span>${ref.startsWith('#')?ref+' · ':''}$${cost} estimated</span></div>
+<div class="state"><strong>${headline}</strong><small>${currentText}${g===2&&!past?' · '+time+' elapsed':''}</small></div>
+<div class="steps">${s.map((v,j)=>`<button onclick="inspectStep(${j})" ${where===j?'aria-current="step"':''} style="--ink:var(--${past?'red':g===2?'blue':g===3?'green':'amber'})"><span><b>0${j+1}</b>${stages[j]}</span>${status(v)}</button>`).join('')}</div>
+<p class="context">${context}</p>
+<details class="agentMobile"><summary>Agents and reasoning</summary>${agentPanel(i)}</details>
+${g===1?'<form><input aria-label="Retention policy" placeholder="Keep logs for 30 days" required><button class="primary">Send &amp; resume</button></form>':''}
+${total(i)>1?`<label class="mobilePick">Iteration<select aria-label="Iteration" onchange="selectAttempt(+this.value)">${attempts.map(n=>`<option value="${n}" ${a===n?'selected':''}>${n} · ${verdict(i,n)}${n===total(i)?' (latest)':''}</option>`).join('')}</select></label>`:''}
+<div class="workspace"><div>
+<div class="tabs">${['Evidence','Changes','Transcript','Spec'].map(t=>`<button aria-pressed="${tab===t}" onclick="switchTab('${t}')">${t}</button>`).join('')}</div>
+<div id="content">${content(i,a,s)}</div>
+<small class="hint">Design preview · Sample run data · Changes reset on reload</small>
+</div>
+<div class="history"><h2>${goal?'Loop history':'Run history'}</h2>
+<div class="panel">${attempts.map(n=>`<button class="attempt" aria-pressed="${a===n}" onclick="selectAttempt(${n})"><div class="line">Iteration ${n}${status(verdict(i,n))}</div><small>${n<total(i)?reason(i,n):g===1?'Waiting for a retention policy.':g===2?headline:summary(i,n)}</small></button>`).join('')}</div>
+<div class="inspect"><h2>Agents</h2></div>
+${agentPanel(i)}
+</div></div>`;
+if(g===1)$('#task form').onsubmit=e=>{e.preventDefault();const v=$('#task input').value.trim();if(v){answers[i]=v;finish(i)}};
+}
+function heading(id,title,count=''){return `<div id="${id}" class="line inspect"><h2>${title}</h2>${count}</div>`}
+function content(i,a,s){
+const [spec,file,before,after,criterion,finding,suite]=work[i];
+const goal=goals[i],items=goal||[[criterion,finding]];
+const reviewed=['Failed','Passed'].includes(s[3]);
+const checked=['Failed','Passed'].includes(s[2]);
+const build=s[1]==='Passed';
+const [[writer],[builder],[reviewer]]=agents(i);
+const outcome=reviewed?items.map((_,j)=>s[3]==='Failed'&&j===(i===1?2:1)?'Failed':'Passed'):items.map(()=>s[3]==='Skipped'?'Skipped':'Pending');
+const passed=outcome.filter(x=>x==='Passed').length;
+const change=i===1?['return retry(() => send(event), { retries: 4 })','return retry(() => send(event), { retries: 3 })',after][a-1]:i===5&&a===1?'if (!seen(event.id)) await handle(event)':after;
+const testChange=i===1?[
+  'expect(attemptsAfterTimeout).toBe(4)',
+  'expect(attemptsAfterTimeout).toBe(4)\n+ expect(finalResult.logged).toBe(true)',
+  'for (const status of [400, 429]) {\n+   const result = await deliverFixture(status)\n+   expect(result.attempts).toBe(1)\n+ }'
+][a-1]:'';
+const previous=i===1&&a>1?'return retry(() => send(event), { retries: '+(a===2?4:3)+' })':i===5&&a===2?'if (!seen(event.id)) await handle(event)':before;
+const logs=[['Type check','bun run typecheck','No type errors.'],['Unit tests','bun test '+suite+'.test.ts',s[2]==='Failed'?'FAIL delivery.test.ts:30\nExpected: 4 requests\nReceived: 5 requests':'12 passed · 0 failed'],['Build','bun run build','Build completed.']];
+const results=logs.map((_,j)=>s[2]==='Failed'?['Passed','Failed','Skipped'][j]:s[2]==='Running'?['Passed','Running','Pending'][j]:s[2]);
+if(tab==='Spec')return heading('spec','Task specification',status(s[0]))+`<div class="panel"><div class="item"><strong>${writer} · Spec writer</strong><p>${spec}</p>${answers[i]?'<p>Your answer · '+escapeText(answers[i])+'</p>':''}</div>${items.map(([text],j)=>`<div class="item">${j+1}. ${text}</div>`).join('')}</div>`;
+if(tab==='Changes')return heading('changes','Agent changes',status(s[1]))+`<p class="context">${build?summary(i,a):s[1]==='Running'?'Working in '+file+'. The patch is provisional.':'No changes yet.'}</p>`+(s[1]==='Pending'?'':`<div class="panel"><details open><summary>${file}</summary><pre><span class="minus">− ${escapeText(previous)}</span>\n<span style="color:var(--green)">+ ${escapeText(change)}</span></pre></details>${testChange?`<details open><summary>test/delivery.test.ts</summary><pre style="color:var(--green)">+ ${testChange}</pre></details>`:''}</div><small class="hint">${builder} · Selected diff excerpt from iteration ${a}</small>`);
+if(tab==='Transcript'){
+const events=[['00:00',writer+' · Spec',spec]];
+if(answers[i])events.push(['00:02','You',answers[i]]);
+if(a>1)events.push(['00:03','Factory · Retry',reason(i,a-1)]);
+if(s[1]!=='Pending')events.push(['00:06',builder+' · Build','Read '+file],['00:21',builder+' · Edit',build?summary(i,a):'Editing '+file]);
+if(checked||s[2]==='Running')logs.forEach(([,cmd,output],j)=>{if(!['Pending','Skipped'].includes(results[j]))events.push([['00:44','00:51','01:08'][j],'Factory · '+results[j],cmd+'\n'+(results[j]==='Running'?'Running…':output)])});
+if(reviewed||s[3]==='Running')events.push(['01:26',reviewer+' · Review',reviewed?(s[3]==='Failed'?reason(i,a):'All acceptance criteria passed.'):'Inspecting '+file]);
+if(s[4]==='Merged')events.push(['01:52','Factory · Merge','Merged into main.']);
+return heading('events','Agent transcript','<small>Iteration '+a+' · elapsed</small>')+'<div class="panel">'+events.map(([t,role,msg])=>`<div class="item event"><code>${t}</code><div><strong>${role}</strong><p style="white-space:pre-wrap">${escapeText(msg)}</p></div></div>`).join('')+'</div>';
+}
+return heading('review',goal?'Definition of done':'Agent review',reviewed?`<span style="color:var(--${passed===items.length?'green':'red'})">${passed} of ${items.length} passed</span>`:status(s[3]))+
+`<div class="panel">${items.map(([text,proof],j)=>`<div class="item"><div class="line"><strong>${text}</strong>${status(outcome[j])}</div>${reviewed?`<p>${outcome[j]==='Failed'?reason(i,a):proof} <code>${suite}.test.ts:${18+j*12}</code></p>`:''}</div>`).join('')}</div>`+
+heading('checks','Named checks',checked||s[2]==='Running'?'<small>'+results.filter(x=>x==='Passed').length+' of 3 passed</small>':status(s[2]))+
+`<div class="panel">${logs.map(([name,cmd,output],j)=>`<details ${results[j]==='Failed'?'open':''}><summary>${status(results[j])}${name}</summary><pre>$ ${cmd}\n${['Passed','Failed'].includes(results[j])?output:results[j]}</pre></details>`).join('')}</div>`;
+}
+render();route();
+</script>
+</html>

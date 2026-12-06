@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type {
   BacklogBackend,
   BusEvent,
@@ -9,6 +9,7 @@ import type {
   InspectRepoResult,
   NamedCheck,
   OverviewResponse,
+  UsageReport,
   ProjectConfig,
   ProjectRecord,
   ProjectSummary,
@@ -37,6 +38,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  usage: () => req<UsageReport[]>("/api/usage"),
   overview: () => req<OverviewResponse>("/api/overview"),
   settings: () => req<GlobalSettings>("/api/settings"),
   saveSettings: (patch: Partial<GlobalSettings>) =>
@@ -151,9 +153,12 @@ export const api = {
     req<{ skipped?: string; run?: RunSummary }>(`/api/schedules/${encodeURIComponent(id)}/run`, { method: "POST" }),
 };
 
-export function useEventStream(onEvent: (ev: BusEvent) => void): void {
+export function useEventStream(onEvent: (ev: BusEvent) => void) {
+  const [connected,setConnected]=useState(false);
   useEffect(() => {
     const es = new EventSource("/api/events");
+    es.onopen=()=>setConnected(true);
+    es.onerror=()=>setConnected(false);
     es.onmessage = (msg) => {
       try {
         onEvent(JSON.parse(msg.data) as BusEvent);
@@ -163,6 +168,7 @@ export function useEventStream(onEvent: (ev: BusEvent) => void): void {
     };
     return () => es.close();
   }, [onEvent]);
+  return connected;
 }
 
 export function formatRelativeTime(iso: string): string {
@@ -181,5 +187,6 @@ export function formatElapsed(startIso: string, endIso?: string | null): string 
   if (secs < 60) return `${secs}s`;
   const m = Math.floor(secs / 60);
   const s = secs % 60;
+  if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
   return `${m}m ${s}s`;
 }

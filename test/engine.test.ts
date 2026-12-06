@@ -64,10 +64,11 @@ describe("FactoryEngine end-to-end state machine", () => {
 
   test("Normal task with auto-merge runs Spec -> Build -> Checks -> Review -> Local Auto-Merge", async () => {
     const repoDir = await makeTempGitRepo(tmpRoot, "small-repo");
+    writeFileSync(join(repoDir, "verify.sh"), 'test . -ef "$FACTORY_WORKTREE" && ! test . -ef "$FACTORY_PROJECT_ROOT" && test -d "$FACTORY_OUT_DIR" && grep -q updated value.txt\n', "utf8");
     const proj = await onboardProject({
       path: repoDir,
       backlog: "local",
-      checks: [{ name: "verify-file", command: "grep -q updated value.txt" }],
+      checks: [{ name: "verify-file", command: 'bash "$FACTORY_PROJECT_ROOT/verify.sh"' }],
     });
     const task = await createTask(proj.slug, { title: "Update value file", body: "Change value.txt to updated" });
 
@@ -370,5 +371,142 @@ describe("FactoryEngine end-to-end state machine", () => {
     const count = await reconcileInterruptedRuns();
     expect(count).toBe(0);
     expect(loadRunDetail("legacy-run-1")).toBeNull();
+  });
+
+  test("Reviewer harness error blocks immediately with real error and resumes at review without re-running build", async () => {
+    const repoDir = await makeTempGitRepo(tmpRoot, "rate-limit-review");
+    const proj = await onboardProject({
+      path: repoDir,
+      backlog: "local",
+      checks: [{ name: "always-ok", command: "true" }],
+    });
+    const task = await createTask(proj.slug, { title: "Rate limit resilience", mode: "goal", doneWhen: ["Check A"] });
+
+    const calls: string[] = [];
+    let reviewAttempt = 0;
+    const engine = new FactoryEngine({
+      getProject,
+      getTask,
+      updateTaskStatus: async (p, t, status, runId) => {
+        await updateTask(p, t, { status, ...(runId ? { latestRunId: runId } : {}) });
+      },
+      executeTurn: async (spec) => {
+        if (spec.prompt.startsWith("You are the **Spec Writer**")) {
+          calls.push("spec");
+          return {
+            exitCode: 0,
+            finalText: "Verdict: READY\nMerge: auto-merge\nScope-Reason: Small fix.\n\n## Definition of Done\n- [ ] Check A",
+            allText: "",
+            pid: 999999,
+          };
+        }
+        if (spec.prompt.startsWith("You are the **Builder**")) {
+          calls.push("build");
+          writeFileSync(join(spec.cwd, "value.txt"), "built\n", "utf8");
+          return { exitCode: 0, finalText: "## What changed\n- Built feature", allText: "", pid: 999999 };
+        }
+        reviewAttempt++;
+        calls.push(`review-${reviewAttempt}`);
+        if (reviewAttempt === 1) {
+          return {
+            exitCode: 1,
+            finalText: "",
+            allText: "You've hit your 5-hour limit · resets 2am (America/Toronto)",
+            error: "You've hit your 5-hour limit · resets 2am (America/Toronto)",
+            pid: 999999,
+          };
+        }
+        return {
+          exitCode: 0,
+          finalText: "Verdict: PASS\nSummary: Verified.\nScope-Downgrade: none\n- [x] Check A — verified",
+          allText: "",
+          pid: 999999,
+        };
+      },
+    });
+
+    const summary = await engine.dispatch(proj.slug, { taskSlug: task.slug, mode: "goal" });
+    await engine.waitForRun(summary.id);
+
+    const blocked = loadRunDetail(summary.id)!;
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.stage).toBe("review");
+    expect(blocked.iteration).toBe(1);
+    expect(blocked.blockerReason).toContain("5-hour limit");
+    expect(blocked.latestReview).toBeNull();
+    expect(calls).toEqual(["spec", "build", "review-1"]);
+
+    // Resume after limit resets: retries review directly without burning another build iteration
+    await engine.resumeRun(summary.id);
+    await engine.waitForRun(summary.id);
+
+    const done = loadRunDetail(summary.id)!;
+    expect(done.status).toBe("done");
+    expect(done.iteration).toBe(1);
+    expect(calls).toEqual(["spec", "build", "review-1", "review-2"]);
+  });
+
+  test("Spec Writer harness error blocks in spec stage and resumes at spec", async () => {
+    const repoDir = await makeTempGitRepo(tmpRoot, "rate-limit-spec");
+    const proj = await onboardProject({ path: repoDir, backlog: "local", checks: [] });
+    const task = await createTask(proj.slug, { title: "Spec error retry" });
+
+    const calls: string[] = [];
+    let specAttempt = 0;
+    const engine = new FactoryEngine({
+      getProject,
+      getTask,
+      updateTaskStatus: async (p, t, status, runId) => {
+        await updateTask(p, t, { status, ...(runId ? { latestRunId: runId } : {}) });
+      },
+      executeTurn: async (spec) => {
+        if (spec.prompt.startsWith("You are the **Spec Writer**")) {
+          specAttempt++;
+          calls.push(`spec-${specAttempt}`);
+          if (specAttempt === 1) {
+            return {
+              exitCode: 0,
+              finalText: "",
+              allText: "",
+              error: "You've hit your 5-hour limit · resets 2am (America/Toronto)",
+              pid: 999999,
+            };
+          }
+          return {
+            exitCode: 0,
+            finalText: "Verdict: READY\nMerge: auto-merge\nScope-Reason: Small fix.",
+            allText: "",
+            pid: 999999,
+          };
+        }
+        if (spec.prompt.startsWith("You are the **Builder**")) {
+          calls.push("build");
+          writeFileSync(join(spec.cwd, "value.txt"), "ok\n", "utf8");
+          return { exitCode: 0, finalText: "## What changed\n- Done", allText: "", pid: 999999 };
+        }
+        calls.push("review");
+        return {
+          exitCode: 0,
+          finalText: "Verdict: PASS\nSummary: Clean.\nScope-Downgrade: none\n- [x] Spec — ok",
+          allText: "",
+          pid: 999999,
+        };
+      },
+    });
+
+    const summary = await engine.dispatch(proj.slug, { taskSlug: task.slug });
+    await engine.waitForRun(summary.id);
+
+    const blocked = loadRunDetail(summary.id)!;
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.stage).toBe("spec");
+    expect(blocked.blockerReason).toContain("5-hour limit");
+
+    await engine.resumeRun(summary.id);
+    await engine.waitForRun(summary.id);
+
+    const done = loadRunDetail(summary.id)!;
+    expect(done.status).toBe("done");
+    expect(calls).toEqual(["spec-1", "spec-2", "build", "review"]);
   });
 });

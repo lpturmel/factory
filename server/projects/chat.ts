@@ -157,7 +157,7 @@ export async function sendChatMessage(
   });
 
   if (res.sessionId) session.harnessSessionId = res.sessionId;
-  const rawReply = res.finalText || res.allText || res.error || "(No response from agent.)";
+  const rawReply = res.finalText || res.error || res.allText || "(No response from agent.)";
   const { cleanText, proposals } = extractTaskProposals(rawReply);
 
   session.messages.push({

@@ -10,7 +10,10 @@ export interface RunChecksOptions {
   projectSlug: string;
   runId: string;
   iteration: number;
+  projectRoot: string;
   worktree: string;
+  baseRef: string;
+  baseBranch: string;
   checks: NamedCheck[];
   env?: Record<string, string>;
   secretValues?: string[];
@@ -27,11 +30,21 @@ export async function runNamedChecks(opts: RunChecksOptions): Promise<CheckRunRe
   const dir = runDir(opts.projectSlug, opts.runId);
   const results: CheckItemResult[] = [];
   const timeoutMs = opts.timeoutMs ?? 15 * 60 * 1000;
+  const env = {
+    ...opts.env,
+    FACTORY_PROJECT_ROOT: opts.projectRoot,
+    FACTORY_WORKTREE: opts.worktree,
+    FACTORY_OUT_DIR: dir,
+    FACTORY_RUN_ID: opts.runId,
+    FACTORY_BASE_REF: opts.baseRef,
+    FACTORY_BASE_BRANCH: opts.baseBranch,
+    FACTORY_STEP: "03-checks.md",
+  };
 
   for (const check of opts.checks) {
     const res = await localHost.exec(["bash", "-e", "-o", "pipefail", "-c", check.command], {
       cwd: opts.worktree,
-      env: opts.env,
+      env,
       timeoutMs,
     });
     const passed = res.exitCode === 0;

@@ -61,7 +61,7 @@ export function DiffViewer({
   return (
     <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <FileCode2 className="h-4 w-4 text-zinc-400" />
           <h3 className="text-sm font-semibold text-zinc-100">What Changed</h3>
           {diffSummary && (
@@ -72,7 +72,7 @@ export function DiffViewer({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {prUrl && (
             <a
               href={prUrl}
@@ -106,13 +106,13 @@ export function DiffViewer({
       )}
 
       {diffSummary && diffSummary.files.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 max-h-80 overflow-auto">
           {diffSummary.files.map((f) => (
             <div
               key={f.path}
               className="flex items-center justify-between gap-2 rounded-md border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5 text-xs font-mono"
             >
-              <span className="truncate text-zinc-300">{f.path}</span>
+              <span className="text-zinc-300">{f.path}</span>
               <span className="shrink-0">
                 <span className="text-emerald-400">+{f.additions}</span>{" "}
                 <span className="text-rose-400">-{f.deletions}</span>
@@ -124,16 +124,28 @@ export function DiffViewer({
 
       {expanded && (
         <div className="space-y-3 pt-2 border-t border-zinc-800">
+          {rawDiff && /\[diff truncated at \d+ chars\]$/.test(rawDiff) && (
+            <p className="text-sm text-amber-300">
+              This preview covers only part of the diff.{" "}
+              {prUrl && (
+                <a className="underline" href={prUrl} target="_blank" rel="noreferrer">
+                  View the full pull request
+                </a>
+              )}
+            </p>
+          )}
           {loading ? (
             <div className="text-xs text-zinc-500">Loading diff…</div>
           ) : chunks.length === 0 ? (
             <div className="text-xs text-zinc-500">No diff available (branch may already be merged & cleaned up).</div>
           ) : (
-            chunks.map((chunk) => (
-              <div key={chunk.file} className="rounded-lg border border-zinc-800 bg-zinc-950 overflow-hidden">
-                <div className="px-3 py-1.5 bg-zinc-900 border-b border-zinc-800 text-xs font-mono text-zinc-300">
-                  {chunk.file}
-                </div>
+            chunks.map((chunk, index) => (
+              <details
+                key={chunk.file}
+                open={index === 0}
+                className="rounded-lg border border-zinc-800 bg-zinc-950 overflow-hidden"
+              >
+                <summary className="bg-zinc-900 border-b border-zinc-800 font-mono text-zinc-300">{chunk.file}</summary>
                 <div className="overflow-x-auto max-h-[420px] overflow-y-auto text-xs font-mono leading-5">
                   {chunk.lines.map((line, i) => {
                     let cls = "text-zinc-400 px-3";
@@ -151,7 +163,7 @@ export function DiffViewer({
                     );
                   })}
                 </div>
-              </div>
+              </details>
             ))
           )}
         </div>

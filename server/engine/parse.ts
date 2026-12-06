@@ -158,11 +158,21 @@ export function parseReviewOutput(text: string, requiredItems: string[] = []): P
     downgradeVal && !/^(none|no|false|n\/a)$/i.test(downgradeVal),
   );
 
-  const summary =
-    summaryMatch?.[1]?.trim() ||
-    (verdict === "PASS"
-      ? `Passed (${findings.filter((f) => f.passed).length}/${findings.length || 1} checks verified).`
-      : `Needs fixes (${findings.filter((f) => !f.passed).length} issue(s) found).`);
+  const failedCount = findings.filter((f) => !f.passed).length;
+  let fallbackSummary: string;
+  if (verdict === "PASS") {
+    fallbackSummary = `Passed (${findings.filter((f) => f.passed).length}/${findings.length || 1} checks verified).`;
+  } else if (failedCount > 0) {
+    fallbackSummary = `Needs fixes (${failedCount} issue(s) found).`;
+  } else if (!verdictMatch && findings.length === 0) {
+    fallbackSummary = "Reviewer output could not be parsed (missing Verdict and checklist findings).";
+  } else if (!allRequiredPassed && requiredItems.length > 0) {
+    fallbackSummary = `Incomplete review (${findings.length}/${requiredItems.length} required Definition of Done items verified).`;
+  } else {
+    fallbackSummary = "Reviewer returned FAIL without specific unchecked items.";
+  }
+
+  const summary = summaryMatch?.[1]?.trim() || fallbackSummary;
 
   return {
     verdict,

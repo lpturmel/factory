@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Sparkles, Send, X, Plus, Play, Check } from "lucide-react";
-import type { ChatSession, ProposedTask } from "../../../shared/types.ts";
+import type { ChatSession, ProposedTask, TaskRecord } from "../../../shared/types.ts";
 import { api } from "../api/client.ts";
 
 export function AskAgentDrawer({
@@ -9,14 +9,14 @@ export function AskAgentDrawer({
   open,
   onClose,
   onTaskAdded,
-  onDispatched,
+  onDispatch,
 }: {
   projectSlug: string;
   projectName: string;
   open: boolean;
   onClose: () => void;
   onTaskAdded: () => void;
-  onDispatched: (runId: string) => void;
+  onDispatch: (task: TaskRecord) => void;
 }) {
   const [session, setSession] = useState<ChatSession | null>(null);
   const [input, setInput] = useState("");
@@ -68,7 +68,7 @@ export function AskAgentDrawer({
         body: proposal.body,
         mode: proposal.mode,
         doneWhen: proposal.doneWhen,
-        dispatch: dispatchNow,
+        dispatch: false,
       });
       setSession((prev) =>
         prev
@@ -82,7 +82,7 @@ export function AskAgentDrawer({
           : prev,
       );
       onTaskAdded();
-      if (res.run) onDispatched(res.run.id);
+      if (dispatchNow) onDispatch(res.task);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create task");
     } finally {
@@ -91,7 +91,7 @@ export function AskAgentDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-[2px]" onClick={onClose}>
+    <div className="agent-drawer fixed inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-[2px]" onClick={onClose}>
       <div
         className="w-full max-w-xl bg-zinc-950 border-l border-zinc-800 h-full flex flex-col shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -170,7 +170,7 @@ export function AskAgentDrawer({
                             ))}
                           </ul>
                         )}
-                        <div className="flex items-center gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
                           {p.addedSlug ? (
                             <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-medium">
                               <Check className="h-3.5 w-3.5" /> Added to backlog

@@ -8,6 +8,7 @@ import type {
   MergePolicy,
   ProjectRecord,
   ReviewResult,
+  RunEventRecord,
   RunStage,
   RunSummary,
   ScreenshotItem,
@@ -77,8 +78,14 @@ export class FactoryEngine {
     this.deps = deps;
   }
 
-  private get executeTurn() {
-    return this.deps.executeTurn ?? runHarnessTurn;
+  private async executeTurn(project: string, runId: string, spec: TurnSpec, callbacks: TurnCallbacks) {
+    const execute = this.deps.executeTurn ?? runHarnessTurn;
+    const result = await execute(spec, callbacks);
+    const cost = result.costUsd;
+    if (cost != null) {
+      await updateRun(project, runId, d => { d.costUsd = (d.costUsd ?? 0) + cost; }, false);
+    }
+    return result;
   }
 
   private get executeChecks() {
@@ -246,9 +253,12 @@ export class FactoryEngine {
       }));
       const redact = (s: string) => redactSecrets(s, secretValues);
 
+      const log = (stage: RunStage, kind: RunEventRecord["kind"], text: string) =>
+        appendRunEvent(projectSlug, runId, stage, kind, redact(text), run.iteration);
+
       // ---------------- STAGE 1: SPEC WRITER ----------------
       if (run.stage === "spec") {
-        appendRunEvent(projectSlug, runId, "spec", "stage", "Starting Spec Writer…");
+        log("spec", "stage", "Starting Spec Writer…");
         await updateRun(projectSlug, runId, (d) => {
           d.currentActivity = `Spec Writer (${d.runners.spec.harness}/${d.runners.spec.model})`;
         });
@@ -257,6 +267,7 @@ export class FactoryEngine {
         answeredQuestions = undefined;
 
         const res = await this.executeTurn(
+          projectSlug, runId,
           {
             runner: run.runners.spec,
             cwd: run.worktree,
@@ -271,18 +282,18 @@ export class FactoryEngine {
             },
             onEvent: (ev) => {
               if (ev.kind === "tool" && ev.text) {
-                appendRunEvent(projectSlug, runId, "spec", "tool", ev.text);
+                log("spec", "tool", ev.text);
               } else if (ev.kind === "text" && ev.text) {
-                appendRunEvent(projectSlug, runId, "spec", "text", ev.text.slice(0, 600));
+                log("spec", "text", ev.text.slice(0, 600));
               } else if (ev.kind === "error" && ev.text) {
-                appendRunEvent(projectSlug, runId, "spec", "error", ev.text);
+                log("spec", "error", ev.text);
               }
             },
           },
         );
 
         if (signal.aborted) return;
-        if (res.exitCode !== 0 && !res.finalText) {
+        if (res.error || res.exitCode !== 0) {
           throw new Error(`Spec Writer failed: ${res.error ?? `exit ${res.exitCode}`}`);
         }
 
@@ -335,7 +346,7 @@ export class FactoryEngine {
       // ---------------- STAGE 2: BUILDER ----------------
       if (run.stage === "build") {
         mkdirSync(shotStageDir, { recursive: true });
-        appendRunEvent(projectSlug, runId, "build", "stage", `Starting Builder (iteration ${run.iteration}/${run.maxIterations})…`);
+        log("build", "stage", `Starting Builder (iteration ${run.iteration}/${run.maxIterations})…`);
         await updateRun(projectSlug, runId, (d) => {
           d.currentActivity = `Building iteration ${d.iteration}/${d.maxIterations} (${d.runners.build.harness}/${d.runners.build.model})`;
         });
@@ -369,6 +380,7 @@ export class FactoryEngine {
         });
 
         const res = await this.executeTurn(
+          projectSlug, runId,
           {
             runner: run.runners.build,
             cwd: run.worktree,
@@ -384,17 +396,17 @@ export class FactoryEngine {
             onEvent: (ev) => {
               if (ev.kind === "tool" && ev.text) {
                 const toolText = redact(ev.text);
-                appendRunEvent(projectSlug, runId, "build", "tool", toolText);
+                log("build", "tool", ev.text);
                 void updateRun(projectSlug, runId, (d) => { d.currentActivity = `Build: ${toolText.slice(0, 90)}`; }, false);
               } else if (ev.kind === "error" && ev.text) {
-                appendRunEvent(projectSlug, runId, "build", "error", redact(ev.text));
+                log("build", "error", ev.text);
               }
             },
           },
         );
 
         if (signal.aborted) return;
-        if (res.exitCode !== 0 && !res.finalText) {
+        if (res.error || res.exitCode !== 0) {
           throw new Error(`Builder failed: ${res.error ?? `exit ${res.exitCode}`}`);
         }
 
@@ -428,20 +440,21 @@ export class FactoryEngine {
 
       // ---------------- STAGE 3: NAMED CHECKS ----------------
       if (run.stage === "checks") {
-        appendRunEvent(projectSlug, runId, "checks", "stage", `Running ${project.checks.length} check(s)…`);
+        log("checks", "stage", `Running ${project.checks.length} check(s)…`);
 
         const checkRun = await this.executeChecks({
           projectSlug,
           runId,
           iteration: run.iteration,
+          projectRoot: project.path,
           worktree: run.worktree,
+          baseRef: run.baseRef,
+          baseBranch: project.config.baseBranch,
           checks: project.checks,
           env: secretEnv,
           secretValues,
           onCheckDone: (item) => {
-            appendRunEvent(
-              projectSlug,
-              runId,
+            log(
               "checks",
               "check",
               `${item.name}: ${item.passed ? "PASS" : `FAIL (exit ${item.exitCode})`} (${(item.durationMs / 1000).toFixed(1)}s)`,
@@ -505,7 +518,7 @@ export class FactoryEngine {
       // ---------------- STAGE 4: REVIEWER (HIGHER MODEL) ----------------
       if (run.stage === "review") {
         mkdirSync(shotStageDir, { recursive: true });
-        appendRunEvent(projectSlug, runId, "review", "stage", `Starting Reviewer (iteration ${run.iteration})…`);
+        log("review", "stage", `Starting Reviewer (iteration ${run.iteration})…`);
         await updateRun(projectSlug, runId, (d) => {
           d.currentActivity = `Review (${d.runners.review.harness}/${d.runners.review.model})`;
         });
@@ -532,6 +545,7 @@ export class FactoryEngine {
         });
 
         const res = await this.executeTurn(
+          projectSlug, runId,
           {
             runner: run.runners.review,
             cwd: run.worktree,
@@ -546,16 +560,16 @@ export class FactoryEngine {
             },
             onEvent: (ev) => {
               if (ev.kind === "tool" && ev.text) {
-                appendRunEvent(projectSlug, runId, "review", "tool", redact(ev.text));
+                log("review", "tool", ev.text);
               } else if (ev.kind === "error" && ev.text) {
-                appendRunEvent(projectSlug, runId, "review", "error", redact(ev.text));
+                log("review", "error", ev.text);
               }
             },
           },
         );
 
         if (signal.aborted) return;
-        if (res.exitCode !== 0 && !res.finalText) {
+        if (res.error || res.exitCode !== 0) {
           throw new Error(`Reviewer failed: ${res.error ?? `exit ${res.exitCode}`}`);
         }
 
@@ -886,9 +900,31 @@ export class FactoryEngine {
         d.userFeedback.push(guidance.trim());
       }
       if (d.status === "blocked") {
-        d.iteration += 1;
-        d.maxIterations = Math.max(d.maxIterations, d.iteration + 2);
-        d.stage = "build";
+        const hasGuidance = Boolean(guidance?.trim());
+        if (d.stage === "spec") {
+          // Retry Spec Writer without skipping straight to Build.
+        } else if (hasGuidance) {
+          if (d.stage !== "build" || d.iteration >= d.maxIterations) {
+            d.iteration += 1;
+            d.maxIterations = Math.max(d.maxIterations, d.iteration + 2);
+          }
+          d.stage = "build";
+        } else if (d.stage === "review") {
+          const completedReview = existsSync(join(runDir(loc.projectSlug, loc.runId), `review-${d.iteration}.json`));
+          if (completedReview) {
+            d.iteration += 1;
+            d.maxIterations = Math.max(d.maxIterations, d.iteration + 2);
+            d.stage = "build";
+          }
+          // Otherwise Reviewer failed before producing a verdict (e.g. rate limit/crash): retry Review directly.
+        } else if (d.stage === "build") {
+          // Builder failed mid-stage (e.g. rate limit/crash): retry Build on the same iteration.
+          d.maxIterations = Math.max(d.maxIterations, d.iteration);
+        } else {
+          d.iteration += 1;
+          d.maxIterations = Math.max(d.maxIterations, d.iteration + 2);
+          d.stage = "build";
+        }
       }
       d.status = "running";
       d.blockerReason = null;

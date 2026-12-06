@@ -70,11 +70,12 @@ export const antigravityAdapter: HarnessAdapter = {
           const r = o.result ?? {};
           const sid = typeof r.conversation_id === "string" ? r.conversation_id : undefined;
           const out: HarnessEvent[] = [];
-          if (r.status !== "SUCCESS") {
+          const isError = r.status !== "SUCCESS";
+          if (isError) {
             out.push({ kind: "error", text: clip(String(r.error?.message ?? r.error ?? r.status ?? "error"), 1500) });
           }
-          const resp = typeof r.response === "string" ? r.response.trim() : "";
-          out.push({ kind: "done", text: resp || undefined, sessionId: sid });
+          const resp = !isError && typeof r.response === "string" ? r.response.trim() : "";
+          out.push({ kind: "done", text: resp || undefined, sessionId: sid, isError });
           return out;
         }
         default:

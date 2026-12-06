@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import {
   Plus,
   Sparkles,
@@ -28,6 +28,14 @@ import { DispatchModal } from "../components/DispatchModal.tsx";
 import { StageTrack } from "../components/StageTrack.tsx";
 import type { Route } from "../components/Sidebar.tsx";
 
+function taskPreview(body: string) {
+  return body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^#{1,6}\s|^---$|^```/.test(line))
+    .join(" ")
+    .replace(/[*`]/g, "");
+}
 export function ProjectPage({
   slug,
   onNavigate,
@@ -70,12 +78,15 @@ export function ProjectPage({
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const initialized = useRef(false);
   const load = useCallback(async () => {
     try {
       const [p, t, r] = await Promise.all([api.project(slug), api.tasks(slug), api.runs(slug)]);
       setProject(p);
       setTasks(t);
       setRuns(r);
+      if (initialized.current) return;
+      initialized.current = true;
       setCfgRepo(p.repo ?? "");
       setCfgBacklog(p.config.backlog);
       setCfgLabel(p.config.backlogLabel);
@@ -153,6 +164,7 @@ export function ProjectPage({
         },
         checks: cfgChecks.filter((c) => c.name.trim() && c.command.trim()),
       });
+      initialized.current = false;
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2000);
       await load();
@@ -171,7 +183,7 @@ export function ProjectPage({
     onNavigate({ page: "overview" });
   };
 
-  if (!project) return <div className="p-6 text-sm text-zinc-500">Loading project…</div>;
+  if (!project) return <div className="text-sm text-zinc-500">{error ?? "Loading project…"}</div>;
 
   const visibleTasks = tasks.filter((t) => {
     if (filter === "done") return t.status === "done";
@@ -180,7 +192,7 @@ export function ProjectPage({
   });
 
   return (
-    <div className="max-w-5xl mx-auto p-6 space-y-6">
+    <div className="secondary-page">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -188,7 +200,8 @@ export function ProjectPage({
             <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs text-zinc-300">
               {project.config.backlog === "github" ? (
                 <>
-                  <Github className="h-3 w-3 text-emerald-400" /> {project.repo ?? "GitHub"} Issues ({project.config.backlogLabel})
+                  <Github className="h-3 w-3 text-emerald-400" /> {project.repo ?? "GitHub"} Issues (
+                  {project.config.backlogLabel})
                 </>
               ) : (
                 <>
@@ -202,7 +215,7 @@ export function ProjectPage({
               </span>
             )}
           </div>
-          <div className="text-xs font-mono text-zinc-500">
+          <div className="text-xs font-mono text-zinc-500 line-clamp-2" title={project.path}>
             {project.path}
             {project.repo ? ` · ${project.repo}` : ""} · base: {project.config.baseBranch}
           </div>
@@ -217,7 +230,8 @@ export function ProjectPage({
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-              Sync Issues
+              <span className="max-sm:hidden">Sync issues</span>
+              <span className="sm:hidden">Sync</span>
             </button>
           )}
           <button
@@ -241,7 +255,9 @@ export function ProjectPage({
       </header>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/35 bg-rose-950/30 px-4 py-3 text-sm text-rose-200">{error}</div>
+        <div className="rounded-xl border border-rose-500/35 bg-rose-950/30 px-4 py-3 text-sm text-rose-200">
+          {error}
+        </div>
       )}
       {project.syncError && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-2.5 text-xs text-amber-200">
@@ -250,30 +266,28 @@ export function ProjectPage({
       )}
 
       {/* Tabs */}
-      <div className="flex items-center justify-between border-b border-zinc-800">
-        <div className="flex items-center gap-1">
+      <div className="project-tabs flex items-center justify-between border-b border-zinc-800">
+        <div className="tabs">
           {[
             { id: "backlog", label: `Backlog (${tasks.filter((t) => t.status !== "done").length})` },
             { id: "runs", label: `Runs (${runs.length})` },
             { id: "settings", label: "Settings & Checks" },
           ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id as any)}
-              className={`px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors cursor-pointer ${
-                tab === t.id
-                  ? "border-emerald-400 text-zinc-100"
-                  : "border-transparent text-zinc-500 hover:text-zinc-200"
-              }`}
-            >
-              {t.label}
+            <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id as typeof tab)}>
+              {t.id === "settings" ? (
+                <>
+                  <span className="sm:hidden">Settings</span>
+                  <span className="max-sm:hidden">{t.label}</span>
+                </>
+              ) : (
+                t.label
+              )}
             </button>
           ))}
         </div>
 
         {tab === "backlog" && (
-          <div className="flex items-center gap-1 pb-1.5">
+          <div className="project-filter flex items-center gap-1 pb-1.5">
             {(["open", "done", "all"] as const).map((f) => (
               <button
                 key={f}
@@ -364,7 +378,11 @@ export function ProjectPage({
                   disabled={creating || !newTitle.trim()}
                   className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
                 >
-                  {creating ? "Saving…" : project.config.backlog === "github" ? "Create & Open Issue" : "Save to Backlog"}
+                  {creating
+                    ? "Saving…"
+                    : project.config.backlog === "github"
+                      ? "Create & Open Issue"
+                      : "Save to Backlog"}
                 </button>
               </div>
             </form>
@@ -389,7 +407,7 @@ export function ProjectPage({
                     key={task.slug}
                     className="rounded-xl border border-zinc-800/90 bg-zinc-900/40 hover:border-zinc-700 p-4 flex flex-wrap items-start justify-between gap-4 transition-colors"
                   >
-                    <div className="space-y-1.5 min-w-0 flex-1">
+                    <div className="space-y-1.5 min-w-0 flex-1 max-sm:basis-full">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
                           className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -428,13 +446,16 @@ export function ProjectPage({
                                   : "bg-amber-500/15 text-amber-300"
                             }`}
                           >
-                            Run: {activeRun.status} →
+                            {activeRun.status === "ready-for-review"
+                              ? "Ready for review"
+                              : activeRun.status.replaceAll("-", " ")}{" "}
+                            →
                           </button>
                         )}
                       </div>
 
-                      <div className="text-sm font-semibold text-zinc-100">{task.title}</div>
-                      {task.body && <p className="text-xs text-zinc-400 line-clamp-2 whitespace-pre-wrap">{task.body}</p>}
+                      <div className="text-base font-semibold text-zinc-100">{task.title}</div>
+                      {task.body && <p className="text-xs text-zinc-400 line-clamp-2">{taskPreview(task.body)}</p>}
                       {task.doneWhen.length > 0 && (
                         <div className="text-[11px] text-violet-300/80">
                           +{task.doneWhen.length} custom Done When item{task.doneWhen.length === 1 ? "" : "s"}
@@ -490,25 +511,18 @@ export function ProjectPage({
             </div>
           ) : (
             runs.map((run) => (
-              <div
-                key={run.id}
-                onClick={() => onNavigate({ page: "run", runId: run.id })}
-                className="rounded-xl border border-zinc-800 bg-zinc-900/40 hover:border-zinc-700 p-4 space-y-2 cursor-pointer transition-colors"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-sm font-semibold text-zinc-100 truncate">{run.taskTitle}</span>
-                    <span className="text-xs text-zinc-500">
-                      {run.mode === "goal" ? `Goal (${run.iteration}/${run.maxIterations})` : "Normal"}
-                    </span>
-                  </div>
-                  <span className="text-xs text-zinc-500 shrink-0">{formatRelativeTime(run.updatedAt)}</span>
+              <a key={run.id} href={"#/runs/" + encodeURIComponent(run.id)} className="project-run rounded-xl border">
+                <div className="line">
+                  <small>
+                    {run.mode === "goal"
+                      ? "Goal loop · Iteration " + run.iteration + " of " + run.maxIterations
+                      : "Normal task"}
+                  </small>
+                  <small>{formatRelativeTime(run.updatedAt)}</small>
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <StageTrack stage={run.stage} status={run.status} compact />
-                  <span className="text-xs font-mono text-zinc-400">{run.status}</span>
-                </div>
-              </div>
+                <h3>{run.taskTitle}</h3>
+                <StageTrack stage={run.stage} status={run.status} />
+              </a>
             ))
           )}
         </div>
@@ -526,9 +540,9 @@ export function ProjectPage({
                   onChange={(e) => setCfgBacklog(e.target.value as BacklogBackend)}
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
                 >
-                  <option value="local">Local Markdown (.factory/backlog/)</option>
+                  <option value="local">Local Markdown</option>
                   <option value="github" disabled={!cfgRepo.trim()}>
-                    GitHub Issues (Synced on Configured Repo)
+                    GitHub Issues
                   </option>
                 </select>
               </div>
@@ -649,7 +663,9 @@ export function ProjectPage({
             </div>
 
             <div className="rounded-lg border border-violet-500/20 bg-violet-950/15 px-3.5 py-2.5 text-xs text-violet-200/90">
-              Goal Loop verification checklists are generated per goal at dispatch time by the <code className="font-mono text-violet-300">box-goal</code> skill (tailored to whether the goal touches UI/Playwright/screenshots, CI workflows, APIs, etc.).
+              Goal Loop verification checklists are generated per goal at dispatch time by the{" "}
+              <code className="font-mono text-violet-300">box-goal</code> skill (tailored to whether the goal touches
+              UI/Playwright/screenshots, CI workflows, APIs, etc.).
             </div>
 
             <div className="flex items-center justify-between pt-2">
@@ -679,9 +695,9 @@ export function ProjectPage({
         open={askOpen}
         onClose={() => setAskOpen(false)}
         onTaskAdded={() => void load()}
-        onDispatched={(runId) => {
+        onDispatch={(task) => {
           setAskOpen(false);
-          onNavigate({ page: "run", runId });
+          setDispatchTask(task);
         }}
       />
 
@@ -689,10 +705,10 @@ export function ProjectPage({
         <DispatchModal
           task={dispatchTask}
           onClose={() => setDispatchTask(null)}
-          onConfirm={async ({ mode, mergeOverride }) => {
-            const run = await api.dispatch(slug, { taskSlug: dispatchTask.slug, mode, mergeOverride });
+          projects={[project]}
+          onStarted={(runId) => {
             setDispatchTask(null);
-            onNavigate({ page: "run", runId: run.id });
+            onNavigate({ page: "run", runId });
           }}
         />
       )}

@@ -1,3 +1,4 @@
+import { reportUsage } from "./usage.ts";
 import { EFFORTS } from "../../shared/types.ts";
 import { clip, describeToolInput, type HarnessAdapter, type HarnessEvent, type TurnSpec } from "./types.ts";
 
@@ -50,6 +51,13 @@ export const claudeAdapter: HarnessAdapter = {
       if (!o || typeof o !== "object") return [];
 
       switch (o.type) {
+        case "rate_limit_event": {
+          const info = o.rate_limit_info;
+          if (info?.rateLimitType === "five_hour" && typeof info.utilization === "number") {
+            reportUsage("claude-code", info.utilization * 100, info.resetsAt);
+          }
+          return [];
+        }
         case "system":
           return o.subtype === "init" && typeof o.session_id === "string"
             ? [{ kind: "session", sessionId: o.session_id }]
@@ -82,13 +90,16 @@ export const claudeAdapter: HarnessAdapter = {
         }
         case "result": {
           const out: HarnessEvent[] = [];
-          if (o.is_error || (o.subtype && o.subtype !== "success")) {
+          const isError = Boolean(o.is_error || (o.subtype && o.subtype !== "success"));
+          if (isError) {
             out.push({ kind: "error", text: clip(String(o.result ?? o.subtype ?? "error"), 1500) });
           }
           out.push({
             kind: "done",
-            text: typeof o.result === "string" ? o.result : undefined,
+            ...(Number.isFinite(o.total_cost_usd) && o.total_cost_usd >= 0 ? { costUsd: o.total_cost_usd } : {}),
+            text: !isError && typeof o.result === "string" ? o.result : undefined,
             sessionId: typeof o.session_id === "string" ? o.session_id : undefined,
+            isError,
           });
           return out;
         }

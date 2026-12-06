@@ -1,3 +1,4 @@
+import { providerUsage } from "../harness/providerUsage.ts";
 import { existsSync, readFileSync } from "node:fs";
 import type { OverviewResponse, ProjectSummary } from "../../shared/types.ts";
 import { bus } from "../core/bus.ts";
@@ -145,6 +146,7 @@ export async function handleApiRequest(req: Request, engine: FactoryEngine): Pro
     }
 
     // Overview
+    if (method === "GET" && path === "/api/usage") return json(await providerUsage());
     if (method === "GET" && path === "/api/overview") {
       return json(buildOverview());
     }
