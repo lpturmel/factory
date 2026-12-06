@@ -19,14 +19,17 @@ describe("Tailscale & loopback network guards", () => {
     expect(peerAllowed(null)).toBe(false);
   });
 
-  test("hostAllowed accepts localhost, IPs, *.ts.net, and configured short names", () => {
+  test("hostAllowed accepts localhost, IPs, *.ts.net, short MagicDNS names, *.local, and configured hosts", () => {
     expect(hostAllowed("127.0.0.1:4317")).toBe(true);
     expect(hostAllowed("localhost:4317")).toBe(true);
     expect(hostAllowed("100.88.12.34:4317")).toBe(true);
     expect(hostAllowed("macbook.tail1234.ts.net:4317")).toBe(true);
-    expect(hostAllowed("macbook:4317", ["macbook"])).toBe(true);
+    expect(hostAllowed("macbook.tail1234.ts.net.:4317")).toBe(true);
+    expect(hostAllowed("macbook:4317")).toBe(true);
+    expect(hostAllowed("macbook.local:4317")).toBe(true);
+    expect(hostAllowed("factory.internal.lan:4317", ["factory.internal.lan"])).toBe(true);
 
     expect(hostAllowed("evil.com:4317")).toBe(false);
-    expect(hostAllowed("macbook:4317")).toBe(false);
+    expect(hostAllowed("attacker.example.org:4317")).toBe(false);
   });
 });

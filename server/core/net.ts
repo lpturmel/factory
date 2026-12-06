@@ -7,6 +7,8 @@
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const TS_NET = /^([a-z0-9-]+\.)+ts\.net$/i;
+const LOCAL_MDNS = /^[a-z0-9-]+\.local$/i;
+const SINGLE_LABEL = /^[a-z0-9][a-z0-9-]{0,62}$/i;
 
 function ipv4(s: string): number[] | null {
   const m = IPV4.exec(s);
@@ -31,10 +33,12 @@ export function hostAllowed(host: string, extraHosts: string[] = []): boolean {
   if (LOCAL_HOST.test(trimmed)) return true;
   const m = /^(\[[0-9a-f:.]+\]|[^:[\]]+)(:\d+)?$/i.exec(trimmed);
   if (!m) return false;
-  const name = m[1].toLowerCase();
+  const name = m[1].toLowerCase().replace(/\.$/, "");
   if (name.startsWith("[")) return true;
   if (ipv4(name)) return true;
   if (TS_NET.test(name)) return true;
+  if (LOCAL_MDNS.test(name)) return true;
+  if (SINGLE_LABEL.test(name)) return true;
   return extraHosts.some((h) => h.trim().toLowerCase() === name);
 }
 
