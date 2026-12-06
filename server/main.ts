@@ -1,13 +1,15 @@
 import { existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { createEngine, handleApiRequest } from "./api/routes.ts";
+import { hostAllowed, parseAllowedHosts, peerAllowed } from "./core/net.ts";
 import { listRuns, reconcileInterruptedRuns } from "./engine/store.ts";
 import { startBacklogPoller, stopBacklogPoller } from "./projects/backlog.ts";
 import { startScheduler, stopScheduler } from "./schedule/scheduler.ts";
 import { createMainUpdater, ensureMainBranch, RESTART_EXIT_CODE, type MainUpdater } from "./update/index.ts";
 
 const port = Number(process.env.FACTORY_PORT ?? 4317);
-const host = process.env.FACTORY_HOST ?? "127.0.0.1";
+const host = process.env.FACTORY_HOST ?? "0.0.0.0";
+const allowedHosts = parseAllowedHosts();
 const repoRoot = resolve(import.meta.dir, "..");
 const distWebDir = resolve(repoRoot, "dist/web");
 
@@ -48,7 +50,15 @@ export async function startServer(opts?: {
     port: opts?.port ?? port,
     hostname: opts?.host ?? host,
     idleTimeout: 120,
-    async fetch(req) {
+    async fetch(req, srv) {
+      const peer = srv.requestIP(req)?.address;
+      if (!peerAllowed(peer)) {
+        return new Response("", { status: 403 });
+      }
+      if (!hostAllowed(req.headers.get("host") ?? "", allowedHosts)) {
+        return new Response("Misdirected host", { status: 421 });
+      }
+
       const url = new URL(req.url);
       if (url.pathname.startsWith("/api/")) {
         return handleApiRequest(req, engine);
@@ -98,7 +108,7 @@ export async function startServer(opts?: {
 
 if (import.meta.main) {
   const { server, stop } = await startServer();
-  console.log(`[factory] Listening on http://${server.hostname}:${server.port}`);
+  console.log(`[factory] Listening on http://${server.hostname}:${server.port} (loopback + Tailscale peers)`);
 
   const handleSignal = async () => {
     console.log("\n[factory] Shutting down cleanly…");

@@ -16,8 +16,10 @@ A fast, signal-first local orchestrator for running coding agents (Claude Code, 
 
 ```bash
 bun install
-bun run start          # enforces main branch, builds UI, auto-rebuilds & restarts on merges in main (http://127.0.0.1:4317)
+bun run start          # enforces main branch, builds UI, listens on 0.0.0.0:4317 (loopback + Tailscale), auto-rebuilds & restarts on merges in main
 ```
+
+Open `http://127.0.0.1:4317` locally or `http://<tailscale-ip>:4317` / `http://<machine>.<tailnet>.ts.net:4317` over Tailscale (LAN/public peers are rejected with 403). Set `FACTORY_HOST=127.0.0.1` for local-only, or `FACTORY_ALLOWED_HOSTS=macbook` to allow a short MagicDNS name.
 
 To run continuously at macOS login (LaunchAgent, always from `main`, auto-rebuilds & restarts on merges in `main`):
 

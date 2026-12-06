@@ -14,7 +14,7 @@ const repoRoot = resolve(import.meta.dir, "..");
 const plistPath = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 const logPath = join(homedir(), "Library", "Logs", "factory-dashboard.log");
 const port = process.env.FACTORY_PORT ?? "4317";
-const host = process.env.FACTORY_HOST ?? "127.0.0.1";
+const host = process.env.FACTORY_HOST ?? "0.0.0.0";
 const domain = `gui/${userInfo().uid}`;
 const url = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}/`;
 
@@ -41,6 +41,7 @@ function buildPlist(): string {
     PATH: [...new Set(pathDirs)].join(":"),
   };
   if (process.env.FACTORY_HOME) env.FACTORY_HOME = process.env.FACTORY_HOME;
+  if (process.env.FACTORY_ALLOWED_HOSTS) env.FACTORY_ALLOWED_HOSTS = process.env.FACTORY_ALLOWED_HOSTS;
 
   // WorkingDirectory is "/" on purpose: launchd jobs whose cwd is inside ~/dev2 can stall in getcwd().
   // Factory uses absolute paths derived from import.meta.dir.
