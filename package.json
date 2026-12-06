@@ -1,0 +1,38 @@
+{
+  "name": "factory",
+  "private": true,
+  "version": "4.0.0",
+  "type": "module",
+  "description": "Factory v4 — clean, fast multi-project coding agent orchestrator.",
+  "engines": {
+    "bun": ">=1.2"
+  },
+  "scripts": {
+    "dev": "bun server/dev.ts",
+    "build": "bun --bun vite build",
+    "start": "bun run build && bun scripts/supervise.ts",
+    "start:once": "bun run build && bun server/main.ts",
+    "server": "bun server/main.ts",
+    "login:install": "bun scripts/login-agent.ts install",
+    "login:status": "bun scripts/login-agent.ts status",
+    "login:uninstall": "bun scripts/login-agent.ts uninstall",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/bun": "^1.2.10",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
