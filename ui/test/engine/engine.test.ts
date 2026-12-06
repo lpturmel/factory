@@ -55,6 +55,15 @@ describe("engine: task runs", () => {
     expect(d.files.map((f) => f.name).sort()).toEqual(["build-1.md", "intake.md", "review-1.md", "verify-1.md"]);
     expect(rig.moves.map((m) => m.status)).toEqual(["doing", "review"]);
     expect(d.cost.usd).toBeCloseTo(0.04, 5);
+    // Summaries carry the same cost as the detail, from the usage events' costUsd.
+    expect(d.run.cost).toEqual(d.cost);
+    expect(d.cost.tokens).toBeGreaterThan(0);
+    const listed = (await rig.engine.list()).find((r) => r.id === run.id)!;
+    expect(listed.cost).toEqual(d.cost);
+    const usageEvents = (await rig.engine.events(run.id)).filter((e) => e.kind === "usage");
+    expect(usageEvents.length).toBe(4);
+    const evUsd = usageEvents.reduce((s, e) => s + Number(e.data?.costUsd ?? 0), 0);
+    expect(listed.cost.usd).toBeCloseTo(evUsd, 5);
 
     // Every agent turn got the run env, and the prompt carries the skill and the task.
     const calls = rig.calls();

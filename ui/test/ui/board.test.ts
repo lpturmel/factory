@@ -10,7 +10,7 @@ const task = (slug: string, status: TaskStatus, order: number, extra: Partial<Ta
 const run = (o: Partial<RunSummary> = {}): RunSummary => ({
   id: "r1", project: "p", task: "a", title: "A", kind: "task", state: "running", runner: { harness: "codex", model: "default", effort: "high" },
   host: "local", step: "02-build.md", iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
-  started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", finished_at: null, note: "Building", ...o,
+  started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", finished_at: null, note: "Building", cost: { usd: null, tokens: null }, ...o,
 });
 
 const step = (file: string, when: Step["when"] = "always", kind: Step["kind"] = "agent"): Step => ({

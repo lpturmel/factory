@@ -65,7 +65,7 @@ Dispatch.
   the run pauses, and it resumes the same session once you grant it.
 - **Inbox**: GitHub reviews, comments, mentions and new issues across your
   projects, linked to their cards and runs.
-- **Usage**: current limits per harness (session and weekly windows, resets).
+- **Usage**: current limits per harness (session and weekly windows, resets) and estimated spend (today, 7 days, all time, by project). Runs, cards and the sidebar show each run's estimated cost.
 - **Dictation**: a mic beside a job's text fields (New work, the card body,
   messages to a run). Speech is transcribed on this Mac by whisper.cpp with
   the large-v3-turbo model (English, French and ~100 more languages, detected

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AppState, PreflightResult, RunDetail, RunEvent, RunSummary, Step, Task } from "../../src/shared/model.ts";
+import type { AppState, PreflightResult, RunDetail, RunEvent, RunSummary, Step, Task, UsageReport } from "../../src/shared/model.ts";
 import { ApiError } from "../../src/data/api.ts";
 import { MockBackend, MockHttpError, createMockTransport, frontMatter, stepFromFile } from "../../src/data/mock.ts";
 
@@ -209,6 +209,24 @@ describe("runs", () => {
     expect(d.checklist.every((c) => c.state === "pass")).toBe(true);
     expect(col(m, "review")).toContain("secrets-vault");
     expect((m.handle("GET", `/api/runs/${id}/events`) as RunEvent[]).length).toBeGreaterThan(before);
+  });
+  test("summaries carry cost, matching the detail, with a tokens-only Codex run", () => {
+    const m = fresh();
+    const list = m.handle("GET", "/api/runs") as RunSummary[];
+    expect(list.length).toBeGreaterThan(0);
+    for (const r of list) {
+      expect(r.cost).toBeDefined();
+      expect((m.handle("GET", `/api/runs/${r.id}`) as RunDetail).cost).toEqual(r.cost);
+    }
+    expect(list.some((r) => r.runner.harness === "codex" && r.cost.usd == null && (r.cost.tokens ?? 0) > 0)).toBe(true);
+    expect(tasks(m).find((t) => t.slug === "secrets-vault")!.run!.cost.usd).toBe(4.12);
+  });
+  test("usage report has per-project usd and spend", () => {
+    const u = fresh().handle("GET", "/api/usage") as UsageReport;
+    expect(u.byProject.every((p) => typeof p.usd === "number")).toBe(true);
+    expect(u.spend.total).toBeGreaterThanOrEqual(u.spend.week);
+    expect(u.spend.week).toBeGreaterThanOrEqual(u.spend.today);
+    expect(u.spend.unpricedRuns).toBeGreaterThan(0);
   });
   test("run files are readable", () => {
     const m = fresh();

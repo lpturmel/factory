@@ -1,8 +1,8 @@
 // UsageService: per-harness plan limits (Claude OAuth usage, Codex rollout logs, an optional Antigravity
 // command), cached and refreshed every 5 minutes while started. See core/services.ts.
 import { homedir } from "node:os";
-import type { HarnessId, HarnessUsage, RunSummary, UsageReport } from "../../src/shared/model.ts";
-import { ACTIVE_RUN_STATES, HARNESS_IDS, HARNESS_LABELS } from "../../src/shared/model.ts";
+import type { HarnessId, HarnessUsage, RunSummary, UsageReport, UsageSpend } from "../../src/shared/model.ts";
+import { HARNESS_IDS, HARNESS_LABELS } from "../../src/shared/model.ts";
 import { readMdOrNull } from "../core/md.ts";
 import type { Register, Services, UsageService } from "../core/services.ts";
 import { antigravitySource, claudeSource, codexSource, defaultExec, type Exec, type Fetch, type SourceCtx, type SourceResult } from "./sources.ts";
@@ -51,8 +51,6 @@ export function createUsage(s: Services, opts: UsageOptions = {}): UsageService 
   };
   const cache = new Map<HarnessId, SourceResult & { fetched_at: string }>();
   const inline = new Map<HarnessId, { windows: HarnessUsage["windows"]; at: number }>();
-  /** Token totals of finished runs never change; active ones are re-read. */
-  const runTokens = new Map<string, number>();
   let inflight: Promise<void> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -70,20 +68,11 @@ export function createUsage(s: Services, opts: UsageOptions = {}): UsageService 
     return inflight;
   }
 
-  async function tokensOf(r: RunSummary, active: boolean): Promise<number> {
-    if (!active && runTokens.has(r.id)) return runTokens.get(r.id)!;
-    let t = 0;
-    try { t = (await s.engine.get(r.id))?.cost.tokens ?? 0; } catch { t = 0; }
-    if (!active) runTokens.set(r.id, t);
-    return t;
-  }
-
   async function build(): Promise<UsageReport> {
     const [runs, projects] = await Promise.all([
       s.engine.list().catch(() => [] as RunSummary[]),
       s.projects.list().catch(() => []),
     ]);
-    const activeIds = new Set(runs.filter((r) => ACTIVE_RUN_STATES.includes(r.state)).map((r) => r.id));
     const harnesses: HarnessUsage[] = HARNESS_IDS.map((h) => {
       const c = cache.get(h) ?? { plan: null, available: false, reason: "Not checked yet.", windows: [], fetched_at: iso(now()) };
       const live = inline.get(h);
@@ -100,16 +89,29 @@ export function createUsage(s: Services, opts: UsageOptions = {}): UsageService 
         fetched_at: useInline ? iso(live.at) : c.fetched_at,
       };
     });
-    const byProject = new Map<string, { project: string; runs: number; tokens: Partial<Record<HarnessId, number>> }>();
-    for (const p of projects) byProject.set(p.slug, { project: p.slug, runs: 0, tokens: {} });
-    const tokens = await Promise.all(runs.map((r) => tokensOf(r, activeIds.has(r.id))));
-    runs.forEach((r, i) => {
-      const row = byProject.get(r.project) ?? { project: r.project, runs: 0, tokens: {} };
+    const byProject = new Map<string, UsageReport["byProject"][number]>();
+    for (const p of projects) byProject.set(p.slug, { project: p.slug, runs: 0, usd: 0, tokens: {} });
+    const t = now();
+    const dayStart = new Date(t); dayStart.setHours(0, 0, 0, 0);
+    const weekStart = t - 7 * 24 * 3600_000;
+    const spend: UsageSpend = { today: 0, week: 0, total: 0, unpricedRuns: 0 };
+    for (const r of runs) {
+      const usd = r.cost?.usd ?? 0;
+      const tok = r.cost?.tokens ?? 0;
+      const row = byProject.get(r.project) ?? { project: r.project, runs: 0, usd: 0, tokens: {} };
       row.runs++;
-      row.tokens[r.runner.harness] = (row.tokens[r.runner.harness] ?? 0) + tokens[i];
+      row.usd += usd;
+      row.tokens[r.runner.harness] = (row.tokens[r.runner.harness] ?? 0) + tok;
       byProject.set(r.project, row);
-    });
-    return { harnesses, byProject: [...byProject.values()].sort((a, b) => b.runs - a.runs || a.project.localeCompare(b.project)) };
+      if (usd > 0) {
+        const started = Date.parse(r.started_at);
+        spend.total += usd;
+        if (started >= weekStart) spend.week += usd;
+        if (started >= dayStart.getTime()) spend.today += usd;
+      } else if (tok > 0) spend.unpricedRuns++;
+    }
+    const rows = [...byProject.values()].sort((a, b) => b.usd - a.usd || b.runs - a.runs || a.project.localeCompare(b.project));
+    return { harnesses, byProject: rows, spend };
   }
 
   const service: UsageService = {

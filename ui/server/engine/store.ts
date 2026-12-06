@@ -305,5 +305,6 @@ export function summarize(d: RunDoc): RunSummary {
     updated_at: d.updated_at,
     finished_at: d.finished_at,
     note: d.note,
+    cost: { usd: d.cost_usd || null, tokens: d.tokens || null },
   };
 }

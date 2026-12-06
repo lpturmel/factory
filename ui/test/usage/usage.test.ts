@@ -21,10 +21,14 @@ const project = (slug: string, harness: HarnessId): Project => ({
   settings: { runner: { harness, model: "default", effort: "high" }, merge: "pr", base_branch: "main", max_iterations: 4, goal_max_iterations: 8, preflight: "agent", secrets: [], backlog: "local", backlog_label: "factory" },
   counts: { tasks: { ideas: 0, backlog: 0, doing: 0, review: 0, done: 0 }, running: 0, needsYou: 0 },
 });
-const run = (id: string, projectSlug: string, harness: RunSummary["runner"]["harness"], state: RunSummary["state"]): RunSummary => ({
+const run = (
+  id: string, projectSlug: string, harness: RunSummary["runner"]["harness"], state: RunSummary["state"],
+  cost: RunSummary["cost"] = { usd: null, tokens: null }, started_at = "",
+): RunSummary => ({
   id, project: projectSlug, task: "t", title: "t", kind: "task", state, runner: { harness, model: "default", effort: "high" }, host: "local",
-  step: null, iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null, started_at: "", updated_at: "", finished_at: null, note: "",
+  step: null, iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null, started_at, updated_at: "", finished_at: null, note: "", cost,
 });
+const iso = (ms: number) => new Date(ms).toISOString();
 
 interface World {
   s: Services;
@@ -212,24 +216,46 @@ describe("antigravity", () => {
 });
 
 describe("UsageService", () => {
-  it("counts running runs, project defaults and per-project tokens", async () => {
+  it("counts running runs, project defaults and per-project cost from summaries", async () => {
     const w = setup();
-    w.projects = [project("api", "claude-code"), project("web", "codex"), project("idle", "claude-code")];
-    w.runs = [run("r1", "api", "claude-code", "running"), run("r2", "api", "codex", "done"), run("r3", "web", "codex", "running"), run("r4", "api", "claude-code", "paused")];
-    w.tokens = { r1: 1000, r2: 50, r4: 7 };
+    w.projects = [project("api", "claude-code"), project("web", "codex"), project("idle", "claude-code"), project("cheap", "claude-code")];
+    w.runs = [
+      run("r1", "api", "claude-code", "running", { usd: 1.5, tokens: 1000 }),
+      run("r2", "api", "codex", "done", { usd: null, tokens: 50 }),
+      run("r3", "web", "codex", "running"),
+      run("r4", "api", "claude-code", "paused", { usd: 0.25, tokens: 7 }),
+      run("r5", "cheap", "claude-code", "done", { usd: 0.5, tokens: 9 }),
+    ];
     const r = await w.s.usage.report();
-    expect(h(r, "claude-code")).toMatchObject({ running: 1, defaultFor: 2 });
+    expect(h(r, "claude-code")).toMatchObject({ running: 1, defaultFor: 3 });
     expect(h(r, "codex")).toMatchObject({ running: 1, defaultFor: 1 });
     expect(h(r, "antigravity")).toMatchObject({ running: 0, defaultFor: 0 });
+    // Ranked by usd, then runs, then name.
     expect(r.byProject).toEqual([
-      { project: "api", runs: 3, tokens: { "claude-code": 1007, codex: 50 } },
-      { project: "web", runs: 1, tokens: { codex: 0 } },
-      { project: "idle", runs: 0, tokens: {} },
+      { project: "api", runs: 3, usd: 1.75, tokens: { "claude-code": 1007, codex: 50 } },
+      { project: "cheap", runs: 1, usd: 0.5, tokens: { "claude-code": 9 } },
+      { project: "web", runs: 1, usd: 0, tokens: { codex: 0 } },
+      { project: "idle", runs: 0, usd: 0, tokens: {} },
     ]);
-    // Finished runs' totals are cached; active ones are re-read.
-    w.gets.length = 0;
+    // Everything comes from engine.list(): no per-run engine.get.
     await w.s.usage.report();
-    expect(w.gets.sort()).toEqual(["r1", "r3", "r4"]);
+    expect(w.gets).toEqual([]);
+  });
+
+  it("sums spend by run start and counts unpriced runs", async () => {
+    const w = setup();
+    const day = 24 * 3600_000;
+    w.runs = [
+      run("now", "api", "claude-code", "running", { usd: 2, tokens: 10 }, iso(NOW)),
+      run("week", "api", "claude-code", "done", { usd: 3, tokens: 10 }, iso(NOW - 2 * day)),
+      run("edge", "api", "claude-code", "done", { usd: 0.5, tokens: 10 }, iso(NOW - 7 * day + 60_000)),
+      run("old", "api", "claude-code", "done", { usd: 4, tokens: 10 }, iso(NOW - 8 * day)),
+      run("codex", "api", "codex", "done", { usd: null, tokens: 500 }, iso(NOW)),
+      run("empty", "api", "codex", "failed", { usd: null, tokens: null }, iso(NOW)),
+    ];
+    const r = await w.s.usage.report();
+    expect(r.spend).toEqual({ today: 2, week: 5.5, total: 9.5, unpricedRuns: 1 });
+    expect(w.gets).toEqual([]);
   });
 
   it("caches fetches between reports and refreshes on demand", async () => {

@@ -82,6 +82,16 @@ export function tokens(n: number | null | undefined): string {
 }
 
 export const usd = (n: number | null | undefined): string => (n == null || !Number.isFinite(n) ? "—" : `$${n.toFixed(2)}`);
+/** Compact cost for rows and cards: "" when unknown or zero, "<$0.01" for crumbs, else "$1.23". */
+export const usdShort = (n: number | null | undefined): string =>
+  n == null || !Number.isFinite(n) || n <= 0 ? "" : n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`;
+
+/** A run's cost for a row: "$1.23" when priced, "410k tok" (unpriced) when only tokens are known, else "". */
+export function runCost(c: { usd: number | null; tokens: number | null } | null | undefined): { text: string; priced: boolean } {
+  const u = usdShort(c?.usd);
+  if (u) return { text: u, priced: true };
+  return c?.tokens ? { text: `${tokens(c.tokens)} tok`, priced: false } : { text: "", priced: false };
+}
 
 export type Tone = "ok" | "warn" | "attn" | "run" | "goal" | "mute";
 

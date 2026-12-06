@@ -230,7 +230,12 @@ export interface RunSummary {
   updated_at: string;
   finished_at: string | null;
   note: string;                 // one-line status
+  /** The harness's own estimate (Claude Code reports usd; Codex and Antigravity tokens only). */
+  cost: RunCost;
 }
+
+/** A run's estimated cost: null when unknown (no price, or no usage reported yet). */
+export interface RunCost { usd: number | null; tokens: number | null }
 
 export interface RunStepStatus {
   file: string;
@@ -268,7 +273,7 @@ export interface RunDetail {
   log: string[];                // run.md body lines
   branch: string | null;
   worktree: string | null;
-  cost: { usd: number | null; tokens: number | null };
+  cost: RunCost;
 }
 
 /** One kept screenshot: `GET /api/runs/:id/screenshots/:output/:name`. */
@@ -365,8 +370,12 @@ export interface HarnessUsage {
 }
 export interface UsageReport {
   harnesses: HarnessUsage[];
-  byProject: { project: string; runs: number; tokens: Partial<Record<HarnessId, number>> }[];
+  byProject: { project: string; runs: number; usd: number; tokens: Partial<Record<HarnessId, number>> }[];
+  /** Estimated spend by run start: today (server-local day), the last 7×24 h and all time.
+   *  `unpricedRuns`: runs with tokens but no dollar figure (Codex, Antigravity). */
+  spend: UsageSpend;
 }
+export interface UsageSpend { today: number; week: number; total: number; unpricedRuns: number }
 
 // ---------- dictation (local whisper.cpp) ----------
 

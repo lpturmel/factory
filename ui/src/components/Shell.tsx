@@ -6,8 +6,8 @@ import { useLive } from "../data/store.tsx";
 import { useTheme } from "../data/theme.tsx";
 import { UNSUPPORTED_REASON, DENIED_REASON, useAlerts } from "../data/notify.tsx";
 import { MOCK, href } from "../data/mode.ts";
-import { harnessClass, resetLabel } from "../data/format.ts";
-import { doneShare, meterTone } from "../data/track.ts";
+import { harnessClass, resetLabel, usd } from "../data/format.ts";
+import { doneShare, meterTone, tightestWindow } from "../data/track.ts";
 import { Icon, Mark, type IconName } from "./icons.tsx";
 import { Dot, ErrorNote, HarnessTile, Ring, Skeleton } from "./ui.tsx";
 
@@ -116,12 +116,18 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
       { key: "pipeline", label: "Pipeline", icon: "pipeline", to: props.current ? `${cur()}/pipeline` : "/" },
     ];
   });
+  // Each harness's meter shows its most-used window (the one that will stop runs first); the tooltip lists them all.
   const meters = createMemo(() => (live.usage()?.harnesses ?? []).filter((h) => h.available).map((h) => {
-    const w = h.windows[0];
+    const w = tightestWindow(h.windows) ?? h.windows[0];
     const pct = w?.usedPercent ?? null;
+    const lines = h.windows.map((x) => {
+      const reset = resetLabel(x.resetsAt, live.now()) || x.detail || "";
+      return `${x.label}: ${x.usedPercent == null ? "unknown" : `${Math.round(x.usedPercent)}%`}${reset ? ` · ${reset}` : ""}`;
+    });
     return { harness: h.harness, label: h.label, pct, tone: meterTone(pct),
-      title: `${h.label}: ${pct == null ? "unknown" : `${Math.round(pct)}%`} of ${w?.label ?? "the current window"}${w ? ` · ${resetLabel(w.resetsAt, live.now()) || w.detail || ""}` : ""}` };
+      title: [h.label, ...(lines.length ? lines : ["No limits reported"])].join("\n") };
   }));
+  const weekSpend = () => live.usage()?.spend?.week ?? 0;
 
   return (
     <nav id="sidebar" class="sidebar" aria-label="Factory">
@@ -171,8 +177,8 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
 
       <span class="grow" />
 
-      <Show when={meters().length}>
-        <a href={href("/usage")} class="side-meters" aria-label="Usage limits">
+      <Show when={meters().length || weekSpend() > 0}>
+        <a href={href("/usage")} class="side-meters" aria-label="Usage limits and spend">
           <For each={meters()} keyed={(m) => m.harness}>
             {(m) => (
               <span class={["side-meter", harnessClass(m().harness)]} title={m().title}>
@@ -182,6 +188,9 @@ function Sidebar(props: { active: NavKey | "onboard" | null; current: string | n
               </span>
             )}
           </For>
+          <Show when={weekSpend() > 0}>
+            <span class="side-spend" title="Estimated spend of runs started in the last 7 days (the harness's own estimate, not your bill)">{usd(weekSpend())} this week</span>
+          </Show>
         </a>
       </Show>
 

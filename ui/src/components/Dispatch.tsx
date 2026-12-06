@@ -9,7 +9,8 @@ import { EFFORTS, HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { COLUMNS } from "../data/board.ts";
-import { sameRunner, shortRunner, splitWhat } from "../data/format.ts";
+import { resetLabel, sameRunner, shortRunner, splitWhat } from "../data/format.ts";
+import { meterTone, tightestWindow } from "../data/track.ts";
 import { useToasts } from "./toast.tsx";
 import { HarnessLogo, Icon } from "./icons.tsx";
 import { Clamp, Modal, RunnerMeta, Segmented } from "./ui.tsx";
@@ -52,6 +53,14 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
   const [harness, setHarness] = createSignal<HarnessId>(seed.runner.harness);
   const [model, setModel] = createSignal(seed.runner.model);
   const [effort, setEffort] = createSignal<Effort>(seed.runner.effort);
+  /** The selected harness's tightest plan limit ("Weekly 81% used · resets Thu 09:00"); null when its usage is unavailable. */
+  const limit = createMemo(() => {
+    const u = live.usage()?.harnesses.find((h) => h.harness === harness());
+    const w = u?.available ? tightestWindow(u.windows) : null;
+    if (!w) return null;
+    const reset = resetLabel(w.resetsAt, live.now()) || w.detail || "";
+    return { text: `${w.label} ${Math.round(w.usedPercent!)}% used${reset ? ` · ${reset}` : ""}`, hot: meterTone(w.usedPercent) === "ember" };
+  });
   const [host, setHost] = createSignal(seed.host);
   const [iterTouched, setIterTouched] = createSignal(false);
   const [iters, setIters] = createSignal(0);
@@ -329,6 +338,9 @@ export function DispatchDialog(props: { project: Project; open: DispatchOpen; on
               )}
             </For>
           </div>
+          <Show when={limit()}>
+            <p class={["meta", "dp-limit", { "t-ember": limit()!.hot }]} title="The selected harness's most-used plan limit">{limit()!.text}</p>
+          </Show>
           <div class={recurring() ? undefined : "dp-grid"}>
             <label class="field">
               <span class="field-label">Model</span>

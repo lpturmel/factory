@@ -1,9 +1,9 @@
-// Usage: one panel per harness with a ring per limit window (ember at 80%+), then tokens by project.
+// Usage: estimated spend tiles, one panel per harness with a ring per limit window (ember at 80%+), then cost by project.
 import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import { HARNESS_IDS, HARNESS_LABELS } from "../shared/model.ts";
 import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
-import { harnessClass, resetLabel, tokens } from "../data/format.ts";
+import { harnessClass, plural, resetLabel, tokens, usd } from "../data/format.ts";
 import { meterTone } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { Icon } from "../components/icons.tsx";
@@ -26,9 +26,19 @@ export default function Usage() {
   const rows = createMemo(() => {
     const list = report()?.byProject ?? [];
     const total = (r: (typeof list)[number]) => HARNESS_IDS.reduce((s, id) => s + (r.tokens[id] ?? 0), 0);
-    const max = Math.max(1, ...list.map(total));
-    return list.map((r) => ({ ...r, total: total(r), pct: (total(r) / max) * 100 })).sort((a, b) => b.total - a.total);
+    // Rank and size by estimated cost; when nothing is priced (Codex/Antigravity only), fall back to tokens.
+    const priced = list.some((r) => r.usd > 0);
+    const size = (r: (typeof list)[number]) => (priced ? r.usd : total(r));
+    const max = Math.max(priced ? 0.01 : 1, ...list.map(size));
+    return list
+      .map((r) => ({ ...r, total: total(r), pct: (size(r) / max) * 100, main: priced ? usd(r.usd) : `${tokens(total(r))} tok`, sub: priced ? `${tokens(total(r))} tok` : "" }))
+      .sort((a, b) => size(b) - size(a) || b.runs - a.runs || a.project.localeCompare(b.project));
   });
+  const spend = () => report()?.spend;
+  const tiles = () => {
+    const s = spend();
+    return s ? [{ k: "Today", v: s.today }, { k: "7 days", v: s.week }, { k: "All time", v: s.total }] : [];
+  };
   const top = () => rows()[0]?.project;
 
   return (
@@ -37,6 +47,22 @@ export default function Usage() {
         <button type="button" class="icon-btn" aria-label="Refresh usage" title="Refresh usage" disabled={busy()} onClick={() => void refresh()}><Icon name="sync" /></button>
       </PageHead>
       <Show when={report()} fallback={<Skeleton lines={5} label="Loading usage" />}>
+        <section class="usage-spend" aria-labelledby="usage-spend-h" title="The harness's own estimate (API-equivalent), not your subscription bill">
+          <h2 id="usage-spend-h" class="label">Spend · est.</h2>
+          <div class="usage-tiles">
+            <For each={tiles()} keyed={(t) => t.k}>
+              {(t) => (
+                <div class="usage-tile">
+                  <span class="usage-tile-k">{t().k}</span>
+                  <span class="usage-tile-v">{usd(t().v)}</span>
+                </div>
+              )}
+            </For>
+          </div>
+          <Show when={(spend()?.unpricedRuns ?? 0) > 0}>
+            <p class="usage-note">{plural(spend()!.unpricedRuns, "run")} reported tokens only (no price, e.g. Codex) and aren't counted in spend.</p>
+          </Show>
+        </section>
         <div class="usage-grid">
           <For each={report()!.harnesses} keyed={(h) => h.harness}>
             {(h) => (
@@ -75,13 +101,13 @@ export default function Usage() {
         </div>
 
         <section class="usage-by" aria-labelledby="usage-by-h">
-          <h2 id="usage-by-h" class="label">By project · tokens</h2>
+          <h2 id="usage-by-h" class="label">By project · est. cost</h2>
           <For each={rows()} fallback={<p class="usage-na">No runs yet.</p>} keyed={(r) => r.project}>
             {(r) => (
               <div class="usage-by-row" title={HARNESS_IDS.filter((id) => r().tokens[id]).map((id) => `${HARNESS_LABELS[id]} ${tokens(r().tokens[id])}`).join(", ")}>
                 <span class="usage-by-name ellipsis">{live.project(r().project)?.name ?? r().project}</span>
-                <span class="usage-by-bar" role="img" aria-label={`${tokens(r().total)} tokens`}><span class={{ top: r().project === top() }} style={{ width: `${r().pct}%` }} /></span>
-                <span class="usage-by-n">{tokens(r().total)}</span>
+                <span class="usage-by-bar" role="img" aria-label={[r().main, r().sub].filter(Boolean).join(", ")}><span class={{ top: r().project === top() }} style={{ width: `${r().pct}%` }} /></span>
+                <span class="usage-by-n">{r().main}<Show when={r().sub}><span class="usage-by-sub">{r().sub}</span></Show></span>
                 <span class="usage-by-runs">{r().runs} run{r().runs === 1 ? "" : "s"}</span>
               </div>
             )}

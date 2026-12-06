@@ -73,7 +73,7 @@ const iso = (d: number, h: number, min = 0) => L(d, h, min).toISOString();
 const LNOW = L(2, 14, 3).getTime();
 const run = (o: Partial<RunSummary> & { task: string; started_at: string }): RunSummary => ({
   id: `r-${o.task}-${o.started_at}`, project: "p", title: o.task, kind: "task", state: "done", runner: { harness: "claude-code", model: "default", effort: "medium" },
-  host: "local", step: null, iteration: 1, max_iterations: 1, checks: null, waiting_on: null, pr: null, updated_at: o.started_at, finished_at: null, note: "", ...o,
+  host: "local", step: null, iteration: 1, max_iterations: 1, checks: null, waiting_on: null, pr: null, updated_at: o.started_at, finished_at: null, note: "", cost: { usd: null, tokens: null }, ...o,
 } as RunSummary);
 
 describe("inText", () => {

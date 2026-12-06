@@ -1576,8 +1576,9 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
       for (const h of d.history) if (!known.has(h.step)) { known.add(h.step); stepRows.push(await rowFor(h.step, "agent", null)); }
       let log: string[] = r.body.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
       if (log.length > 500) log = log.slice(-500);
+      const run = summarize(d);
       return {
-        run: summarize(d),
+        run,
         steps: stepRows,
         checklist: await engine.checklist(id),
         iterations: d.scores,
@@ -1587,7 +1588,7 @@ export function createEngine(s: Services, opts: EngineOptions = {}): Engine {
         log,
         branch: d.branch,
         worktree: d.worktree,
-        cost: { usd: d.cost_usd || null, tokens: d.tokens || null },
+        cost: run.cost,
       } satisfies RunDetail;
     },
 

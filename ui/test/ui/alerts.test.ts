@@ -5,7 +5,7 @@ import { ALERT_PREFS_KEY, DEFAULT_ALERT_PREFS, collapse, readAlertPrefs, runAler
 const run = (o: Partial<RunSummary> = {}): RunSummary => ({
   id: "r1", project: "p", task: "a", title: "A", kind: "task", state: "queued", runner: { harness: "codex", model: "default", effort: "high" },
   host: "local", step: null, iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
-  started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", finished_at: null, note: "", ...o,
+  started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", finished_at: null, note: "", cost: { usd: null, tokens: null }, ...o,
 });
 const was = (state: RunState, id = "r1") => new Map<string, RunState>([[id, state]]);
 const kinds = (prev: Map<string, RunState> | null, next: RunSummary[]) => runAlerts(prev, next).map((a) => `${a.kind}:${a.title}`);

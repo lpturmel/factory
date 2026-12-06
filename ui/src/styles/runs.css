@@ -28,7 +28,7 @@
 
 /* running / recent table */
 .runs-table { border-radius: 16px; background: var(--slab); border: 1px solid var(--line-soft); }
-.runs-tr { display: grid; grid-template-columns: minmax(240px, 1fr) 260px 150px 70px 80px; align-items: center; gap: var(--sp-6); min-width: 900px; padding: 0 var(--sp-5); }
+.runs-tr { display: grid; grid-template-columns: minmax(240px, 1fr) 260px 150px 70px 72px 80px; align-items: center; gap: var(--sp-6); min-width: 1000px; padding: 0 var(--sp-5); }
 .runs-thead { padding-top: var(--sp-3); padding-bottom: var(--sp-3); font-size: 12px; color: var(--ash); }
 .runs-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-1); }
 .runs-row { min-height: 68px; border-top: 1px solid var(--line-soft); color: var(--bone); transition: background var(--quick) ease; }
@@ -40,9 +40,10 @@
 .runs-row.quiet .runs-title { color: var(--stone); }
 .runs-doing { height: var(--ctl-xs); padding: 0 var(--sp-3); border-radius: 14px; font-family: var(--sans); font-size: 13px; font-weight: 500; }
 .runs-word { font-family: var(--mono); font-size: 12.5px; }
-.runs-loop, .runs-time { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.runs-loop, .runs-cost, .runs-time { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
 .runs-time { color: var(--stone); text-align: right; }
-.runs-th-time { text-align: right; }
+.runs-th-time, .runs-th-cost { text-align: right; }
+.runs-cost { text-align: right; }
 
 /* queue */
 .runs-queue { display: flex; flex-direction: column; gap: var(--sp-2); }

@@ -193,7 +193,7 @@ function RunView(props: { detail: RunDetail; events: RunEvent[]; eventsReady: bo
               <span title={`${isDefault() ? "Project default runner" : "Runner override"}`}><RunnerMeta runner={r().runner} size={12} /></span>
               <span>{hostLabel()}</span>
               <Show when={props.detail.cost.tokens != null}><span>{tokens(props.detail.cost.tokens)} tok</span></Show>
-              <Show when={props.detail.cost.usd != null}><span>{usd(props.detail.cost.usd)}</span></Show>
+              <Show when={props.detail.cost.usd != null}><span title="Estimated by the harness (API-equivalent), not your subscription bill">{usd(props.detail.cost.usd)} est.</span></Show>
               <Show when={keys()}><span title={props.detail.secrets.map((s) => `${s.name} (${s.scope}${s.when === "mid-run" ? ", granted mid-run" : ""})`).join("\n")}>{keys()} key{keys() === 1 ? "" : "s"}</span></Show>
               <Show when={prLink()}>
                 <a class="chip outline" href={prLink()!.url} target="_blank" rel="noreferrer" title={`Open pull request #${prLink()!.number} on GitHub`}><Icon name="github" size={12} />PR #{prLink()!.number} ↗</a>

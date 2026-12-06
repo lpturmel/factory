@@ -12,7 +12,7 @@ import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
 import { BOARD_FILTERS, type BoardFilter, COLUMNS, type CardDraft, type Move, TITLE_MAX, applyMove, attention, awaitsApproval, cardDraft, cardEditPatch, cardHarness, draftDirty, groupColumns, isActiveRun, keyboardMove, liveTile } from "../data/board.ts";
-import { agoText, duration, safeUrl, ts } from "../data/format.ts";
+import { agoText, duration, safeUrl, tokens, ts, usd, usdShort } from "../data/format.ts";
 import { runTrack, trackWord } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
 import { HarnessLogo, Icon } from "../components/icons.tsx";
@@ -482,6 +482,7 @@ function Card(props: CardProps) {
     const s = props.task.source;
     return s ? s.replace(/^gh#/, "#") : null;
   };
+  const cost = () => usdShort(run()?.cost?.usd);
   const label = () => {
     const r = run();
     const state = r ? `, ${r.state === "done" ? "done" : trackWord(r).text}` : "";
@@ -498,7 +499,7 @@ function Card(props: CardProps) {
       <Show when={showTrack()}>
         <Track segs={runTrack(run(), props.steps)} class="card-track" />
       </Show>
-      <Show when={props.task.kind === "goal" || waitingKey() || src() || props.harness || props.task.error || props.task.schedule}>
+      <Show when={props.task.kind === "goal" || waitingKey() || src() || cost() || props.harness || props.task.error || props.task.schedule}>
       <span class="card-meta">
         <Show when={props.task.kind === "goal"}><Icon name="loop" size={14} class="t-iris" /><span class="sr-only">goal loop</span></Show>
         <Show when={waitingKey()}><Icon name="key" size={14} class="t-ember" /><span class="sr-only">waiting on a secret</span></Show>
@@ -509,6 +510,7 @@ function Card(props: CardProps) {
           </span>
         </Show>
         <span class="grow ellipsis">{src()}</span>
+        <Show when={cost()}><span class="card-cost"><span class="sr-only">estimated cost </span>{cost()}</span></Show>
         <Show when={props.harness}><HarnessTile harness={props.harness!} size="md" /></Show>
       </span>
       </Show>
@@ -649,6 +651,8 @@ function CardSheet(props: { task: Task; project: Project; onClose: () => void; o
     if (t().author) out.push({ k: "author", v: t().author! });
     if (r()) {
       const w = trackWord(r()!);
+      const c = r()!.cost;
+      if (c?.usd || c?.tokens) out.push({ k: "cost", v: [c.usd ? `${usd(c.usd)} est.` : "", c.tokens ? `${tokens(c.tokens)} tok` : ""].filter(Boolean).join(" · ") });
       out.push({ k: "run", v: `${r()!.state}${r()!.state === "running" && w.text ? ` · ${w.text}` : ""}`, tone: r()!.state === "running" ? "lime" : r()!.state === "failed" ? "rose" : r()!.state === "needs-you" || r()!.state === "waiting-secrets" ? "ember" : undefined });
     }
     if (t().error) out.push({ k: "error", v: t().error!, tone: "rose" });

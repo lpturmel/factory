@@ -495,8 +495,8 @@ PATCH  /api/projects/:p/tasks/:t                    {status?, order?, title?, ..
 DELETE /api/projects/:p/tasks/:t
 POST   /api/projects/:p/dispatch                    DispatchRequest → RunSummary
 POST   /api/projects/:p/preflight                   DispatchRequest → PreflightResult (no run)
-GET    /api/runs?project=&state=
-GET    /api/runs/:id                                RunDetail
+GET    /api/runs?project=&state=                    RunSummary[] (each with cost: RunCost)
+GET    /api/runs/:id                                RunDetail (cost === run.cost)
 GET    /api/runs/:id/events?after=N                 RunEvent[]
 GET    /api/runs/:id/files/:name                    a step output
 GET    /api/runs/:id/screenshots/:output/:name      a kept screenshot (RunDetail.screenshots lists them); type sniffed, nosniff
@@ -507,10 +507,26 @@ POST   /api/secrets/requests/:id/grant {value?, grants}   POST …/deny
 POST   /api/agent/secrets/need {name, why}          → {status: granted|pending|denied, request?}   (agent port only)
 GET    /api/inbox            POST /api/inbox/sync
 POST   /api/inbox/:id/{read,done,task,send}
-GET    /api/usage            POST /api/usage/refresh
+GET    /api/usage            POST /api/usage/refresh     UsageReport: harnesses, byProject[{usd, tokens}], spend
 GET    /api/dictation        → DictationStatus (whisper-cli and the model installed?)
 POST   /api/dictation {audio: base64 16 kHz mono WAV, language?: "auto"|"en"|"fr"…}  → {text, language, ms}
 ```
+
+**Cost and spend.** Every `RunSummary` (in `/api/runs`, `Task.run`, dispatch and run
+actions) carries `cost: RunCost = { usd, tokens }`, summed from the run's `usage` events
+(`RunDoc.cost_usd`, `RunDoc.tokens`); `null` means unknown. `RunDetail.cost` is the same
+object. The figure is the harness's own estimate: Claude Code's `total_cost_usd` is an
+API-equivalent price, not the subscription bill, so the UI labels it "est.". Codex and
+Antigravity report tokens only (`usd: null`). `UsageReport` adds `byProject[].usd`
+(projects ranked by usd, then runs, then name) and
+`spend: { today, week, total, unpricedRuns }`: a run's whole cost counts on its
+`started_at`, "today" is the server's local day, "week" the last 7×24 hours, and
+`unpricedRuns` counts runs with tokens but no price. The report is built from
+`engine.list()` alone (no per-run `engine.get`). Shown on the Runs table (Cost column),
+board cards and the card sheet, the Run page header, the Usage page (spend tiles,
+by-project bars) and the sidebar ("$X this week"). The sidebar meter shows each
+harness's most-used window (all windows in its tooltip), and Dispatch shows the selected
+harness's tightest limit, ember at 80%+.
 
 **Dictation** (`ui/server/dictation`, `ui/src/components/Dictate.tsx`). The mic beside a
 job's text fields (New work's "What to do" and "Done when", the card body editor, the

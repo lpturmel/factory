@@ -4,7 +4,7 @@
 import type {
   AppState, BusEvent, CheckItem, DispatchRequest, HarnessId, HarnessInfo, HarnessUsage, Host, InboxItem, InspectResult,
   OnboardRequest, PreflightResult, Project, ProjectSettings, RunDetail, RunEvent, RunEventKind, RunState, RunStepStatus,
-  RunSummary, SecretAuditLine, SecretMeta, SecretRequest, Step, Task, TaskPatch, TaskStatus, UsageReport,
+  RunSummary, SecretAuditLine, SecretMeta, SecretRequest, Step, Task, TaskPatch, TaskStatus, UsageReport, UsageSpend,
 } from "../shared/model.ts";
 import { ACTIVE_RUN_STATES, HARNESS_LABELS, TASK_STATUSES, formatRunner, parseRunner } from "../shared/model.ts";
 import { ApiError, type Transport } from "./api.ts";
@@ -96,7 +96,6 @@ interface MRun {
   shots: RunDetail["screenshots"];
   log: string[];
   events: RunEvent[];
-  cost: RunDetail["cost"];
   tick: number;
 }
 
@@ -241,8 +240,9 @@ export class MockBackend {
       checks: o.checks ? { passed: o.checks[0], total: o.checks[1] } : null, waiting_on: o.waiting_on ?? null,
       pr: o.pr ? { number: o.pr, url: `https://github.com/${p.meta.repo}/pull/${o.pr}` } : null,
       started_at: at(o.started), updated_at: at(o.finished ?? Math.min(o.started, 1)), finished_at: o.finished != null ? at(o.finished) : null, note: o.note,
+      cost: { usd: null, tokens: null },
     };
-    const run: MRun = { sum, steps: [], checklist: [], iterations: [], secrets: [], outputs: new Map(), shots: [], log: [], events: [], cost: { usd: null, tokens: null }, tick: 0 };
+    const run: MRun = { sum, steps: [], checklist: [], iterations: [], secrets: [], outputs: new Map(), shots: [], log: [], events: [], tick: 0 };
     t.runId = id;
     this.runs.set(id, run);
     this.layoutSteps(run);
@@ -291,7 +291,7 @@ export class MockBackend {
     ].map(([text, state, note]) => ({ text: text!, state: state as CheckItem["state"], note: note ?? null }));
     vault.iterations = [{ n: 1, passed: 3, total: 10 }, { n: 2, passed: 6, total: 10 }, { n: 3, passed: 7, total: 10 }];
     vault.secrets = [{ name: "GITHUB_TOKEN", scope: "all projects", when: "preflight" }, { name: "VAULT_TEST_KEY", scope: "factory", when: "preflight" }, { name: "STRIPE_TEST_KEY", scope: "factory", when: "mid-run" }];
-    vault.cost = { usd: 4.12, tokens: 1_900_000 };
+    vault.sum.cost = { usd: 4.12, tokens: 1_900_000 };
     for (const f of ["spec.md", "build-1.md", "review-1.md", "build-2.md", "review-2.md", "review-2-gates.md", "review-2-code.md", "review-2-security.md", "review-2-done-when.md"]) {
       vault.outputs.set(f, `# ${f.replace(".md", "")}\n\n## Summary\n\n- ${f.startsWith("verify") ? "6 of 10 checks pass" : "Changes committed on the run branch"}\n- Next: grant scopes, resume after grant, audit log\n\n## Details\n\nSee the worktree at \`.factory/worktrees/${vault.sum.id}\`.\n\n\`\`\`sh\nbun test test/secrets.test.ts\n\`\`\`\n\nVerdict: ${f.startsWith("verify") ? "FAIL" : "PASS"}\n`);
     }
@@ -326,7 +326,8 @@ export class MockBackend {
 
     const dnd = this.makeRun("factory", "kanban-dnd", { kind: "task", state: "running", runner: "codex/default/high", step: "02-build.md", started: 12, note: "Building · 14 files changed" }, at);
     for (const [m, k, text] of [[12, "status", "dispatched · worktree factory/kanban-dnd"], [11, "step", "02-spec.md passed"], [9, "tool", "edit src/screens/Board.tsx  +120 −40"], [5, "tool", "edit src/data/board.ts  +88"], [2, "tool-result", "bun test: 9 pass"]] as [number, RunEventKind, string][]) this.ev(dnd, k, text, now - m * MIN);
-    dnd.cost = { usd: 0.84, tokens: 410_000 };
+    // Codex reports tokens only: no price, so the UI shows tokens and counts it as unpriced.
+    dnd.sum.cost = { usd: null, tokens: 410_000 };
     dnd.secrets = [{ name: "GITHUB_TOKEN", scope: "all projects", when: "preflight" }];
     dnd.outputs.set("spec.md", "# Spec\n\n## Summary\n\n- Smallest slice: pointer drag between columns, keyboard moves next\n- Risk: low\n\nDecision: READY\n");
     dnd.outputs.set("spec.md", "# Spec\n\n## Summary\n\n- Pointer-event drag with a floating card\n- Optimistic PATCH, rollback on error\n\n## Steps\n\n1. `board.ts`: pure move logic\n2. `Board.tsx`: drag layer\n");
@@ -337,7 +338,7 @@ export class MockBackend {
     const ag = this.makeRun("factory", "antigravity-adapter", { kind: "task", state: "needs-you", runner: "antigravity/default/high", step: "04-approve.md", started: 95, note: "All steps passed · ready to approve", waiting_on: { human: "approve" }, pr: 44 }, at);
     ag.steps.forEach((s) => { if (s.file !== "04-approve.md") { s.state = "done"; s.verdict = s.kind === "agent" ? "PASS" : null; } });
     ag.outputs.set("review-1.md", "# Review\n\n## Summary\n\n- Adapter matches the harness interface\n- Usage parser handles both quota windows\n\nVerdict: PASS\n");
-    ag.cost = { usd: 2.3, tokens: 1_100_000 };
+    ag.sum.cost = { usd: 2.3, tokens: 1_100_000 };
     this.ev(ag, "verdict", "04-review.md: PASS", now - 9 * MIN);
     this.ev(ag, "status", "waiting for your approval · PR #44", now - 9 * MIN);
 
@@ -426,11 +427,12 @@ export class MockBackend {
         H("antigravity", "Individual", [W("Daily quota", 87, 500), W("Requests per minute", 12, null, "rolling")]),
       ],
       byProject: [
-        { project: "factory", runs: 14, tokens: { "claude-code": 5_400_000, codex: 3_000_000, antigravity: 400_000 } },
-        { project: "mobile-app", runs: 6, tokens: { "claude-code": 1_000_000, codex: 800_000, antigravity: 1_800_000 } },
-        { project: "api-server", runs: 5, tokens: { "claude-code": 2_000_000, codex: 600_000 } },
-        { project: "marketing-site", runs: 3, tokens: { "claude-code": 800_000 } },
+        { project: "factory", runs: 14, usd: 38.6, tokens: { "claude-code": 5_400_000, codex: 3_000_000, antigravity: 400_000 } },
+        { project: "api-server", runs: 5, usd: 12.4, tokens: { "claude-code": 2_000_000, codex: 600_000 } },
+        { project: "mobile-app", runs: 6, usd: 6.9, tokens: { "claude-code": 1_000_000, codex: 800_000, antigravity: 1_800_000 } },
+        { project: "marketing-site", runs: 3, usd: 4.1, tokens: { "claude-code": 800_000 } },
       ],
+      spend: { today: 0, week: 0, total: 0, unpricedRuns: 0 },
     };
   }
 
@@ -471,7 +473,7 @@ export class MockBackend {
     const files = [...r.outputs.entries()].map(([name, text]) => ({ name, size: text.length, mtime: r.sum.updated_at }));
     return structuredClone({
       run: r.sum, steps: r.steps, checklist: r.checklist, iterations: r.iterations, secrets: r.secrets, files, screenshots: r.shots, log: r.log,
-      branch: `factory/${r.sum.task}`, worktree: `${this.projects.get(r.sum.project)?.meta.displayPath}/.factory/worktrees/${r.sum.id}`, cost: r.cost,
+      branch: `factory/${r.sum.task}`, worktree: `${this.projects.get(r.sum.project)?.meta.displayPath}/.factory/worktrees/${r.sum.id}`, cost: r.sum.cost,
     });
   }
 
@@ -619,7 +621,7 @@ export class MockBackend {
       run.checklist = [...t.doneWhen, ...this.verifyItems(project)].map((text) => ({ text, state: "pending" as const, note: null }));
       run.iterations = [];
     }
-    run.cost = { usd: 0, tokens: 0 };
+    run.sum.cost = { usd: runner.harness === "claude-code" ? 0 : null, tokens: 0 };
     this.ev(run, "status", `dispatched${req.host && req.host !== p.meta.host ? ` on ${req.host}` : ""} · ${formatRunner(runner)}`);
     for (const name of missing) {
       this.ev(run, "secret", `preflight: ${name} is ${this.secretStatus(name, project)} → asked you`);
@@ -808,8 +810,9 @@ export class MockBackend {
       const [kind, text] = SIM_LINES[(r.tick + r.events.length) % SIM_LINES.length];
       const e = this.ev(r, kind, text);
       r.sum.updated_at = e.at;
-      if (r.cost.tokens != null) r.cost.tokens += 9_000 + (r.tick % 5) * 3_000;
-      if (r.cost.usd != null) r.cost.usd = Math.round((r.cost.usd + 0.02) * 100) / 100;
+      const c = r.sum.cost;
+      if (c.tokens != null) c.tokens += 9_000 + (r.tick % 5) * 3_000;
+      if (c.usd != null) c.usd = Math.round((c.usd + 0.02) * 100) / 100;
       this.emit({ type: "run-event", run: r.sum.id, event: e });
       if (r.sum.kind === "goal" && r.sum.checks && r.tick % 9 === 0) this.advanceCheck(r);
       else if (r.sum.kind === "task" && r.tick % 11 === 0) this.advanceStep(r);
@@ -1041,11 +1044,28 @@ export class MockBackend {
           if (M === "POST") h.fetched_at = this.iso();
         }
         if (M === "POST") this.emit({ type: "usage" });
-        return structuredClone(this.usage);
+        return { ...structuredClone(this.usage), spend: this.spend() };
       }
     }
 
     throw new MockHttpError(404, `Not found: ${M} ${url.pathname}`);
+  }
+
+  /** Spend from the live runs plus a fixed history of older runs (same windows as the server). */
+  private spend(): UsageSpend {
+    const t = this.now();
+    const day = new Date(t); day.setHours(0, 0, 0, 0);
+    const out: UsageSpend = { today: 0.6, week: 18.4, total: 62, unpricedRuns: 9 };
+    for (const { sum: r } of this.runs.values()) {
+      const usd = r.cost.usd ?? 0;
+      if (usd <= 0) { if ((r.cost.tokens ?? 0) > 0) out.unpricedRuns++; continue; }
+      const at = Date.parse(r.started_at);
+      out.total += usd;
+      if (at >= t - 7 * 24 * 60 * MIN) out.week += usd;
+      if (at >= day.getTime()) out.today += usd;
+    }
+    for (const k of ["today", "week", "total"] as const) out[k] = Math.round(out[k] * 100) / 100;
+    return out;
   }
 
   inspect(host: string, path: string): InspectResult {

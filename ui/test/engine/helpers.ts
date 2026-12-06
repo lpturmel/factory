@@ -6,7 +6,9 @@ import { join, resolve } from "node:path";
 import type {
   HarnessUsage, Project, ProjectSettings, SecretRequest, Step, Task, TaskPatch,
 } from "../../src/shared/model.ts";
-import { parseRunner } from "../../src/shared/model.ts";
+import { parseRunner, type UsageSpend } from "../../src/shared/model.ts";
+
+const NO_SPEND: UsageSpend = { today: 0, week: 0, total: 0, unpricedRuns: 0 };
 import { makeBus } from "../../server/core/bus.ts";
 import { checklist, parseMd, section } from "../../server/core/md.ts";
 import { makePaths } from "../../server/core/paths.ts";
@@ -194,7 +196,7 @@ export function makeRig(o: { steps?: Record<string, string>; settings?: Partial<
     audit: async () => [],
   };
   const usage: UsageService = {
-    report: async () => ({ harnesses: [], byProject: [] }), refresh: async () => ({ harnesses: [], byProject: [] }),
+    report: async () => ({ harnesses: [], byProject: [], spend: NO_SPEND }), refresh: async () => ({ harnesses: [], byProject: [], spend: NO_SPEND }),
     observe: (harness, windows) => { observed.push({ harness, windows }); }, start: () => {}, stop: () => {},
   };
 

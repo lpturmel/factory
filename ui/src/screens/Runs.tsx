@@ -8,7 +8,7 @@ import { useLive } from "../data/store.tsx";
 import { api, errorText } from "../data/api.ts";
 import { href } from "../data/mode.ts";
 import { attention } from "../data/board.ts";
-import { ago, duration, ts } from "../data/format.ts";
+import { ago, duration, runCost, ts } from "../data/format.ts";
 import { doingVerb, queuePositions, trackLabels, waitingFor } from "../data/runs.ts";
 import { runTrack, trackWord } from "../data/track.ts";
 import { useToasts } from "../components/toast.tsx";
@@ -142,7 +142,7 @@ function NeedsCard(props: { run: RunSummary; project: string }) {
   );
 }
 
-/** Running (and Recent) runs as a table: task, 4-step track, what it is doing, goal loop, time. */
+/** Running (and Recent) runs as a table: task, 4-step track, what it is doing, goal loop, est. cost, time. */
 function RunTable(props: { label: string; rows: RunSummary[]; projectName: (slug: string) => string; recent?: boolean }) {
   const live = useLive();
   return (
@@ -152,11 +152,13 @@ function RunTable(props: { label: string; rows: RunSummary[]; projectName: (slug
         <span role="columnheader" class="runs-steps"><span>spec</span><span>build</span><span>review</span><span>approve</span></span>
         <span role="columnheader">{props.recent ? "State" : "Doing now"}</span>
         <span role="columnheader">Loop</span>
+        <span role="columnheader" class="runs-th-cost" title="The harness's own estimate, not your subscription bill">Cost</span>
         <span role="columnheader" class="runs-th-time">Time</span>
       </div>
       <For each={props.rows} keyed={(r) => r.id}>
         {(r) => {
           const word = () => trackWord(r());
+          const cost = () => runCost(r().cost);
           const time = () => (r().finished_at ? ago(r().finished_at, live.now()) : duration(live.now() - ts(r().started_at)));
           return (
             <a class={["runs-tr", "runs-row", { quiet: props.recent }]} role="row" href={runHref(r())}>
@@ -173,6 +175,7 @@ function RunTable(props: { label: string; rows: RunSummary[]; projectName: (slug
                 </Show>
               </span>
               <span role="cell" class={["runs-loop", r().kind === "goal" ? "t-iris" : "dim"]}>{r().kind === "goal" ? `↻ ${r().iteration}/${r().max_iterations}` : "—"}</span>
+              <span role="cell" class={["runs-cost", { dim: !cost().priced }]} title={cost().priced ? "Estimated cost" : cost().text ? "Tokens only: no price for this harness" : undefined}>{cost().text || "—"}</span>
               <span role="cell" class="runs-time">{time()}</span>
             </a>
           );

@@ -520,6 +520,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--lime); }
 .side-meter { display: grid; grid-template-columns: 20px minmax(0, 1fr) 34px; align-items: center; gap: var(--sp-2); font-family: var(--mono); font-size: 11px; color: var(--ash); }
 .side-meter .pct { text-align: right; color: var(--stone); }
 .side-meter .pct.ember { color: var(--ember); }
+.side-spend { padding-left: calc(20px + var(--sp-2)); font-family: var(--mono); font-size: 11px; color: var(--ash); font-variant-numeric: tabular-nums; }
 .side-foot { position: relative; display: flex; align-items: center; gap: var(--sp-2); padding: 0 0 0 var(--sp-2); font-family: var(--mono); font-size: 11px; color: var(--ash); }
 .side-foot .dot.off { background: var(--dim); }
 .mock-chip { color: var(--stone); }

@@ -28,7 +28,7 @@ function fakeRun(id: string, project: string): RunSummary {
     id, project, task: "remote-runner", title: "Remote runner", kind: "task", state: "running",
     runner: { harness: "codex", model: "default", effort: "high" }, host: "local", step: "03-build.md",
     iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
-    started_at: "2026-12-01T15:00:00Z", updated_at: "2026-12-01T15:00:00Z", finished_at: null, note: "",
+    started_at: "2026-12-01T15:00:00Z", updated_at: "2026-12-01T15:00:00Z", finished_at: null, note: "", cost: { usd: null, tokens: null },
   };
 }
 

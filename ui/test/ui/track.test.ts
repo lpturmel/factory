@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { RunStepStatus, RunSummary, Step } from "../../src/shared/model.ts";
-import { doneShare, meterTone, railNode, ringDash, runTrack, stepName, trackAt, trackWord } from "../../src/data/track.ts";
+import { doneShare, meterTone, railNode, ringDash, runTrack, stepName, tightestWindow, trackAt, trackWord } from "../../src/data/track.ts";
 
 const run = (o: Partial<RunSummary> = {}): RunSummary => ({
   id: "r1", project: "p", task: "a", title: "A", kind: "task", state: "running", runner: { harness: "codex", model: "default", effort: "high" },
   host: "local", step: "02-build.md", iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
-  started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", finished_at: null, note: "", ...o,
+  started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", finished_at: null, note: "", cost: { usd: null, tokens: null }, ...o,
 });
 
 const step = (file: string, when: Step["when"] = "always", kind: Step["kind"] = "agent"): Step => ({
@@ -82,6 +82,14 @@ describe("rings and meters", () => {
     expect(meterTone(95)).toBe("ember");
     expect(meterTone(79.9)).toBe("quiet");
     expect(meterTone(null)).toBe("quiet");
+  });
+
+  test("tightestWindow picks the most-used window", () => {
+    const w = (label: string, usedPercent: number | null) => ({ label, usedPercent, resetsAt: null });
+    expect(tightestWindow([w("5-hour session", 20), w("Weekly", 81), w("Opus", 55)])?.label).toBe("Weekly");
+    expect(tightestWindow([w("a", null), w("b", 0)])?.label).toBe("b");
+    expect(tightestWindow([w("a", null)])).toBeNull();
+    expect(tightestWindow([])).toBeNull();
   });
 
   test("project ring = done cards ÷ all cards", () => {

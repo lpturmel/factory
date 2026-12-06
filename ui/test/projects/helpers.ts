@@ -141,7 +141,7 @@ export function run(p: Partial<RunSummary> & { id: string; project: string; task
   return {
     title: "t", kind: "task", state: "running", runner: { harness: "claude-code", model: "default", effort: "high" }, host: "local",
     step: null, iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
-    started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z", finished_at: null, note: "", ...p,
+    started_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z", finished_at: null, note: "", cost: { usd: null, tokens: null }, ...p,
   };
 }
 

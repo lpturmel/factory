@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, agoText, clip, duration, harnessClass, markdownHtml, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd } from "../../src/data/format.ts";
+import { ago, agoText, clip, duration, harnessClass, markdownHtml, pctTone, resetLabel, sameRunner, shortRunner, slugify, splitWhat, tokens, until, usd, usdShort, runCost } from "../../src/data/format.ts";
 import { describeRunner, parseRunner } from "../../src/shared/model.ts";
 import { INBOX_FILTERS, inboxMatches } from "../../src/data/inbox.ts";
 import { withMock } from "../../src/data/mode.ts";
@@ -63,6 +63,15 @@ describe("numbers and text", () => {
     expect(tokens(null)).toBe("—");
     expect(usd(4.123)).toBe("$4.12");
     expect(usd(null)).toBe("—");
+  });
+  test("usdShort and runCost", () => {
+    expect(usdShort(null)).toBe("");
+    expect(usdShort(0)).toBe("");
+    expect(usdShort(0.004)).toBe("<$0.01");
+    expect(usdShort(1.234)).toBe("$1.23");
+    expect(runCost({ usd: 2.5, tokens: 10 })).toEqual({ text: "$2.50", priced: true });
+    expect(runCost({ usd: null, tokens: 410_000 })).toEqual({ text: "410k tok", priced: false });
+    expect(runCost({ usd: null, tokens: null })).toEqual({ text: "", priced: false });
   });
   test("usage thresholds", () => {
     expect(pctTone(87)).toBe("attn");

@@ -76,7 +76,7 @@ export const project = (slug: string, repo: string | null): Project => ({
 export const run = (p: Partial<RunSummary> & { id: string; project: string; task: string }): RunSummary => ({
   title: p.task, kind: "task", state: "running", runner: { harness: "claude-code", model: "opus", effort: "high" }, host: "local",
   step: "03-build.md", iteration: 1, max_iterations: 4, checks: null, waiting_on: null, pr: null,
-  started_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", finished_at: null, note: "", ...p,
+  started_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", finished_at: null, note: "", cost: { usd: null, tokens: null }, ...p,
 });
 
 export interface FakeWorld {

@@ -83,6 +83,13 @@ export function doneShare(p: Pick<Project, "counts">): number {
 /** Usage meters and rings turn ember at 80% or more. */
 export const meterTone = (pct: number | null | undefined): "ember" | "quiet" => (pct != null && pct >= 80 ? "ember" : "quiet");
 
+/** The most-used limit window (the one that will stop runs first), or null when none reports a percent. */
+export function tightestWindow<W extends { usedPercent: number | null }>(windows: readonly W[]): W | null {
+  let best: W | null = null;
+  for (const w of windows) if (w.usedPercent != null && (best == null || w.usedPercent > best.usedPercent!)) best = w;
+  return best;
+}
+
 /** stroke-dasharray for a ring of radius r filled to `share` (0..1). */
 export function ringDash(share: number, r: number): string {
   const c = 2 * Math.PI * r;
