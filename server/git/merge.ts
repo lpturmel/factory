@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CheckRunResult, DiffSummary, ReviewResult, ScreenshotItem } from "../../shared/types.ts";
+import type { CheckRunResult, CiGateResult, DiffSummary, ReviewResult, ScreenshotItem } from "../../shared/types.ts";
 import { localHost } from "../core/host.ts";
 import { runScreenshotsDir } from "../core/paths.ts";
 import { checkMergeClean } from "./worktree.ts";
@@ -80,18 +80,21 @@ export function buildPrBody(params: {
   whatChanged: string[];
   checks: CheckRunResult | null;
   review: ReviewResult | null;
+  ci?: CiGateResult | null;
   diff: DiffSummary | null;
   screenshots: ScreenshotItem[];
   issueNumber: number | null;
 }): string {
   const lines: string[] = [];
+  const ciVerified = Boolean(params.ci && params.ci.passed && !params.ci.skipped);
+  const passSummary = ciVerified ? "All checks, review & CI passed" : "All checks & review passed";
 
   if (params.mergePolicy === "human-review") {
     lines.push(
-      `> **All checks & review passed** — requesting your review because of scope${params.scopeReason ? `: ${params.scopeReason}` : "."}`,
+      `> **${passSummary}** — requesting your review because of scope${params.scopeReason ? `: ${params.scopeReason}` : "."}`,
     );
   } else {
-    lines.push(`> **All checks & review passed** — flagged for auto-merge${params.scopeReason ? ` (${params.scopeReason})` : ""}.`);
+    lines.push(`> **${passSummary}** — flagged for auto-merge${params.scopeReason ? ` (${params.scopeReason})` : ""}.`);
   }
   lines.push("");
 
@@ -110,6 +113,15 @@ export function buildPrBody(params: {
       const secs = (c.durationMs / 1000).toFixed(1);
       lines.push(`- **${c.name}** — ${icon} (${secs}s)`);
     }
+    if (params.ci && !params.ci.skipped) {
+      const secs = (params.ci.durationMs / 1000).toFixed(1);
+      lines.push(`- **GitHub CI** — ${params.ci.passed ? "PASS" : "FAIL"} (${secs}s)${params.ci.summary ? ` · ${params.ci.summary}` : ""}`);
+    }
+    lines.push("");
+  } else if (params.ci && !params.ci.skipped) {
+    lines.push("## Checks");
+    const secs = (params.ci.durationMs / 1000).toFixed(1);
+    lines.push(`- **GitHub CI** — ${params.ci.passed ? "PASS" : "FAIL"} (${secs}s)${params.ci.summary ? ` · ${params.ci.summary}` : ""}`);
     lines.push("");
   }
 
@@ -151,6 +163,7 @@ export async function pushAndOpenPr(params: {
   baseBranch: string;
   title: string;
   body: string;
+  draft?: boolean;
 }): Promise<{ prUrl: string; prNumber: number }> {
   const push = await localHost.exec(["git", "push", "--force-with-lease", "-u", "origin", params.branch], {
     cwd: params.worktree,
@@ -161,36 +174,45 @@ export async function pushAndOpenPr(params: {
 
   // Check if a PR already exists for this branch
   const existing = await localHost.exec(
-    ["gh", "pr", "view", params.branch, "--repo", params.repoSlug, "--json", "number,url"],
+    ["gh", "pr", "view", params.branch, "--repo", params.repoSlug, "--json", "number,url,isDraft,state"],
     { cwd: params.worktree },
   );
   if (existing.exitCode === 0 && existing.stdout.trim()) {
-    const data = JSON.parse(existing.stdout) as { number: number; url: string };
-    await localHost.exec(
-      ["gh", "pr", "edit", String(data.number), "--repo", params.repoSlug, "--title", params.title, "--body", params.body],
-      { cwd: params.worktree },
-    );
-    return { prUrl: data.url, prNumber: data.number };
+    const data = JSON.parse(existing.stdout) as { number: number; url: string; isDraft?: boolean; state?: string };
+    if (data.state === "OPEN") {
+      await localHost.exec(
+        ["gh", "pr", "edit", String(data.number), "--repo", params.repoSlug, "--title", params.title, "--body", params.body],
+        { cwd: params.worktree },
+      );
+      if (!params.draft && data.isDraft) {
+        const ready = await localHost.exec(["gh", "pr", "ready", String(data.number), "--repo", params.repoSlug], {
+          cwd: params.worktree,
+        });
+        if (ready.exitCode !== 0) {
+          throw new Error(`gh pr ready failed: ${ready.stderr.trim() || ready.stdout.trim()}`);
+        }
+      }
+      return { prUrl: data.url, prNumber: data.number };
+    }
   }
 
-  const created = await localHost.exec(
-    [
-      "gh",
-      "pr",
-      "create",
-      "--repo",
-      params.repoSlug,
-      "--base",
-      params.baseBranch,
-      "--head",
-      params.branch,
-      "--title",
-      params.title,
-      "--body",
-      params.body,
-    ],
-    { cwd: params.worktree },
-  );
+  const createArgs = [
+    "gh",
+    "pr",
+    "create",
+    "--repo",
+    params.repoSlug,
+    "--base",
+    params.baseBranch,
+    "--head",
+    params.branch,
+    "--title",
+    params.title,
+    "--body",
+    params.body,
+  ];
+  if (params.draft) createArgs.push("--draft");
+  const created = await localHost.exec(createArgs, { cwd: params.worktree });
   if (created.exitCode !== 0) {
     throw new Error(`gh pr create failed: ${created.stderr.trim() || created.stdout.trim()}`);
   }

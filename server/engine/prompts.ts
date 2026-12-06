@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CheckRunResult, NamedCheck, ProjectRecord, ReviewResult, TaskMode, TaskRecord } from "../../shared/types.ts";
+import type { CheckRunResult, CiGateResult, NamedCheck, ProjectRecord, ReviewResult, TaskMode, TaskRecord } from "../../shared/types.ts";
 import { skillsDir } from "../core/paths.ts";
 
 export function loadBoxGoalSkill(): string {
@@ -74,6 +74,7 @@ export function buildBuilderPrompt(params: {
   checks: NamedCheck[];
   previousChecks?: CheckRunResult;
   previousReview?: ReviewResult;
+  previousCi?: CiGateResult;
   humanFeedback?: string[];
   screenshotDir: string;
 }): string {
@@ -87,6 +88,7 @@ export function buildBuilderPrompt(params: {
     checks,
     previousChecks,
     previousReview,
+    previousCi,
     humanFeedback,
     screenshotDir,
   } = params;
@@ -133,6 +135,17 @@ export function buildBuilderPrompt(params: {
     lines.push("");
   }
 
+  if (previousCi && !previousCi.passed) {
+    lines.push("## Failing GitHub CI From Previous Attempt (FIX THESE)");
+    lines.push(`Summary: ${previousCi.summary}`);
+    if (previousCi.excerpt) {
+      lines.push("```");
+      lines.push(previousCi.excerpt);
+      lines.push("```");
+    }
+    lines.push("");
+  }
+
   if (mode === "goal" && definitionOfDone.length) {
     lines.push("## Goal Loop Definition of Done (ALL items must pass)");
     for (const item of definitionOfDone) lines.push(`- [ ] ${item}`);
@@ -167,6 +180,7 @@ export function buildReviewPrompt(params: {
   checksResult: CheckRunResult | null;
   currentMergePolicy: "auto-merge" | "human-review";
   screenshotDir: string;
+  ciRunning?: boolean;
 }): string {
   const {
     project,
@@ -179,11 +193,12 @@ export function buildReviewPrompt(params: {
     checksResult,
     currentMergePolicy,
     screenshotDir,
+    ciRunning,
   } = params;
 
   const lines: string[] = [
     `You are the independent **Reviewer** (higher-tier model) for Factory on project "${project.name}" (iteration ${iteration}).`,
-    `You did NOT write this code. Judge the actual git diff (\`git diff ${baseRef}...HEAD\`) objectively and strictly. Do NOT edit or commit source code.`,
+    `You did NOT write this code. Judge the actual git diff (\`git diff ${baseRef}...HEAD\`) objectively and strictly. Do NOT edit or commit source code.${ciRunning ? " GitHub CI is already running on this exact pushed HEAD and the CI gate will judge it right after your review; do not wait on in-progress CI or dirty the worktree." : ""}`,
     "",
     `## Mode: ${mode === "goal" ? "GOAL LOOP (must verify EVERY Definition of Done item)" : "NORMAL TASK (code quality, spec adherence, tests)"}`,
     `Task: ${task.title}`,

@@ -509,4 +509,183 @@ describe("FactoryEngine end-to-end state machine", () => {
     expect(done.status).toBe("done");
     expect(calls).toEqual(["spec-1", "spec-2", "build", "review"]);
   });
+
+  test("GitHub repo runs CI gate after review, loops back to Builder on CI failure, and only marks ready-for-review once CI passes", async () => {
+    const repoDir = await makeTempGitRepo(tmpRoot, "gh-ci-repo");
+    const proj = await onboardProject({
+      path: repoDir,
+      repo: "acme/gh-ci-repo",
+      backlog: "local",
+      checks: [{ name: "local", command: "test -f value.txt" }],
+    });
+    const task = await createTask(proj.slug, { title: "Stripe billing E2E" });
+
+    const calls: string[] = [];
+    let buildIter = 0;
+    let ciIter = 0;
+    let sawCiFailureInPrompt = false;
+    let prDraftFlags: Array<boolean | undefined> = [];
+    let finalPrBody = "";
+
+    const engine = new FactoryEngine({
+      getProject,
+      getTask,
+      updateTaskStatus: async (p, t, status, runId) => {
+        await updateTask(p, t, { status, ...(runId ? { latestRunId: runId } : {}) });
+      },
+      executeTurn: async (spec) => {
+        if (spec.prompt.startsWith("You are the **Spec Writer**")) {
+          calls.push("spec");
+          return {
+            exitCode: 0,
+            finalText: "Verdict: READY\nMerge: human-review\nScope-Reason: Billing feature.",
+            allText: "",
+            pid: 999999,
+          };
+        }
+        if (spec.prompt.startsWith("You are the **Builder**")) {
+          buildIter++;
+          calls.push(`build-${buildIter}`);
+          if (buildIter === 2 && spec.prompt.includes("Failing GitHub CI From Previous Attempt") && spec.prompt.includes("e2e/tests/billing.rs:1056")) {
+            sawCiFailureInPrompt = true;
+          }
+          writeFileSync(join(spec.cwd, "value.txt"), `iter-${buildIter}\n`, "utf8");
+          return { exitCode: 0, finalText: `## What changed\n- Build ${buildIter}`, allText: "", pid: 999999 };
+        }
+        calls.push(`review-${buildIter}`);
+        return {
+          exitCode: 0,
+          finalText: "Verdict: PASS\nSummary: Looks good.\nScope-Downgrade: none\n- [x] Spec — ok",
+          allText: "",
+          pid: 999999,
+        };
+      },
+      startCi: async (opts) => {
+        calls.push(`start-ci-${opts.iteration}`);
+        return {
+          passed: true,
+          mode: "script",
+          headSha: `sha-${opts.iteration}`,
+          prUrl: "https://github.com/acme/gh-ci-repo/pull/317",
+          prNumber: 317,
+          summary: `Pushed sha-${opts.iteration}`,
+          excerpt: "",
+          logFile: `logs/iter-${opts.iteration}-ci-push.log`,
+          durationMs: 100,
+        };
+      },
+      waitCi: async (opts) => {
+        ciIter++;
+        calls.push(`wait-ci-${opts.iteration}`);
+        const passed = ciIter >= 2;
+        const result = {
+          iteration: opts.iteration,
+          passed,
+          mode: "script" as const,
+          headSha: `sha-${opts.iteration}`,
+          summary: passed ? "2 workflow run(s) passed" : "E2E (control tier) failed",
+          excerpt: passed ? "" : "e2e/tests/billing.rs:1056 assertion failed",
+          logFile: `logs/iter-${opts.iteration}-ci.log`,
+          durationMs: 500,
+          ranAt: new Date().toISOString(),
+        };
+        const { saveRunFile } = await import("../server/engine/store.ts");
+        saveRunFile(opts.projectSlug, opts.runId, `ci-${opts.iteration}.json`, JSON.stringify(result, null, 2));
+        return result;
+      },
+      pushPr: async (params) => {
+        prDraftFlags.push(params.draft);
+        finalPrBody = params.body;
+        return { prUrl: "https://github.com/acme/gh-ci-repo/pull/317", prNumber: 317 };
+      },
+    });
+
+    const summary = await engine.dispatch(proj.slug, { taskSlug: task.slug });
+    await engine.waitForRun(summary.id);
+
+    const detail = loadRunDetail(summary.id)!;
+    expect(calls).toEqual([
+      "spec",
+      "build-1",
+      "start-ci-1",
+      "review-1",
+      "wait-ci-1",
+      "build-2",
+      "start-ci-2",
+      "review-2",
+      "wait-ci-2",
+    ]);
+    expect(sawCiFailureInPrompt).toBe(true);
+    expect(detail.status).toBe("ready-for-review");
+    expect(detail.iteration).toBe(2);
+    expect(detail.latestCi?.passed).toBe(true);
+    expect(prDraftFlags).toEqual([false]);
+    expect(finalPrBody).toContain("All checks, review & CI passed");
+    expect(finalPrBody).toContain("**GitHub CI** — PASS");
+  });
+
+  test("GitHub CI failure at maxIterations blocks run instead of marking ready-for-review", async () => {
+    const repoDir = await makeTempGitRepo(tmpRoot, "gh-ci-block");
+    const proj = await onboardProject({
+      path: repoDir,
+      repo: "acme/gh-ci-block",
+      backlog: "local",
+      checks: [],
+    });
+    const task = await createTask(proj.slug, { title: "Always failing CI" });
+
+    let pushPrCalled = false;
+    const engine = new FactoryEngine({
+      getProject,
+      getTask,
+      updateTaskStatus: async (p, t, status, runId) => {
+        await updateTask(p, t, { status, ...(runId ? { latestRunId: runId } : {}) });
+      },
+      executeTurn: async (spec) => {
+        if (spec.prompt.startsWith("You are the **Spec Writer**")) {
+          return { exitCode: 0, finalText: "Verdict: READY\nMerge: human-review\nScope-Reason: Feature.", allText: "", pid: 999999 };
+        }
+        if (spec.prompt.startsWith("You are the **Builder**")) {
+          writeFileSync(join(spec.cwd, "value.txt"), `v-${Date.now()}\n`, "utf8");
+          return { exitCode: 0, finalText: "## What changed\n- Edit", allText: "", pid: 999999 };
+        }
+        return { exitCode: 0, finalText: "Verdict: PASS\nSummary: Ok.\nScope-Downgrade: none\n- [x] Spec — ok", allText: "", pid: 999999 };
+      },
+      startCi: async (opts) => ({
+        passed: true,
+        mode: "github",
+        headSha: `sha-${opts.iteration}`,
+        prUrl: "https://github.com/acme/gh-ci-block/pull/9",
+        prNumber: 9,
+        summary: "Pushed",
+        excerpt: "",
+        logFile: `logs/iter-${opts.iteration}-ci-push.log`,
+        durationMs: 10,
+      }),
+      waitCi: async (opts) => ({
+        iteration: opts.iteration,
+        passed: false,
+        mode: "github",
+        headSha: `sha-${opts.iteration}`,
+        summary: "CI - Rust failed",
+        excerpt: "error[E0308]: mismatched types",
+        logFile: `logs/iter-${opts.iteration}-ci.log`,
+        durationMs: 10,
+        ranAt: new Date().toISOString(),
+      }),
+      pushPr: async () => {
+        pushPrCalled = true;
+        return { prUrl: "https://github.com/acme/gh-ci-block/pull/9", prNumber: 9 };
+      },
+    });
+
+    const summary = await engine.dispatch(proj.slug, { taskSlug: task.slug });
+    await engine.waitForRun(summary.id);
+
+    const detail = loadRunDetail(summary.id)!;
+    expect(detail.status).toBe("blocked");
+    expect(detail.stage).toBe("ci");
+    expect(detail.blockerReason).toContain("GitHub CI failed at max iterations");
+    expect(pushPrCalled).toBe(false);
+  });
 });

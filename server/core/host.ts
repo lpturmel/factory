@@ -11,6 +11,8 @@ export interface ExecOptions {
   cwd?: string;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
+  signal?: AbortSignal;
+  onSpawn?: (pid: number) => void;
 }
 
 export type PipedSubprocess = Subprocess<"ignore", "pipe", "pipe">;
@@ -50,17 +52,33 @@ export class LocalHostAdapter implements HostAdapter {
       stdout: "pipe",
       stderr: "pipe",
     });
+    if (proc.pid) opts.onSpawn?.(proc.pid);
 
     let timedOut = false;
+    let aborted = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const killProc = () => {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    };
+    const onAbort = () => {
+      aborted = true;
+      killProc();
+    };
+    if (opts.signal) {
+      if (opts.signal.aborted) {
+        onAbort();
+      } else {
+        opts.signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
     if (opts.timeoutMs && opts.timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;
-        try {
-          proc.kill("SIGTERM");
-        } catch {
-          // ignore
-        }
+        killProc();
       }, opts.timeoutMs);
     }
 
@@ -70,9 +88,10 @@ export class LocalHostAdapter implements HostAdapter {
       proc.exited,
     ]);
     if (timer) clearTimeout(timer);
+    if (opts.signal) opts.signal.removeEventListener("abort", onAbort);
 
     return {
-      exitCode: timedOut ? 124 : exitCode,
+      exitCode: aborted ? 130 : timedOut ? 124 : exitCode,
       stdout,
       stderr: timedOut ? `${stderr}\n[timed out after ${opts.timeoutMs}ms]`.trim() : stderr,
       durationMs: Date.now() - started,

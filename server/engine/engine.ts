@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type {
   CheckRunResult,
+  CiGateResult,
   DispatchMergeOverride,
   DispatchRequest,
   MergePolicy,
@@ -19,6 +20,7 @@ import { resolveRunners } from "../core/settings.ts";
 import { factoryBinDir, runDir } from "../core/paths.ts";
 import { runHarnessTurn, type TurnCallbacks, type TurnRunResult, type TurnSpec } from "../harness/index.ts";
 import { runNamedChecks, type RunChecksOptions } from "../checks/runner.ts";
+import { hasCiGate, startCiGate, waitCiGate, type StartCiOptions, type StartCiResult, type WaitCiOptions } from "../checks/ci.ts";
 import {
   commitDirtyWorktree,
   commitsAhead,
@@ -48,6 +50,10 @@ export interface EngineDeps {
   updateTaskStatus: (projectSlug: string, taskSlug: string, status: TaskRecord["status"], latestRunId?: string) => Promise<void>;
   executeTurn?: (spec: TurnSpec, cb: TurnCallbacks) => Promise<TurnRunResult>;
   executeChecks?: (opts: RunChecksOptions) => Promise<CheckRunResult>;
+  startCi?: (opts: StartCiOptions) => Promise<StartCiResult>;
+  waitCi?: (opts: WaitCiOptions) => Promise<CiGateResult>;
+  pushPr?: typeof pushAndOpenPr;
+  mergePr?: typeof mergeGithubPr;
 }
 
 function makeRunId(projectSlug: string): string {
@@ -90,6 +96,27 @@ export class FactoryEngine {
 
   private get executeChecks() {
     return this.deps.executeChecks ?? runNamedChecks;
+  }
+
+  private get executeStartCi() {
+    return this.deps.startCi ?? startCiGate;
+  }
+
+  private get executeWaitCi() {
+    return this.deps.waitCi ?? waitCiGate;
+  }
+
+  private get executePushPr() {
+    return this.deps.pushPr ?? pushAndOpenPr;
+  }
+
+  private get executeMergePr() {
+    return this.deps.mergePr ?? mergeGithubPr;
+  }
+
+  private projectNeedsCi(project: ProjectRecord): boolean {
+    if (!project.repo) return false;
+    return hasCiGate(project.path, project.repo) !== null || Boolean(this.deps.waitCi);
   }
 
   private isCancelled(runId: string): boolean {
@@ -354,14 +381,19 @@ export class FactoryEngine {
         const specText = existsSync(join(rDir, "spec.md")) ? readFileSync(join(rDir, "spec.md"), "utf8") : task.body;
         let previousChecks: CheckRunResult | undefined;
         let previousReview: ReviewResult | undefined;
+        let previousCi: CiGateResult | undefined;
         if (run.iteration > 1) {
           const prevChecksFile = join(rDir, `checks-${run.iteration - 1}.json`);
           const prevReviewFile = join(rDir, `review-${run.iteration - 1}.json`);
+          const prevCiFile = join(rDir, `ci-${run.iteration - 1}.json`);
           if (existsSync(prevChecksFile)) {
             try { previousChecks = JSON.parse(readFileSync(prevChecksFile, "utf8")); } catch { /* ignore */ }
           }
           if (existsSync(prevReviewFile)) {
             try { previousReview = JSON.parse(readFileSync(prevReviewFile, "utf8")); } catch { /* ignore */ }
+          }
+          if (existsSync(prevCiFile)) {
+            try { previousCi = JSON.parse(readFileSync(prevCiFile, "utf8")); } catch { /* ignore */ }
           }
         }
 
@@ -375,6 +407,7 @@ export class FactoryEngine {
           checks: project.checks,
           previousChecks,
           previousReview,
+          previousCi,
           humanFeedback: run.userFeedback.length ? run.userFeedback : undefined,
           screenshotDir: shotStageDir,
         });
@@ -499,17 +532,106 @@ export class FactoryEngine {
           return;
         }
 
+        // If this project has GitHub CI, push the branch and start draft-PR CI now so it runs in parallel with Review.
+        let startedCi: StartCiResult | null = null;
+        if (project.repo && this.projectNeedsCi(project)) {
+          log("ci", "stage", "Pushing branch and starting GitHub CI before Review…");
+          await updateRun(projectSlug, runId, (d) => {
+            d.checksPassed = passedCount;
+            d.checksTotal = checkRun.checks.length;
+            d.currentActivity = "Pushing branch & starting GitHub CI…";
+          });
+
+          startedCi = await this.executeStartCi({
+            projectSlug,
+            runId,
+            iteration: run.iteration,
+            projectRoot: project.path,
+            worktree: run.worktree,
+            repo: project.repo,
+            branch: run.branch,
+            baseRef: run.baseRef,
+            baseBranch: project.config.baseBranch,
+            taskTitle: run.taskTitle,
+            env: secretEnv,
+            secretValues,
+            signal,
+            onSpawn: (pid) => {
+              void updateRun(projectSlug, runId, (d) => { d.activePid = pid; }, false);
+            },
+          });
+
+          if (signal.aborted) return;
+
+          if (!startedCi.passed) {
+            const failedCi: CiGateResult = {
+              iteration: run.iteration,
+              passed: false,
+              mode: startedCi.mode,
+              headSha: startedCi.headSha,
+              summary: startedCi.summary,
+              excerpt: startedCi.excerpt,
+              logFile: startedCi.logFile,
+              durationMs: startedCi.durationMs,
+              ranAt: new Date().toISOString(),
+            };
+            saveRunFile(projectSlug, runId, `ci-${run.iteration}.json`, JSON.stringify(failedCi, null, 2));
+            log("ci", "error", `${startedCi.summary}${startedCi.excerpt ? `\n${startedCi.excerpt}` : ""}`);
+
+            if (run.iteration < run.maxIterations) {
+              await updateRun(projectSlug, runId, (d, tl) => {
+                d.activePid = null;
+                d.checksPassed = passedCount;
+                d.checksTotal = checkRun.checks.length;
+                if (startedCi?.prUrl) d.prUrl = startedCi.prUrl;
+                if (startedCi?.prNumber) d.prNumber = startedCi.prNumber;
+                d.iteration += 1;
+                d.stage = "build";
+                d.currentActivity = `CI push failed (${startedCi?.summary}) — looping back to Builder (${d.iteration}/${d.maxIterations})…`;
+                tl.push({
+                  at: new Date().toISOString(),
+                  stage: "ci",
+                  message: `CI start failed: ${startedCi?.summary}. Returning to Builder (attempt ${d.iteration}/${d.maxIterations}).`,
+                });
+              });
+              continue;
+            }
+
+            await updateRun(projectSlug, runId, (d, tl) => {
+              d.activePid = null;
+              d.checksPassed = passedCount;
+              d.checksTotal = checkRun.checks.length;
+              if (startedCi?.prUrl) d.prUrl = startedCi.prUrl;
+              if (startedCi?.prNumber) d.prNumber = startedCi.prNumber;
+              d.status = "blocked";
+              d.stage = "ci";
+              d.currentActivity = null;
+              d.blockerReason = `CI start failed after ${d.maxIterations} attempts: ${startedCi?.summary}`;
+              tl.push({
+                at: new Date().toISOString(),
+                stage: "ci",
+                message: `Blocked: CI start failed (${startedCi?.summary}) at max iterations.`,
+              });
+            });
+            return;
+          }
+        }
+
         await updateRun(projectSlug, runId, (d, tl) => {
+          d.activePid = null;
           d.checksPassed = passedCount;
           d.checksTotal = checkRun.checks.length;
+          if (startedCi?.prUrl) d.prUrl = startedCi.prUrl;
+          if (startedCi?.prNumber) d.prNumber = startedCi.prNumber;
+          if (startedCi?.headSha) d.ciPushedSha = startedCi.headSha;
           d.stage = "review";
           d.currentActivity = `Reviewing with ${d.runners.review.harness}/${d.runners.review.model}…`;
           tl.push({
             at: new Date().toISOString(),
             stage: "checks",
             message: checkRun.checks.length
-              ? `All ${checkRun.checks.length} named checks passed.`
-              : "No named checks configured — advancing to Review.",
+              ? `All ${checkRun.checks.length} named checks passed.${startedCi ? ` ${startedCi.summary}.` : ""}`
+              : `No named checks configured — advancing to Review.${startedCi ? ` ${startedCi.summary}.` : ""}`,
           });
         });
         continue;
@@ -542,6 +664,7 @@ export class FactoryEngine {
           checksResult,
           currentMergePolicy: currentPolicy,
           screenshotDir: shotStageDir,
+          ciRunning: Boolean(run.ciPushedSha),
         });
 
         const res = await this.executeTurn(
@@ -641,6 +764,7 @@ export class FactoryEngine {
           downgraded = true;
         }
 
+        const needsCi = this.projectNeedsCi(project);
         await updateRun(projectSlug, runId, (d, tl) => {
           d.activePid = null;
           d.checklistPassed = checklistPassed;
@@ -649,8 +773,12 @@ export class FactoryEngine {
           d.mergePolicy = finalPolicy;
           d.scopeReason = finalScopeReason;
           d.downgradedByReviewer = d.downgradedByReviewer || downgraded;
-          d.stage = "merge";
-          d.currentActivity = finalPolicy === "auto-merge" ? "Merging changes…" : "Preparing PR for your review…";
+          d.stage = needsCi ? "ci" : "merge";
+          d.currentActivity = needsCi
+            ? "Waiting for GitHub CI to pass…"
+            : finalPolicy === "auto-merge"
+              ? "Merging changes…"
+              : "Preparing PR for your review…";
           tl.push({
             at: new Date().toISOString(),
             stage: "review",
@@ -660,7 +788,99 @@ export class FactoryEngine {
         continue;
       }
 
-      // ---------------- STAGE 5: MERGE / HUMAN REVIEW GATE ----------------
+      // ---------------- STAGE 5: GITHUB CI GATE ----------------
+      if (run.stage === "ci") {
+        if (!project.repo || !this.projectNeedsCi(project)) {
+          await updateRun(projectSlug, runId, (d) => {
+            d.stage = "merge";
+            d.currentActivity = d.mergePolicy === "auto-merge" ? "Merging changes…" : "Preparing PR for your review…";
+          });
+          continue;
+        }
+
+        log("ci", "stage", `Waiting for GitHub CI (iteration ${run.iteration})…`);
+        await updateRun(projectSlug, runId, (d) => {
+          d.currentActivity = "Waiting for GitHub CI checks…";
+        });
+
+        const ciResult = await this.executeWaitCi({
+          projectSlug,
+          runId,
+          iteration: run.iteration,
+          projectRoot: project.path,
+          worktree: run.worktree,
+          repo: project.repo,
+          branch: run.branch,
+          baseRef: run.baseRef,
+          baseBranch: project.config.baseBranch,
+          taskTitle: run.taskTitle,
+          pushedSha: run.ciPushedSha,
+          env: secretEnv,
+          secretValues,
+          signal,
+          onSpawn: (pid) => {
+            void updateRun(projectSlug, runId, (d) => { d.activePid = pid; }, false);
+          },
+          onProgress: (msg) => {
+            log("ci", "info", msg);
+            void updateRun(projectSlug, runId, (d) => { d.currentActivity = msg; }, false);
+          },
+        });
+
+        if (signal.aborted) return;
+
+        log(
+          "ci",
+          "check",
+          `GitHub CI: ${ciResult.passed ? "PASS" : "FAIL"} (${(ciResult.durationMs / 1000).toFixed(1)}s) — ${ciResult.summary}`,
+        );
+
+        if (!ciResult.passed) {
+          if (run.iteration < run.maxIterations) {
+            await updateRun(projectSlug, runId, (d, tl) => {
+              d.activePid = null;
+              d.iteration += 1;
+              d.stage = "build";
+              d.currentActivity = `GitHub CI failed (${ciResult.summary}) — looping back to Builder (${d.iteration}/${d.maxIterations})…`;
+              tl.push({
+                at: new Date().toISOString(),
+                stage: "ci",
+                message: `GitHub CI failed: ${ciResult.summary}. Returning to Builder (attempt ${d.iteration}/${d.maxIterations}).`,
+              });
+            });
+            continue;
+          }
+
+          await updateRun(projectSlug, runId, (d, tl) => {
+            d.activePid = null;
+            d.status = "blocked";
+            d.currentActivity = null;
+            d.blockerReason = `GitHub CI failed at max iterations (${d.maxIterations}): ${ciResult.summary}`;
+            tl.push({
+              at: new Date().toISOString(),
+              stage: "ci",
+              message: `Blocked: GitHub CI failed at max iterations (${ciResult.summary}).`,
+            });
+          });
+          return;
+        }
+
+        const policy: MergePolicy = run.mergePolicy ?? "human-review";
+        await updateRun(projectSlug, runId, (d, tl) => {
+          d.activePid = null;
+          d.ciPushedSha = ciResult.headSha || d.ciPushedSha;
+          d.stage = "merge";
+          d.currentActivity = policy === "auto-merge" ? "Merging changes…" : "Preparing PR for your review…";
+          tl.push({
+            at: new Date().toISOString(),
+            stage: "ci",
+            message: `GitHub CI passed: ${ciResult.summary}.`,
+          });
+        });
+        continue;
+      }
+
+      // ---------------- STAGE 6: MERGE / HUMAN REVIEW GATE ----------------
       if (run.stage === "merge") {
         const ahead = await commitsAhead(run.worktree, run.baseRef);
         if (ahead === 0) {
@@ -678,10 +898,13 @@ export class FactoryEngine {
 
         let latestChecks: CheckRunResult | null = null;
         let latestReview: ReviewResult | null = null;
+        let latestCi: CiGateResult | null = null;
         const cPath = join(rDir, `checks-${run.iteration}.json`);
         const rvPath = join(rDir, `review-${run.iteration}.json`);
+        const ciPath = join(rDir, `ci-${run.iteration}.json`);
         if (existsSync(cPath)) try { latestChecks = JSON.parse(readFileSync(cPath, "utf8")); } catch { /* ignore */ }
         if (existsSync(rvPath)) try { latestReview = JSON.parse(readFileSync(rvPath, "utf8")); } catch { /* ignore */ }
+        if (existsSync(ciPath)) try { latestCi = JSON.parse(readFileSync(ciPath, "utf8")); } catch { /* ignore */ }
 
         if (project.repo) {
           // Publish visual check screenshots to orphan `factory-screenshots` branch (clean code diff!)
@@ -699,13 +922,14 @@ export class FactoryEngine {
               whatChanged: run.whatChanged,
               checks: latestChecks,
               review: latestReview,
+              ci: latestCi,
               diff: diffSummary,
               screenshots,
               issueNumber: run.issueNumber,
             }),
           );
 
-          const { prUrl, prNumber } = await pushAndOpenPr({
+          const { prUrl, prNumber } = await this.executePushPr({
             repoPath: project.path,
             worktree: run.worktree,
             repoSlug: project.repo,
@@ -713,10 +937,11 @@ export class FactoryEngine {
             baseBranch: project.config.baseBranch,
             title: run.taskTitle,
             body: prBody,
+            draft: false,
           });
 
           if (policy === "auto-merge") {
-            const mergeRes = await mergeGithubPr(project.repo, prNumber, run.issueNumber);
+            const mergeRes = await this.executeMergePr(project.repo, prNumber, run.issueNumber);
             if (!mergeRes.merged) {
               await updateRun(projectSlug, runId, (d, tl) => {
                 d.prUrl = prUrl;
@@ -766,7 +991,7 @@ export class FactoryEngine {
             tl.push({
               at: new Date().toISOString(),
               stage: "merge",
-              message: `All checks & review passed — PR #${prNumber} ready for your review (${d.scopeReason ?? "scope"}).`,
+              message: `${latestCi && latestCi.passed && !latestCi.skipped ? "All checks, review & CI passed" : "All checks & review passed"} — PR #${prNumber} ready for your review (${d.scopeReason ?? "scope"}).`,
             });
           });
           await this.deps.updateTaskStatus(project.slug, task.slug, "review", runId);
@@ -848,7 +1073,7 @@ export class FactoryEngine {
     if (!project) throw new Error(`Project not found: ${run.project}`);
 
     if (project.repo && run.prNumber) {
-      const res = await mergeGithubPr(project.repo, run.prNumber, run.issueNumber);
+      const res = await this.executeMergePr(project.repo, run.prNumber, run.issueNumber);
       if (!res.merged) throw new Error(res.error ?? "Failed to merge PR");
     } else {
       const res = await mergeLocalBranch(project.path, project.config.baseBranch, run.branch, run.taskTitle);
@@ -917,6 +1142,14 @@ export class FactoryEngine {
             d.stage = "build";
           }
           // Otherwise Reviewer failed before producing a verdict (e.g. rate limit/crash): retry Review directly.
+        } else if (d.stage === "ci") {
+          const completedCi = existsSync(join(runDir(loc.projectSlug, loc.runId), `ci-${d.iteration}.json`));
+          if (completedCi) {
+            d.iteration += 1;
+            d.maxIterations = Math.max(d.maxIterations, d.iteration + 2);
+            d.stage = "build";
+          }
+          // Otherwise CI gate failed before producing a result (e.g. transient API/crash): retry CI directly.
         } else if (d.stage === "build") {
           // Builder failed mid-stage (e.g. rate limit/crash): retry Build on the same iteration.
           d.maxIterations = Math.max(d.maxIterations, d.iteration);
