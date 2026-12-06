@@ -51,6 +51,7 @@ export interface StoredRunData {
   sessions: Partial<Record<RunStage, string>>;
   runners: RoleRunners;
   whatChanged: string[];
+  definitionOfDone: string[];
   diffSummary: DiffSummary | null;
   screenshots: ScreenshotItem[];
   questions: SpecQuestion[];
@@ -162,6 +163,7 @@ export function loadStoredRun(projectSlug: string, runId: string): { data: Store
     sessions: d.sessions ?? {},
     runners: d.runners,
     whatChanged: Array.isArray(d.whatChanged) ? d.whatChanged : [],
+    definitionOfDone: Array.isArray(d.definitionOfDone) ? d.definitionOfDone.map(String) : [],
     diffSummary: d.diffSummary ?? null,
     screenshots: Array.isArray(d.screenshots) ? d.screenshots : [],
     questions: Array.isArray(d.questions) ? d.questions : [],
@@ -294,6 +296,7 @@ export function loadRunDetail(runId: string): RunDetail | null {
     worktree: loaded.data.worktree,
     runners: loaded.data.runners,
     specText,
+    definitionOfDone: loaded.data.definitionOfDone,
     whatChanged: loaded.data.whatChanged,
     latestChecks,
     latestReview,

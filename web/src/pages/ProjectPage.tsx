@@ -57,6 +57,7 @@ export function ProjectPage({
   const [creating, setCreating] = useState(false);
 
   // Settings form state
+  const [cfgRepo, setCfgRepo] = useState("");
   const [cfgBacklog, setCfgBacklog] = useState<BacklogBackend>("local");
   const [cfgLabel, setCfgLabel] = useState("factory");
   const [cfgBaseBranch, setCfgBaseBranch] = useState("main");
@@ -65,7 +66,6 @@ export function ProjectPage({
   const [cfgMaxNormal, setCfgMaxNormal] = useState(3);
   const [cfgMaxGoal, setCfgMaxGoal] = useState(8);
   const [cfgChecks, setCfgChecks] = useState<NamedCheck[]>([]);
-  const [cfgVerify, setCfgVerify] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +76,7 @@ export function ProjectPage({
       setProject(p);
       setTasks(t);
       setRuns(r);
+      setCfgRepo(p.repo ?? "");
       setCfgBacklog(p.config.backlog);
       setCfgLabel(p.config.backlogLabel);
       setCfgBaseBranch(p.config.baseBranch);
@@ -84,7 +85,6 @@ export function ProjectPage({
       setCfgMaxNormal(p.config.maxIterationsNormal);
       setCfgMaxGoal(p.config.maxIterationsGoal);
       setCfgChecks(p.checks);
-      setCfgVerify(p.verifyItems.join("\n"));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load project");
     }
@@ -141,6 +141,7 @@ export function ProjectPage({
     setError(null);
     try {
       await api.updateProject(slug, {
+        repo: cfgRepo.trim() || null,
         config: {
           backlog: cfgBacklog,
           backlogLabel: cfgLabel.trim() || "factory",
@@ -151,10 +152,6 @@ export function ProjectPage({
           maxIterationsGoal: cfgMaxGoal,
         },
         checks: cfgChecks.filter((c) => c.name.trim() && c.command.trim()),
-        verifyItems: cfgVerify
-          .split(/\r?\n/)
-          .map((l) => l.replace(/^[-*]\s*(?:\[[ xX]\]\s*)?/, "").trim())
-          .filter(Boolean),
       });
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2000);
@@ -191,7 +188,7 @@ export function ProjectPage({
             <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs text-zinc-300">
               {project.config.backlog === "github" ? (
                 <>
-                  <Github className="h-3 w-3 text-emerald-400" /> GitHub Issues ({project.config.backlogLabel})
+                  <Github className="h-3 w-3 text-emerald-400" /> {project.repo ?? "GitHub"} Issues ({project.config.backlogLabel})
                 </>
               ) : (
                 <>
@@ -521,7 +518,7 @@ export function ProjectPage({
       {tab === "settings" && (
         <form onSubmit={handleSaveSettings} className="space-y-5">
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-5 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-400 mb-1">Backlog Backend</label>
                 <select
@@ -529,12 +526,24 @@ export function ProjectPage({
                   onChange={(e) => setCfgBacklog(e.target.value as BacklogBackend)}
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
                 >
-                  <option value="local">Local Markdown</option>
-                  <option value="github" disabled={!project.repo}>
-                    GitHub Issues (Synced)
+                  <option value="local">Local Markdown (.factory/backlog/)</option>
+                  <option value="github" disabled={!cfgRepo.trim()}>
+                    GitHub Issues (Synced on Configured Repo)
                   </option>
                 </select>
               </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-400 mb-1">GitHub Repository (owner/repo)</label>
+                <input
+                  value={cfgRepo}
+                  onChange={(e) => setCfgRepo(e.target.value)}
+                  placeholder="owner/repo"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm font-mono text-zinc-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-400 mb-1">GitHub Sync Label</label>
                 <input
@@ -639,17 +648,8 @@ export function ProjectPage({
               ))}
             </div>
 
-            {/* Verify checklist */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-zinc-400">
-                Goal Loop Verification Checklist (.factory/verify.md — one item per line)
-              </label>
-              <textarea
-                rows={5}
-                value={cfgVerify}
-                onChange={(e) => setCfgVerify(e.target.value)}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs font-mono text-zinc-200"
-              />
+            <div className="rounded-lg border border-violet-500/20 bg-violet-950/15 px-3.5 py-2.5 text-xs text-violet-200/90">
+              Goal Loop verification checklists are generated per goal at dispatch time by the <code className="font-mono text-violet-300">box-goal</code> skill (tailored to whether the goal touches UI/Playwright/screenshots, CI workflows, APIs, etc.).
             </div>
 
             <div className="flex items-center justify-between pt-2">
@@ -688,7 +688,6 @@ export function ProjectPage({
       {dispatchTask && (
         <DispatchModal
           task={dispatchTask}
-          verifyCount={project.verifyItems.length}
           onClose={() => setDispatchTask(null)}
           onConfirm={async ({ mode, mergeOverride }) => {
             const run = await api.dispatch(slug, { taskSlug: dispatchTask.slug, mode, mergeOverride });

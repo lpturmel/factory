@@ -7,12 +7,16 @@ import { OverviewPage } from "./pages/OverviewPage.tsx";
 import { OnboardPage } from "./pages/OnboardPage.tsx";
 import { ProjectPage } from "./pages/ProjectPage.tsx";
 import { RunDetailPage } from "./pages/RunDetailPage.tsx";
+import { SecretsPage } from "./pages/SecretsPage.tsx";
+import { ScheduledPage } from "./pages/ScheduledPage.tsx";
 import { SettingsPage } from "./pages/SettingsPage.tsx";
 
 function parseHash(): Route {
   const hash = window.location.hash.replace(/^#\/?/, "");
   if (!hash || hash === "overview") return { page: "overview" };
   if (hash === "onboard") return { page: "onboard" };
+  if (hash === "secrets") return { page: "secrets" };
+  if (hash === "scheduled") return { page: "scheduled" };
   if (hash === "settings") return { page: "settings" };
   if (hash.startsWith("projects/")) return { page: "project", slug: decodeURIComponent(hash.slice("projects/".length)) };
   if (hash.startsWith("runs/")) return { page: "run", runId: decodeURIComponent(hash.slice("runs/".length)) };
@@ -25,6 +29,10 @@ function routeToHash(r: Route): string {
       return "#/overview";
     case "onboard":
       return "#/onboard";
+    case "secrets":
+      return "#/secrets";
+    case "scheduled":
+      return "#/scheduled";
     case "settings":
       return "#/settings";
     case "project":
@@ -137,6 +145,10 @@ export function App() {
         )}
         {route.page === "run" && (
           <RunDetailPage runId={route.runId} onNavigate={navigate} refreshTick={refreshTick} />
+        )}
+        {route.page === "secrets" && <SecretsPage projects={overview.projects} refreshTick={refreshTick} />}
+        {route.page === "scheduled" && (
+          <ScheduledPage projects={overview.projects} refreshTick={refreshTick} onNavigate={navigate} />
         )}
         {route.page === "settings" && <SettingsPage />}
       </main>

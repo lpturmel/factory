@@ -25,6 +25,9 @@ import {
   updateTask,
 } from "../projects/backlog.ts";
 import { listChatSessions, markProposalAdded, sendChatMessage } from "../projects/chat.ts";
+import { deleteSecret, listSecrets, upsertSecret } from "../secrets/store.ts";
+import { createSchedule, deleteSchedule, listSchedules, updateSchedule } from "../schedule/store.ts";
+import { fireScheduleNow } from "../schedule/scheduler.ts";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -144,6 +147,51 @@ export async function handleApiRequest(req: Request, engine: FactoryEngine): Pro
     // Overview
     if (method === "GET" && path === "/api/overview") {
       return json(buildOverview());
+    }
+
+    // Secrets
+    if (method === "GET" && path === "/api/secrets") {
+      return json(await listSecrets());
+    }
+    if (method === "POST" && path === "/api/secrets") {
+      const body = await readBody<any>(req);
+      return json(await upsertSecret(body), 201);
+    }
+    const secretMatch = /^\/api\/secrets\/([^/]+)$/.exec(path);
+    if (secretMatch) {
+      const name = decodeURIComponent(secretMatch[1]);
+      if (method === "PATCH") {
+        const body = await readBody<any>(req);
+        return json(await upsertSecret({ ...body, name }));
+      }
+      if (method === "DELETE") {
+        return (await deleteSecret(name)) ? json({ ok: true }) : errJson("Secret not found", 404);
+      }
+    }
+
+    // Scheduled Tasks
+    if (method === "GET" && path === "/api/schedules") {
+      const project = url.searchParams.get("project") || undefined;
+      return json(listSchedules(project));
+    }
+    if (method === "POST" && path === "/api/schedules") {
+      const body = await readBody<any>(req);
+      return json(await createSchedule(body), 201);
+    }
+    const schedMatch = /^\/api\/schedules\/([^/]+)(\/.*)?$/.exec(path);
+    if (schedMatch) {
+      const id = decodeURIComponent(schedMatch[1]);
+      const sub = schedMatch[2] ?? "";
+      if (sub === "" && method === "PATCH") {
+        const body = await readBody<any>(req);
+        return json(await updateSchedule(id, body));
+      }
+      if (sub === "" && method === "DELETE") {
+        return (await deleteSchedule(id)) ? json({ ok: true }) : errJson("Schedule not found", 404);
+      }
+      if (sub === "/run" && method === "POST") {
+        return json(await fireScheduleNow(id, engine));
+      }
     }
 
     // Settings & Harnesses

@@ -4,6 +4,7 @@ export interface ParsedSpecOutput {
   verdict: "READY" | "NEEDS-INFO";
   mergePolicy: MergePolicy;
   scopeReason: string;
+  definitionOfDone: string[];
   questions: SpecQuestion[];
   rawText: string;
 }
@@ -25,15 +26,28 @@ export function parseSpecOutput(text: string): ParsedSpecOutput {
       ? "Small, low-risk isolated change."
       : "Non-trivial scope — requesting human review before merging.";
 
+  const definitionOfDone = parseDefinitionOfDone(text);
   const questions = parseQuestionsSection(text);
 
   return {
     verdict: questions.length > 0 && verdict === "NEEDS-INFO" ? "NEEDS-INFO" : verdict,
     mergePolicy,
     scopeReason,
+    definitionOfDone,
     questions,
     rawText: text.trim(),
   };
+}
+
+export function parseDefinitionOfDone(text: string): string[] {
+  const block = extractMarkdownSection(text, /^Definition of Done$/i);
+  if (!block) return [];
+  const items: string[] = [];
+  for (const line of block.split(/\r?\n/)) {
+    const m = /^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(line);
+    if (m && m[1].trim()) items.push(m[1].trim());
+  }
+  return items;
 }
 
 function extractMarkdownSection(text: string, headingNameRe: RegExp): string | null {

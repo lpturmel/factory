@@ -15,6 +15,8 @@ import type {
   RunDetail,
   RunEventRecord,
   RunSummary,
+  ScheduledTask,
+  SecretMeta,
   TaskMode,
   TaskRecord,
 } from "../../../shared/types.ts";
@@ -48,6 +50,7 @@ export const api = {
   onboardProject: (body: {
     path?: string;
     githubRepo?: string;
+    repo?: string;
     name?: string;
     backlog: BacklogBackend;
     backlogLabel?: string;
@@ -56,11 +59,10 @@ export const api = {
     devCommand?: string;
     devUrl?: string;
     checks?: NamedCheck[];
-    verifyItems?: string[];
   }) => req<ProjectRecord>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
   updateProject: (
     slug: string,
-    patch: { config?: Partial<ProjectConfig>; checks?: NamedCheck[]; verifyItems?: string[] },
+    patch: { repo?: string | null; config?: Partial<ProjectConfig>; checks?: NamedCheck[] },
   ) => req<ProjectRecord>(`/api/projects/${encodeURIComponent(slug)}`, { method: "PUT", body: JSON.stringify(patch) }),
   removeProject: (slug: string) =>
     req<{ ok: boolean }>(`/api/projects/${encodeURIComponent(slug)}`, { method: "DELETE" }),
@@ -117,6 +119,36 @@ export const api = {
   resumeRun: (runId: string, guidance?: string) =>
     req<RunSummary>(`/api/runs/${encodeURIComponent(runId)}/resume`, { method: "POST", body: JSON.stringify({ guidance }) }),
   cancelRun: (runId: string) => req<RunSummary>(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
+
+  // Secrets
+  secrets: () => req<SecretMeta[]>("/api/secrets"),
+  upsertSecret: (body: { name: string; value?: string; grants?: string[]; note?: string; expiresAt?: string | null }) =>
+    req<SecretMeta>("/api/secrets", { method: "POST", body: JSON.stringify(body) }),
+  updateSecret: (name: string, body: { value?: string; grants?: string[]; note?: string; expiresAt?: string | null }) =>
+    req<SecretMeta>(`/api/secrets/${encodeURIComponent(name)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteSecret: (name: string) =>
+    req<{ ok: boolean }>(`/api/secrets/${encodeURIComponent(name)}`, { method: "DELETE" }),
+
+  // Schedules
+  schedules: (project?: string) =>
+    req<ScheduledTask[]>(project ? `/api/schedules?project=${encodeURIComponent(project)}` : "/api/schedules"),
+  createSchedule: (body: {
+    project: string;
+    title: string;
+    body?: string;
+    mode?: TaskMode;
+    doneWhen?: string[];
+    cron: string;
+    enabled?: boolean;
+  }) => req<ScheduledTask>("/api/schedules", { method: "POST", body: JSON.stringify(body) }),
+  updateSchedule: (
+    id: string,
+    patch: Partial<Pick<ScheduledTask, "title" | "body" | "mode" | "doneWhen" | "cron" | "enabled">>,
+  ) => req<ScheduledTask>(`/api/schedules/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteSchedule: (id: string) =>
+    req<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  runScheduleNow: (id: string) =>
+    req<{ skipped?: string; run?: RunSummary }>(`/api/schedules/${encodeURIComponent(id)}/run`, { method: "POST" }),
 };
 
 export function useEventStream(onEvent: (ev: BusEvent) => void): void {

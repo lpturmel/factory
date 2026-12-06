@@ -17,13 +17,12 @@ import {
   repoChecksPath,
   repoFactoryDir,
   repoProjectConfigPath,
-  repoVerifyPath,
   slugify,
 } from "../core/paths.ts";
 import { loadSettings } from "../core/settings.ts";
 import { bus } from "../core/bus.ts";
 import { detectRepoProfile } from "../checks/detect.ts";
-import { formatChecksMd, formatVerifyMd, parseChecksMd, parseVerifyMd } from "../checks/parser.ts";
+import { formatChecksMd, parseChecksMd } from "../checks/parser.ts";
 import {
   checkGithubIssuesEnabled,
   cloneGithubRepo,
@@ -94,9 +93,6 @@ export function getProject(slug: string): ProjectRecord | null {
   const checks = existsSync(repoChecksPath(repoPath))
     ? parseChecksMd(readFileSync(repoChecksPath(repoPath), "utf8"))
     : [];
-  const verifyItems = existsSync(repoVerifyPath(repoPath))
-    ? parseVerifyMd(readFileSync(repoVerifyPath(repoPath), "utf8"))
-    : [];
 
   return {
     slug: String(meta.data.slug ?? slug),
@@ -106,7 +102,6 @@ export function getProject(slug: string): ProjectRecord | null {
     addedAt: String(meta.data.added_at ?? new Date().toISOString()),
     config,
     checks,
-    verifyItems,
   };
 }
 
@@ -126,7 +121,6 @@ export function listProjects(): ProjectRecord[] {
 export async function inspectRepo(input: { path?: string; githubRepo?: string }): Promise<InspectRepoResult> {
   const hasGh = await hasGhCli();
 
-  // Mode 1: Inspecting a GitHub repo before cloning
   if (input.githubRepo && !input.path) {
     const parsedRepo = parseGithubRepoInput(input.githubRepo);
     if (!parsedRepo) throw new Error("Enter a valid GitHub repo (e.g. owner/repo or https://github.com/owner/repo).");
@@ -148,17 +142,12 @@ export async function inspectRepo(input: { path?: string; githubRepo?: string })
       githubIssuesEnabled: issuesOn,
       visual: false,
       visualReason: "Will auto-detect checks and UI framework immediately after cloning.",
+      hasCi: false,
       suggestedChecks: [],
-      suggestedVerifyItems: [
-        "All named project checks pass cleanly",
-        "Implementation satisfies the spec with clean error handling and no regressions",
-        "New or modified behavior is covered by automated tests",
-      ],
       existingFactory: false,
     };
   }
 
-  // Mode 2: Inspecting a local folder
   const rawPath = (input.path ?? "").trim();
   if (!rawPath) throw new Error("Provide a local folder path or a GitHub repo.");
   const expanded = rawPath.startsWith("~/") ? join(process.env.HOME ?? "", rawPath.slice(2)) : rawPath;
@@ -176,9 +165,6 @@ export async function inspectRepo(input: { path?: string; githubRepo?: string })
   const existingChecks = existsSync(repoChecksPath(absPath))
     ? parseChecksMd(readFileSync(repoChecksPath(absPath), "utf8"))
     : null;
-  const existingVerify = existsSync(repoVerifyPath(absPath))
-    ? parseVerifyMd(readFileSync(repoVerifyPath(absPath), "utf8"))
-    : null;
 
   return {
     path: absPath,
@@ -191,10 +177,10 @@ export async function inspectRepo(input: { path?: string; githubRepo?: string })
     githubIssuesEnabled: issuesOn,
     visual: profile.visual,
     visualReason: profile.visualReason,
+    hasCi: profile.hasCi,
     devCommand: profile.devCommand,
     devUrl: profile.devUrl,
     suggestedChecks: existingChecks && existingChecks.length ? existingChecks : profile.checks,
-    suggestedVerifyItems: existingVerify && existingVerify.length ? existingVerify : profile.verifyItems,
     existingFactory,
   };
 }
@@ -202,6 +188,7 @@ export async function inspectRepo(input: { path?: string; githubRepo?: string })
 export interface OnboardProjectRequest {
   path?: string;
   githubRepo?: string;
+  repo?: string; // Explicit GitHub owner/repo override for issues & PRs
   name?: string;
   backlog: BacklogBackend;
   backlogLabel?: string;
@@ -210,7 +197,6 @@ export interface OnboardProjectRequest {
   devCommand?: string;
   devUrl?: string;
   checks?: NamedCheck[];
-  verifyItems?: string[];
 }
 
 export async function onboardProject(req: OnboardProjectRequest): Promise<ProjectRecord> {
@@ -241,7 +227,8 @@ export async function onboardProject(req: OnboardProjectRequest): Promise<Projec
     throw new Error(`Folder is not a git repository: ${absPath}`);
   }
 
-  const repo = detectedRepo ?? (await detectGithubRepo(absPath));
+  const explicitRepo = req.repo?.trim() ? parseGithubRepoInput(req.repo) : null;
+  const repo = explicitRepo ?? detectedRepo ?? (await detectGithubRepo(absPath));
   const baseBranch = req.baseBranch?.trim() || (await detectBaseBranch(absPath));
   const profile = detectRepoProfile(absPath);
 
@@ -249,20 +236,21 @@ export async function onboardProject(req: OnboardProjectRequest): Promise<Projec
   const backlogLabel = (req.backlogLabel || "factory").trim() || "factory";
 
   if (backlog === "github") {
-    if (!repo) throw new Error("GitHub Issues backlog requires a GitHub origin remote.");
+    if (!repo) throw new Error("GitHub Issues backlog requires a configured GitHub repository (owner/repo).");
     const ensured = await ensureGithubLabel(repo, backlogLabel);
-    if (!ensured.ok) throw new Error(`Could not configure GitHub label '${backlogLabel}': ${ensured.error}`);
+    if (!ensured.ok) throw new Error(`Could not configure GitHub label '${backlogLabel}' on ${repo}: ${ensured.error}`);
   }
 
   const name = req.name?.trim() || basename(absPath);
   const slug = slugify(name);
   const visual = req.visual !== undefined ? req.visual : profile.visual;
   const checks = req.checks && req.checks.length > 0 ? req.checks : profile.checks;
-  const verifyItems = req.verifyItems && req.verifyItems.length > 0 ? req.verifyItems : profile.verifyItems;
 
-  // Scaffold minimal .factory/ inside the repo
   mkdirSync(repoFactoryDir(absPath), { recursive: true });
-  mkdirSync(repoBacklogDir(absPath), { recursive: true });
+  // Only create local `.factory/backlog/` when backlog backend is local markdown!
+  if (backlog === "local") {
+    mkdirSync(repoBacklogDir(absPath), { recursive: true });
+  }
   ensureFactoryGitignore(absPath);
 
   const config: ProjectConfig = {
@@ -278,7 +266,6 @@ export async function onboardProject(req: OnboardProjectRequest): Promise<Projec
 
   saveProjectConfig(absPath, config);
   writeFileAtomic(repoChecksPath(absPath), formatChecksMd(checks));
-  writeFileAtomic(repoVerifyPath(absPath), formatVerifyMd(verifyItems, visual));
 
   const addedAt = new Date().toISOString();
   writeMdAtomic(projectMetaPath(slug), {
@@ -296,13 +283,20 @@ export async function onboardProject(req: OnboardProjectRequest): Promise<Projec
 export async function updateProjectSettings(
   slug: string,
   patch: {
+    repo?: string | null;
     config?: Partial<ProjectConfig>;
     checks?: NamedCheck[];
-    verifyItems?: string[];
   },
 ): Promise<ProjectRecord> {
   const proj = getProject(slug);
   if (!proj) throw new Error(`Project not found: ${slug}`);
+
+  const nextRepo =
+    patch.repo !== undefined
+      ? patch.repo && patch.repo.trim()
+        ? parseGithubRepoInput(patch.repo) ?? proj.repo
+        : null
+      : proj.repo;
 
   const nextConfig: ProjectConfig = {
     ...proj.config,
@@ -310,16 +304,25 @@ export async function updateProjectSettings(
   };
 
   if (nextConfig.backlog === "github") {
-    if (!proj.repo) throw new Error("GitHub Issues backlog requires a GitHub remote.");
-    await ensureGithubLabel(proj.repo, nextConfig.backlogLabel);
+    if (!nextRepo) throw new Error("GitHub Issues backlog requires a configured GitHub repo (owner/repo).");
+    await ensureGithubLabel(nextRepo, nextConfig.backlogLabel);
+  } else {
+    mkdirSync(repoBacklogDir(proj.path), { recursive: true });
   }
 
   saveProjectConfig(proj.path, nextConfig);
   if (patch.checks !== undefined) {
     writeFileAtomic(repoChecksPath(proj.path), formatChecksMd(patch.checks));
   }
-  if (patch.verifyItems !== undefined) {
-    writeFileAtomic(repoVerifyPath(proj.path), formatVerifyMd(patch.verifyItems, nextConfig.visual));
+
+  if (nextRepo !== proj.repo) {
+    writeMdAtomic(projectMetaPath(slug), {
+      name: proj.name,
+      slug: proj.slug,
+      path: proj.path,
+      repo: nextRepo,
+      added_at: proj.addedAt,
+    });
   }
 
   bus.emit({ type: "project:updated", project: slug });

@@ -347,13 +347,36 @@ export function RunDetailPage({
       {/* 1. Named Checks (auto-expanded distilled failure excerpts, raw logs collapsed) */}
       <ChecksCard runId={run.id} checkRun={run.latestChecks} />
 
-      {/* 2. Review / Goal Loop Checklist */}
+      {/* 2. Per-Goal Definition of Done (boxed by box-goal skill before Review completes) */}
+      {run.mode === "goal" && run.definitionOfDone.length > 0 && !run.latestReview && (
+        <section className="rounded-xl border border-violet-500/30 bg-violet-950/15 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold text-violet-200">Goal Definition of Done (box-goal)</h3>
+              <span className="rounded-full bg-violet-500/20 text-violet-300 px-2 py-0.5 text-xs font-medium">
+                {run.definitionOfDone.length} checks locked
+              </span>
+            </div>
+            <span className="text-xs text-zinc-500">Runs until all pass</span>
+          </div>
+          <div className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800/80 bg-zinc-950/60">
+            {run.definitionOfDone.map((item, i) => (
+              <div key={i} className="px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-zinc-200">
+                <span className="h-3.5 w-3.5 rounded-full border border-violet-400/50 shrink-0 mt-0.5" />
+                <span>{item}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 3. Review / Goal Loop Checklist */}
       {run.latestReview && (
         <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold text-zinc-100">
-                {run.mode === "goal" ? "Goal Verification Checklist" : "Independent Review"}
+                {run.mode === "goal" ? "Goal Definition of Done (box-goal)" : "Independent Review"}
               </h3>
               <span
                 className={`rounded-full px-2 py-0.5 text-xs font-medium ${

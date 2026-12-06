@@ -45,6 +45,22 @@ export function chatsDir(projectSlug: string): string {
   return join(factoryHome(), "chats", projectSlug);
 }
 
+export function secretsDir(): string {
+  return join(factoryHome(), "secrets");
+}
+
+export function schedulesDir(): string {
+  return join(factoryHome(), "schedules");
+}
+
+export function githubBacklogCachePath(projectSlug: string): string {
+  return join(factoryHome(), "cache", "github-backlog", `${projectSlug}.json`);
+}
+
+export function skillsDir(): string {
+  return resolve(import.meta.dir, "../../skills");
+}
+
 // Inside a target project repo:
 export function repoFactoryDir(repoPath: string): string {
   return join(repoPath, ".factory");

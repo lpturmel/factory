@@ -6,9 +6,9 @@ export interface DetectedRepoProfile {
   checks: NamedCheck[];
   visual: boolean;
   visualReason: string | null;
+  hasCi: boolean;
   devCommand?: string;
   devUrl?: string;
-  verifyItems: string[];
 }
 
 const VISUAL_DEPS = [
@@ -150,14 +150,7 @@ export function detectRepoProfile(repoPath: string): DetectedRepoProfile {
   }
 
   const visual = visualReason !== null;
-  const verifyItems = [
-    "All named project checks pass cleanly",
-    "Implementation satisfies the spec with clean error handling and no regressions",
-    "New or modified behavior is covered by automated tests",
-    ...(visual
-      ? ["Visual check screenshots captured for affected screens and verified clean on desktop and mobile"]
-      : []),
-  ];
+  const hasCi = existsSync(join(repoPath, ".github", "workflows")) || existsSync(join(repoPath, ".circleci"));
 
-  return { checks, visual, visualReason, devCommand, devUrl, verifyItems };
+  return { checks, visual, visualReason, hasCi, devCommand, devUrl };
 }

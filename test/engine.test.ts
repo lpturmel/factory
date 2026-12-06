@@ -36,6 +36,7 @@ describe("FactoryEngine end-to-end state machine", () => {
     tmpRoot = mkdtempSync(join(tmpdir(), "factory-e2e-"));
     prevFactoryHome = process.env.FACTORY_HOME;
     process.env.FACTORY_HOME = join(tmpRoot, "home");
+    process.env.FACTORY_SECRETS_BACKEND = "file";
   });
 
   afterEach(() => {
@@ -67,7 +68,6 @@ describe("FactoryEngine end-to-end state machine", () => {
       path: repoDir,
       backlog: "local",
       checks: [{ name: "verify-file", command: "grep -q updated value.txt" }],
-      verifyItems: ["File updated cleanly"],
     });
     const task = await createTask(proj.slug, { title: "Update value file", body: "Change value.txt to updated" });
 
@@ -193,13 +193,12 @@ describe("FactoryEngine end-to-end state machine", () => {
     expect(getTask(proj.slug, task.slug)?.status).toBe("done");
   });
 
-  test("Goal Loop iterates Build <-> Review until every checklist item passes", async () => {
+  test("Goal Loop uses box-goal skill to define per-goal Definition of Done and iterates until all pass", async () => {
     const repoDir = await makeTempGitRepo(tmpRoot, "goal-repo");
     const proj = await onboardProject({
       path: repoDir,
       backlog: "local",
       checks: [{ name: "always-ok", command: "true" }],
-      verifyItems: ["Item A verified", "Item B verified"],
     });
     const task = await createTask(proj.slug, {
       title: "Ship full goal",
@@ -207,12 +206,22 @@ describe("FactoryEngine end-to-end state machine", () => {
       doneWhen: ["Item C verified"],
     });
 
+    let sawBoxGoalSkill = false;
     let reviewCalls = 0;
     const engine = makeEngine((spec) => {
-      if (spec.prompt.includes("Spec Writer")) {
-        return "Verdict: READY\nMerge: auto-merge\nScope-Reason: Covered by goal checklist.";
+      if (spec.prompt.startsWith("You are the **Spec Writer**")) {
+        sawBoxGoalSkill = spec.prompt.includes("Skill: box-goal") && spec.prompt.includes("Playwright");
+        return [
+          "Verdict: READY",
+          "Merge: auto-merge",
+          "Scope-Reason: Covered by per-goal Definition of Done.",
+          "",
+          "## Definition of Done",
+          "- [ ] Item A verified via Playwright with screenshots",
+          "- [ ] Item B CI checks pass",
+        ].join("\n");
       }
-      if (spec.prompt.includes("Builder")) {
+      if (spec.prompt.startsWith("You are the **Builder**")) {
         writeFileSync(join(spec.cwd, "value.txt"), `iter-${reviewCalls + 1}\n`, "utf8");
         return "## What changed\n- Progress toward goal";
       }
@@ -222,17 +231,17 @@ describe("FactoryEngine end-to-end state machine", () => {
           "Verdict: FAIL",
           "Summary: Item C still missing.",
           "Scope-Downgrade: none",
-          "- [x] Item A verified — ok",
-          "- [x] Item B verified — ok",
+          "- [x] Item A verified via Playwright with screenshots — ok",
+          "- [x] Item B CI checks pass — ok",
           "- [ ] Item C verified — missing implementation",
         ].join("\n");
       }
       return [
         "Verdict: PASS",
-        "Summary: All 3 checklist items verified.",
+        "Summary: All 3 per-goal Definition of Done items verified.",
         "Scope-Downgrade: none",
-        "- [x] Item A verified — ok",
-        "- [x] Item B verified — ok",
+        "- [x] Item A verified via Playwright with screenshots — ok",
+        "- [x] Item B CI checks pass — ok",
         "- [x] Item C verified — implemented and verified",
       ].join("\n");
     });
@@ -241,8 +250,14 @@ describe("FactoryEngine end-to-end state machine", () => {
     await engine.waitForRun(summary.id);
 
     const detail = loadRunDetail(summary.id)!;
+    expect(sawBoxGoalSkill).toBe(true);
     expect(reviewCalls).toBe(2);
     expect(detail.status).toBe("done");
+    expect(detail.definitionOfDone).toEqual([
+      "Item A verified via Playwright with screenshots",
+      "Item B CI checks pass",
+      "Item C verified",
+    ]);
     expect(detail.checklistPassed).toBe(3);
     expect(detail.checklistTotal).toBe(3);
   });

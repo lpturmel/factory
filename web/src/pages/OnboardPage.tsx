@@ -12,13 +12,13 @@ export function OnboardPage({ onComplete }: { onComplete: (slug: string) => void
 
   // Step 2 fields
   const [name, setName] = useState("");
+  const [configuredRepo, setConfiguredRepo] = useState("");
   const [backlog, setBacklog] = useState<BacklogBackend>("local");
   const [backlogLabel, setBacklogLabel] = useState("factory");
   const [baseBranch, setBaseBranch] = useState("main");
   const [visual, setVisual] = useState(false);
   const [devUrl, setDevUrl] = useState("");
   const [checks, setChecks] = useState<NamedCheck[]>([]);
-  const [verifyText, setVerifyText] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,12 +36,12 @@ export function OnboardPage({ onComplete }: { onComplete: (slug: string) => void
       }
       setInspected(res);
       setName(res.name);
+      setConfiguredRepo(res.repo ?? "");
       setBaseBranch(res.baseBranch);
       setBacklog(res.repo && res.githubIssuesEnabled ? "github" : "local");
       setVisual(res.visual);
       setDevUrl(res.devUrl ?? "");
       setChecks(res.suggestedChecks);
-      setVerifyText(res.suggestedVerifyItems.join("\n"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to inspect repo");
     } finally {
@@ -57,6 +57,7 @@ export function OnboardPage({ onComplete }: { onComplete: (slug: string) => void
     try {
       const proj = await api.onboardProject({
         ...(sourceKind === "local" ? { path: inspected.path } : { githubRepo: inspected.repo ?? githubRepo }),
+        repo: configuredRepo.trim() || undefined,
         name: name.trim() || inspected.name,
         backlog,
         backlogLabel: backlogLabel.trim() || "factory",
@@ -64,10 +65,6 @@ export function OnboardPage({ onComplete }: { onComplete: (slug: string) => void
         visual,
         devUrl: devUrl.trim() || undefined,
         checks: checks.filter((c) => c.name.trim() && c.command.trim()),
-        verifyItems: verifyText
-          .split(/\r?\n/)
-          .map((l) => l.replace(/^[-*]\s*(?:\[[ xX]\]\s*)?/, "").trim())
-          .filter(Boolean),
       });
       onComplete(proj.slug);
     } catch (err) {
@@ -194,7 +191,7 @@ export function OnboardPage({ onComplete }: { onComplete: (slug: string) => void
 
               <button
                 type="button"
-                disabled={!inspected.repo}
+                disabled={!configuredRepo.trim()}
                 onClick={() => setBacklog("github")}
                 className={`text-left rounded-xl border p-3.5 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                   backlog === "github"
@@ -203,24 +200,35 @@ export function OnboardPage({ onComplete }: { onComplete: (slug: string) => void
                 }`}
               >
                 <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                  <Github className="h-4 w-4 text-emerald-400" /> GitHub Issues (Synced)
+                  <Github className="h-4 w-4 text-emerald-400" /> GitHub Issues (Synced on Repo)
                 </div>
                 <p className="text-xs text-zinc-400 mt-1">
-                  {inspected.repo
-                    ? `Two-way sync with ${inspected.repo} issues tagged "${backlogLabel}".`
-                    : "Requires a GitHub origin remote."}
+                  {configuredRepo.trim()
+                    ? `Issues live directly on ${configuredRepo.trim()} (label "${backlogLabel}") — no local backlog markdown files.`
+                    : "Requires a GitHub repo (owner/repo)."}
                 </p>
               </button>
             </div>
 
             {backlog === "github" && (
-              <div className="pt-1 flex items-center gap-2">
-                <label className="text-xs text-zinc-400">Sync label:</label>
-                <input
-                  value={backlogLabel}
-                  onChange={(e) => setBacklogLabel(e.target.value)}
-                  className="w-36 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs font-mono text-zinc-100"
-                />
+              <div className="pt-1 flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-zinc-400">GitHub repo:</label>
+                  <input
+                    value={configuredRepo}
+                    onChange={(e) => setConfiguredRepo(e.target.value)}
+                    placeholder="owner/repo"
+                    className="w-52 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs font-mono text-zinc-100"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-zinc-400">Sync label:</label>
+                  <input
+                    value={backlogLabel}
+                    onChange={(e) => setBacklogLabel(e.target.value)}
+                    className="w-32 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs font-mono text-zinc-100"
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -305,17 +313,8 @@ export function OnboardPage({ onComplete }: { onComplete: (slug: string) => void
             </div>
           </div>
 
-          {/* Goal Loop Checklist */}
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-zinc-400">
-              Goal Loop Verification Checklist (one item per line → <code className="text-zinc-300">.factory/verify.md</code>)
-            </label>
-            <textarea
-              rows={4}
-              value={verifyText}
-              onChange={(e) => setVerifyText(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-emerald-500/50"
-            />
+          <div className="rounded-lg border border-violet-500/20 bg-violet-950/15 px-3.5 py-2.5 text-xs text-violet-200/90">
+            <strong>Goal Loops</strong> are boxed per goal using the <code className="font-mono text-violet-300">box-goal</code> skill — each goal inspects the repo at start to define its own strict Definition of Done (Playwright/screenshots if UI is touched, CI checks if workflows exist, etc.).
           </div>
 
           <div className="flex justify-end pt-2">

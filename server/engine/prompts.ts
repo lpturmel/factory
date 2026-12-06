@@ -1,4 +1,13 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { CheckRunResult, NamedCheck, ProjectRecord, ReviewResult, TaskMode, TaskRecord } from "../../shared/types.ts";
+import { skillsDir } from "../core/paths.ts";
+
+export function loadBoxGoalSkill(): string {
+  const path = join(skillsDir(), "box-goal", "SKILL.md");
+  if (!existsSync(path)) return "";
+  return readFileSync(path, "utf8").replace(/^---[\s\S]*?---\s*/, "").trim();
+}
 
 export function buildSpecPrompt(params: {
   project: ProjectRecord;
@@ -7,24 +16,26 @@ export function buildSpecPrompt(params: {
   answeredQuestions?: string;
 }): string {
   const { project, task, mode, answeredQuestions } = params;
-  const checklist = [...project.verifyItems, ...task.doneWhen];
+  const isGoal = mode === "goal";
+  const boxGoalSkill = isGoal ? loadBoxGoalSkill() : "";
 
   return [
     `You are the **Spec Writer** for Factory on project "${project.name}".`,
     `Inspect the repository in the current working directory (read-only — do NOT edit any files) and produce a sharp, concrete implementation spec so the Builder knows exactly what to do.`,
     "",
-    `## Task (${mode === "goal" ? "Goal Loop" : "Normal Task"})`,
+    `## Task (${isGoal ? "Goal Loop" : "Normal Task"})`,
     `Title: ${task.title}`,
     "",
     task.body || "(No extra body provided.)",
     "",
-    ...(mode === "goal" && checklist.length
+    ...(task.doneWhen.length
       ? [
-          "## Goal Verification Checklist (ALL items must pass before completion)",
-          ...checklist.map((c) => `- [ ] ${c}`),
+          "## User-Provided Done When Criteria (MUST be preserved)",
+          ...task.doneWhen.map((c) => `- [ ] ${c}`),
           "",
         ]
       : []),
+    ...(isGoal && boxGoalSkill ? ["## Skill: box-goal (MANDATORY FOR GOAL LOOPS)", boxGoalSkill, ""] : []),
     ...(answeredQuestions ? ["## Human Answers to Your Previous Questions", answeredQuestions, ""] : []),
     "## Rules",
     "- Ground every step in actual files and symbols that exist in this repo.",
@@ -43,7 +54,11 @@ export function buildSpecPrompt(params: {
     "",
     "Then include concise markdown sections:",
     "- `## Plan` (exact files to touch and concrete changes)",
-    "- `## Acceptance Criteria` (verifiable outcomes)",
+    ...(isGoal
+      ? [
+          "- `## Definition of Done` (REQUIRED for Goal Loops: strict, task-specific `- [ ]` checklist per `box-goal` — including Playwright/browser testing + screenshots if UI is touched, waiting for CI if CI workflows exist, and all behavioral & test checks)",
+        ]
+      : ["- `## Acceptance Criteria` (verifiable outcomes)"]),
     "- `## Assumptions` (defaults chosen, if any)",
     "- `## Questions` (ONLY if `Verdict: NEEDS-INFO`: numbered `1. Question?` with `- Option A` bullets)",
   ].join("\n");
@@ -55,26 +70,38 @@ export function buildBuilderPrompt(params: {
   mode: TaskMode;
   iteration: number;
   specText: string;
+  definitionOfDone: string[];
   checks: NamedCheck[];
   previousChecks?: CheckRunResult;
   previousReview?: ReviewResult;
   humanFeedback?: string[];
   screenshotDir: string;
 }): string {
-  const { project, task, mode, iteration, specText, checks, previousChecks, previousReview, humanFeedback, screenshotDir } =
-    params;
+  const {
+    project,
+    task,
+    mode,
+    iteration,
+    specText,
+    definitionOfDone,
+    checks,
+    previousChecks,
+    previousReview,
+    humanFeedback,
+    screenshotDir,
+  } = params;
 
   const lines: string[] = [
     `You are the **Builder** for Factory (iteration ${iteration}) on project "${project.name}".`,
     `Work ONLY inside the current git worktree. Implement the spec cleanly, run checks, and commit your work with clear commit message(s). Leave the worktree clean.`,
     "",
     `## Rules`,
-    "- Never push, never open/merge PRs, never switch branches, never modify `.factory/` config.",
+    "- Never push unless a Goal Loop Definition of Done item explicitly requires CI verification on the run branch, never merge PRs, never switch branches, never modify `.factory/` config.",
     "- Never weaken, skip, or delete tests to make checks pass.",
     "- Before finishing, run the project's checks (or `factory check`) and ensure they pass.",
     ...(project.config.visual
       ? [
-          `- This is a **visual/UI app**. If you changed visible UI, start the local dev server${project.config.devUrl ? ` (${project.config.devUrl})` : ""}, verify the UI renders cleanly, and capture screenshots with \`factory screenshot <local-url> --name <label>\` (saves to \`${screenshotDir}\`). Stop any background dev server before exiting.`,
+          `- This is a **visual/UI app**. If you changed visible UI, start the local dev server${project.config.devUrl ? ` (${project.config.devUrl})` : ""}, test with Playwright/browser tools, and capture screenshots with \`factory screenshot <local-url> --name <label>\` (saves to \`${screenshotDir}\`). Stop any background dev server before exiting.`,
         ]
       : []),
     "",
@@ -106,6 +133,12 @@ export function buildBuilderPrompt(params: {
     lines.push("");
   }
 
+  if (mode === "goal" && definitionOfDone.length) {
+    lines.push("## Goal Loop Definition of Done (ALL items must pass)");
+    for (const item of definitionOfDone) lines.push(`- [ ] ${item}`);
+    lines.push("");
+  }
+
   if (checks.length) {
     lines.push("## Project Named Checks");
     for (const c of checks) lines.push(`- **${c.name}**: \`${c.command}\``);
@@ -130,18 +163,29 @@ export function buildReviewPrompt(params: {
   iteration: number;
   baseRef: string;
   specText: string;
+  definitionOfDone: string[];
   checksResult: CheckRunResult | null;
   currentMergePolicy: "auto-merge" | "human-review";
   screenshotDir: string;
 }): string {
-  const { project, task, mode, iteration, baseRef, specText, checksResult, currentMergePolicy, screenshotDir } = params;
-  const checklist = mode === "goal" ? [...project.verifyItems, ...task.doneWhen] : [];
+  const {
+    project,
+    task,
+    mode,
+    iteration,
+    baseRef,
+    specText,
+    definitionOfDone,
+    checksResult,
+    currentMergePolicy,
+    screenshotDir,
+  } = params;
 
   const lines: string[] = [
     `You are the independent **Reviewer** (higher-tier model) for Factory on project "${project.name}" (iteration ${iteration}).`,
     `You did NOT write this code. Judge the actual git diff (\`git diff ${baseRef}...HEAD\`) objectively and strictly. Do NOT edit or commit source code.`,
     "",
-    `## Mode: ${mode === "goal" ? "GOAL LOOP (must verify every single checklist item)" : "NORMAL TASK (code quality, spec adherence, tests)"}`,
+    `## Mode: ${mode === "goal" ? "GOAL LOOP (must verify EVERY Definition of Done item)" : "NORMAL TASK (code quality, spec adherence, tests)"}`,
     `Task: ${task.title}`,
     "",
   ];
@@ -154,9 +198,9 @@ export function buildReviewPrompt(params: {
     lines.push("");
   }
 
-  if (mode === "goal" && checklist.length) {
-    lines.push("## Required Goal Checklist (you MUST output one `- [x]` or `- [ ]` line for EVERY item below)");
-    for (const item of checklist) lines.push(`- [ ] ${item}`);
+  if (mode === "goal" && definitionOfDone.length) {
+    lines.push("## Required Goal Definition of Done (you MUST output one `- [x]` or `- [ ]` line for EVERY item below)");
+    for (const item of definitionOfDone) lines.push(`- [ ] ${item}`);
     lines.push("");
   } else {
     lines.push("## Normal Review Criteria (output one `- [x]` or `- [ ]` line per item)");
@@ -172,7 +216,7 @@ export function buildReviewPrompt(params: {
   if (project.config.visual) {
     lines.push("## Visual / UI App Screenshots");
     lines.push(
-      `This is a visual/UI project. Ensure clean verification screenshots exist in \`${screenshotDir}\`. If the Builder hasn't captured screenshots for the affected UI views (or you want to independently verify), start the local app${project.config.devUrl ? ` (${project.config.devUrl})` : ""}, run \`factory screenshot <local-url> --name <label>\` (captures 1280px & 390px PNGs into \`${screenshotDir}\`), inspect them, and stop any background server before finishing.`,
+      `This is a visual/UI project. Ensure clean verification screenshots exist in \`${screenshotDir}\`. If screenshots are missing for the affected UI views, start the local app${project.config.devUrl ? ` (${project.config.devUrl})` : ""}, verify with browser tools, run \`factory screenshot <local-url> --name <label>\` (saves to \`${screenshotDir}\`), and stop any background server before finishing.`,
     );
     lines.push("");
   }
@@ -199,7 +243,9 @@ export function buildReviewPrompt(params: {
   lines.push("Scope-Downgrade: none | <one sentence reason to require human review>");
   lines.push("```");
   lines.push("");
-  lines.push("Followed by `## Findings` with one `- [x] <item> — <1-line finding>` or `- [ ] <item> — <actionable file:line fix>` per checklist item.");
+  lines.push(
+    "Followed by `## Findings` with one `- [x] <item> — <1-line finding>` or `- [ ] <item> — <actionable file:line fix>` per item.",
+  );
 
   return lines.join("\n");
 }

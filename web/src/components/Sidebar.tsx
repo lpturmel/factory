@@ -1,4 +1,4 @@
-import { LayoutDashboard, Plus, Settings, FolderGit2, Eye, X } from "lucide-react";
+import { LayoutDashboard, Plus, Settings, FolderGit2, Eye, X, KeyRound, CalendarClock } from "lucide-react";
 import type { ProjectSummary } from "../../../shared/types.ts";
 
 export type Route =
@@ -6,6 +6,8 @@ export type Route =
   | { page: "onboard" }
   | { page: "project"; slug: string }
   | { page: "run"; runId: string }
+  | { page: "secrets" }
+  | { page: "scheduled" }
   | { page: "settings" };
 
 export function Sidebar({
@@ -100,6 +102,32 @@ export function Sidebar({
                 </span>
               )}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => go({ page: "scheduled" })}
+            className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              route.page === "scheduled"
+                ? "bg-zinc-800/90 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
+            }`}
+          >
+            <CalendarClock className="h-4 w-4" />
+            Scheduled
+          </button>
+
+          <button
+            type="button"
+            onClick={() => go({ page: "secrets" })}
+            className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              route.page === "secrets"
+                ? "bg-zinc-800/90 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
+            }`}
+          >
+            <KeyRound className="h-4 w-4" />
+            Secrets
           </button>
         </div>
 

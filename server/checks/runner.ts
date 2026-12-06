@@ -3,6 +3,7 @@ import type { CheckItemResult, CheckRunResult, NamedCheck } from "../../shared/t
 import { localHost } from "../core/host.ts";
 import { writeFileAtomic } from "../core/md.ts";
 import { runDir, slugify } from "../core/paths.ts";
+import { redactSecrets } from "../secrets/store.ts";
 import { extractFailureExcerpt, stripAnsi } from "./excerpt.ts";
 
 export interface RunChecksOptions {
@@ -11,6 +12,8 @@ export interface RunChecksOptions {
   iteration: number;
   worktree: string;
   checks: NamedCheck[];
+  env?: Record<string, string>;
+  secretValues?: string[];
   timeoutMs?: number;
   onCheckDone?: (item: CheckItemResult) => void;
 }
@@ -28,19 +31,24 @@ export async function runNamedChecks(opts: RunChecksOptions): Promise<CheckRunRe
   for (const check of opts.checks) {
     const res = await localHost.exec(["bash", "-e", "-o", "pipefail", "-c", check.command], {
       cwd: opts.worktree,
+      env: opts.env,
       timeoutMs,
     });
     const passed = res.exitCode === 0;
     const logRel = `logs/iter-${opts.iteration}-${slugify(check.name)}.log`;
-    const fullLog = [
-      `$ ${check.command}`,
-      `# exit=${res.exitCode} duration=${res.durationMs}ms`,
-      "",
-      stripAnsi(res.stdout),
-      res.stderr.trim() ? `\n--- stderr ---\n${stripAnsi(res.stderr)}` : "",
-    ]
-      .join("\n")
-      .trimEnd() + "\n";
+    const secretVals = opts.secretValues ?? [];
+    const fullLog = redactSecrets(
+      [
+        `$ ${check.command}`,
+        `# exit=${res.exitCode} duration=${res.durationMs}ms`,
+        "",
+        stripAnsi(res.stdout),
+        res.stderr.trim() ? `\n--- stderr ---\n${stripAnsi(res.stderr)}` : "",
+      ]
+        .join("\n")
+        .trimEnd() + "\n",
+      secretVals,
+    );
 
     writeFileAtomic(join(dir, logRel), fullLog);
 
@@ -50,7 +58,7 @@ export async function runNamedChecks(opts: RunChecksOptions): Promise<CheckRunRe
       passed,
       exitCode: res.exitCode,
       durationMs: res.durationMs,
-      excerpt: passed ? "" : extractFailureExcerpt(res.stdout, res.stderr),
+      excerpt: passed ? "" : redactSecrets(extractFailureExcerpt(res.stdout, res.stderr), secretVals),
       logFile: logRel,
     };
     results.push(item);

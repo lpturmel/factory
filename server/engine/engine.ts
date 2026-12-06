@@ -26,6 +26,7 @@ import {
   removeRunWorktree,
 } from "../git/worktree.ts";
 import { buildPrBody, mergeGithubPr, mergeLocalBranch, publishScreenshotsToGithub, pushAndOpenPr } from "../git/merge.ts";
+import { redactSecrets, resolveProjectSecrets } from "../secrets/store.ts";
 import { parseBuildWhatChanged, parseReviewOutput, parseSpecOutput } from "./parse.ts";
 import { buildBuilderPrompt, buildReviewPrompt, buildSpecPrompt } from "./prompts.ts";
 import { collectScreenshots } from "./screenshots.ts";
@@ -115,7 +116,7 @@ export class FactoryEngine {
       Boolean(project.repo),
     );
 
-    const checklistTotal = mode === "goal" ? project.verifyItems.length + task.doneWhen.length : 0;
+    const checklistTotal = mode === "goal" ? task.doneWhen.length : 0;
 
     const data: StoredRunData = {
       id: runId,
@@ -133,7 +134,7 @@ export class FactoryEngine {
       scopeReason: null,
       downgradedByReviewer: false,
       mergedVia: null,
-      currentActivity: "Writing implementation spec…",
+      currentActivity: mode === "goal" ? "Boxing Goal Definition of Done & writing spec…" : "Writing implementation spec…",
       blockerReason: null,
       branch,
       baseRef,
@@ -145,6 +146,7 @@ export class FactoryEngine {
       sessions: {},
       runners,
       whatChanged: [],
+      definitionOfDone: mode === "goal" ? [...task.doneWhen] : [],
       diffSummary: null,
       screenshots: [],
       questions: [],
@@ -202,10 +204,15 @@ export class FactoryEngine {
     await Promise.allSettled([...this.runningLoops.values()]);
   }
 
-  private buildAgentEnv(worktree: string, screenshotDir: string): Record<string, string> {
+  private buildAgentEnv(
+    worktree: string,
+    screenshotDir: string,
+    secretEnv: Record<string, string> = {},
+  ): Record<string, string> {
     const binDir = factoryBinDir();
     const curPath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
     return {
+      ...secretEnv,
       PATH: `${binDir}:${curPath}`,
       FACTORY_WORKTREE: worktree,
       FACTORY_SCREENSHOT_DIR: screenshotDir,
@@ -233,6 +240,11 @@ export class FactoryEngine {
 
       const rDir = runDir(projectSlug, runId);
       const shotStageDir = join(rDir, ".shots-staging", `iter-${run.iteration}`);
+      const { env: secretEnv, values: secretValues } = await resolveProjectSecrets(projectSlug, runId).catch(() => ({
+        env: {} as Record<string, string>,
+        values: [] as string[],
+      }));
+      const redact = (s: string) => redactSecrets(s, secretValues);
 
       // ---------------- STAGE 1: SPEC WRITER ----------------
       if (run.stage === "spec") {
@@ -291,18 +303,30 @@ export class FactoryEngine {
         }
 
         const policy = effectiveMergePolicy(parsed.mergePolicy, run.mergeOverride);
+        // Merge box-goal's strict Definition of Done with any user-supplied Done When criteria
+        const dodSet = new Set<string>(parsed.definitionOfDone);
+        for (const item of task.doneWhen) {
+          if (![...dodSet].some((x) => x.toLowerCase() === item.toLowerCase())) dodSet.add(item);
+        }
+        const finalDod = run.mode === "goal" ? [...dodSet] : [];
+
         await updateRun(projectSlug, runId, (d, tl) => {
           d.activePid = null;
           if (res.sessionId) d.sessions.spec = res.sessionId;
           d.mergePolicy = policy;
           d.scopeReason = parsed.scopeReason;
+          d.definitionOfDone = finalDod;
+          if (d.mode === "goal") d.checklistTotal = finalDod.length;
           d.questions = [];
           d.stage = "build";
           d.currentActivity = "Starting Builder…";
           tl.push({
             at: new Date().toISOString(),
             stage: "spec",
-            message: `Spec ready (${policy}: ${parsed.scopeReason}).`,
+            message:
+              d.mode === "goal"
+                ? `Goal boxed with ${finalDod.length} Definition of Done check(s) (${policy}: ${parsed.scopeReason}).`
+                : `Spec ready (${policy}: ${parsed.scopeReason}).`,
           });
         });
         continue;
@@ -336,6 +360,7 @@ export class FactoryEngine {
           mode: run.mode,
           iteration: run.iteration,
           specText,
+          definitionOfDone: run.definitionOfDone,
           checks: project.checks,
           previousChecks,
           previousReview,
@@ -349,7 +374,7 @@ export class FactoryEngine {
             cwd: run.worktree,
             prompt,
             readOnly: false,
-            env: this.buildAgentEnv(run.worktree, shotStageDir),
+            env: this.buildAgentEnv(run.worktree, shotStageDir, secretEnv),
           },
           {
             signal,
@@ -358,11 +383,11 @@ export class FactoryEngine {
             },
             onEvent: (ev) => {
               if (ev.kind === "tool" && ev.text) {
-                const toolText = ev.text;
+                const toolText = redact(ev.text);
                 appendRunEvent(projectSlug, runId, "build", "tool", toolText);
                 void updateRun(projectSlug, runId, (d) => { d.currentActivity = `Build: ${toolText.slice(0, 90)}`; }, false);
               } else if (ev.kind === "error" && ev.text) {
-                appendRunEvent(projectSlug, runId, "build", "error", ev.text);
+                appendRunEvent(projectSlug, runId, "build", "error", redact(ev.text));
               }
             },
           },
@@ -411,6 +436,8 @@ export class FactoryEngine {
           iteration: run.iteration,
           worktree: run.worktree,
           checks: project.checks,
+          env: secretEnv,
+          secretValues,
           onCheckDone: (item) => {
             appendRunEvent(
               projectSlug,
@@ -498,6 +525,7 @@ export class FactoryEngine {
           iteration: run.iteration,
           baseRef: run.baseRef,
           specText,
+          definitionOfDone: run.definitionOfDone,
           checksResult,
           currentMergePolicy: currentPolicy,
           screenshotDir: shotStageDir,
@@ -509,7 +537,7 @@ export class FactoryEngine {
             cwd: run.worktree,
             prompt,
             readOnly: false, // Needs git diff & optional `factory screenshot`
-            env: this.buildAgentEnv(run.worktree, shotStageDir),
+            env: this.buildAgentEnv(run.worktree, shotStageDir, secretEnv),
           },
           {
             signal,
@@ -518,9 +546,9 @@ export class FactoryEngine {
             },
             onEvent: (ev) => {
               if (ev.kind === "tool" && ev.text) {
-                appendRunEvent(projectSlug, runId, "review", "tool", ev.text);
+                appendRunEvent(projectSlug, runId, "review", "tool", redact(ev.text));
               } else if (ev.kind === "error" && ev.text) {
-                appendRunEvent(projectSlug, runId, "review", "error", ev.text);
+                appendRunEvent(projectSlug, runId, "review", "error", redact(ev.text));
               }
             },
           },
@@ -531,7 +559,7 @@ export class FactoryEngine {
           throw new Error(`Reviewer failed: ${res.error ?? `exit ${res.exitCode}`}`);
         }
 
-        const requiredItems = run.mode === "goal" ? [...project.verifyItems, ...task.doneWhen] : [];
+        const requiredItems = run.mode === "goal" ? run.definitionOfDone : [];
         const reviewText = res.finalText || res.allText;
         const parsed = parseReviewOutput(reviewText, requiredItems);
 
@@ -648,18 +676,20 @@ export class FactoryEngine {
             screenshots = await publishScreenshotsToGithub(project.path, project.repo, project.slug, runId, screenshots);
           }
 
-          const prBody = buildPrBody({
-            taskTitle: run.taskTitle,
-            mode: run.mode,
-            scopeReason: run.scopeReason,
-            mergePolicy: policy,
-            whatChanged: run.whatChanged,
-            checks: latestChecks,
-            review: latestReview,
-            diff: diffSummary,
-            screenshots,
-            issueNumber: run.issueNumber,
-          });
+          const prBody = redact(
+            buildPrBody({
+              taskTitle: run.taskTitle,
+              mode: run.mode,
+              scopeReason: run.scopeReason,
+              mergePolicy: policy,
+              whatChanged: run.whatChanged,
+              checks: latestChecks,
+              review: latestReview,
+              diff: diffSummary,
+              screenshots,
+              issueNumber: run.issueNumber,
+            }),
+          );
 
           const { prUrl, prNumber } = await pushAndOpenPr({
             repoPath: project.path,

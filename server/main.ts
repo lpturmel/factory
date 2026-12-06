@@ -3,6 +3,7 @@ import { extname, join, resolve } from "node:path";
 import { createEngine, handleApiRequest } from "./api/routes.ts";
 import { listRuns, reconcileInterruptedRuns } from "./engine/store.ts";
 import { startBacklogPoller, stopBacklogPoller } from "./projects/backlog.ts";
+import { startScheduler, stopScheduler } from "./schedule/scheduler.ts";
 import { createMainUpdater, ensureMainBranch, RESTART_EXIT_CODE, type MainUpdater } from "./update/index.ts";
 
 const port = Number(process.env.FACTORY_PORT ?? 4317);
@@ -40,6 +41,7 @@ export async function startServer(opts?: {
   }
   if (!opts?.skipPoller) {
     startBacklogPoller();
+    startScheduler(engine);
   }
 
   const server = Bun.serve({
@@ -71,6 +73,7 @@ export async function startServer(opts?: {
 
   const stop = async () => {
     updater?.stop();
+    stopScheduler();
     stopBacklogPoller();
     await engine.shutdown();
     server.stop(true);

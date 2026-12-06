@@ -4,12 +4,10 @@ import type { DispatchMergeOverride, TaskMode, TaskRecord } from "../../../share
 
 export function DispatchModal({
   task,
-  verifyCount,
   onClose,
   onConfirm,
 }: {
   task: TaskRecord;
-  verifyCount: number;
   onClose: () => void;
   onConfirm: (opts: { mode: TaskMode; mergeOverride: DispatchMergeOverride }) => Promise<void>;
 }) {
@@ -82,7 +80,7 @@ export function DispatchModal({
                 <Repeat className="h-4 w-4 text-violet-400" /> Goal Loop
               </div>
               <p className="text-xs text-zinc-400 mt-1">
-                Loops Build ↔ Review until all {verifyCount + task.doneWhen.length} checklist items pass.
+                Starts with <code className="text-violet-300">box-goal</code> to define a strict per-goal Definition of Done (Playwright/screenshots for UI, CI checks, tests) and loops until every item passes.
               </p>
             </button>
           </div>

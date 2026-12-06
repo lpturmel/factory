@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { TaskMode, TaskRecord, TaskStatus } from "../../shared/types.ts";
-import { readMd, withLock, writeMdAtomic } from "../core/md.ts";
-import { repoBacklogDir, slugify } from "../core/paths.ts";
+import { readMd, withLock, writeFileAtomic, writeMdAtomic } from "../core/md.ts";
+import { githubBacklogCachePath, repoBacklogDir, slugify } from "../core/paths.ts";
 import { bus } from "../core/bus.ts";
 import { loadSettings } from "../core/settings.ts";
 import { closeGithubIssue, createGithubIssue, listGithubIssues } from "../git/github.ts";
@@ -56,7 +56,27 @@ function formatTaskBody(body: string, doneWhen: string[]): string {
   return parts.join("\n\n");
 }
 
-function loadTaskFile(projectSlug: string, repoPath: string, slug: string): TaskRecord | null {
+// ---------- GitHub-backed cache in ~/.factory/cache/github-backlog/<slug>.json ----------
+// GitHub-synced issues live on the configured GitHub repository ONLY — NEVER written into <repo>/.factory/backlog/.
+
+function readGithubCache(projectSlug: string): TaskRecord[] {
+  const path = githubBacklogCachePath(projectSlug);
+  if (!existsSync(path)) return [];
+  try {
+    const data = JSON.parse(readFileSync(path, "utf8"));
+    return Array.isArray(data) ? (data as TaskRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeGithubCache(projectSlug: string, tasks: TaskRecord[]): void {
+  writeFileAtomic(githubBacklogCachePath(projectSlug), JSON.stringify(tasks, null, 2));
+}
+
+// ---------- Local markdown tasks in <repo>/.factory/backlog/*.md ----------
+
+function loadLocalTaskFile(projectSlug: string, repoPath: string, slug: string): TaskRecord | null {
   const parsed = readMd<Record<string, any>>(taskFilePath(repoPath, slug));
   if (!parsed) return null;
   const d = parsed.data;
@@ -71,18 +91,13 @@ function loadTaskFile(projectSlug: string, repoPath: string, slug: string): Task
     mode: d.mode === "goal" ? "goal" : "normal",
     status: (["backlog", "active", "review", "done"].includes(String(d.status)) ? d.status : "backlog") as TaskStatus,
     doneWhen: doneWhen.length ? doneWhen : frontDoneWhen,
-    issueNumber: typeof d.issue_number === "number" ? d.issue_number : undefined,
-    issueUrl: typeof d.issue_url === "string" ? d.issue_url : undefined,
-    issueAuthor: typeof d.issue_author === "string" ? d.issue_author : undefined,
-    issueUpdatedAt: typeof d.issue_updated_at === "string" ? d.issue_updated_at : undefined,
-    issuePending: Boolean(d.issue_pending),
     latestRunId: typeof d.latest_run_id === "string" ? d.latest_run_id : undefined,
     createdAt: String(d.created_at ?? new Date().toISOString()),
     updatedAt: String(d.updated_at ?? new Date().toISOString()),
   };
 }
 
-function writeTaskFile(repoPath: string, task: TaskRecord): void {
+function writeLocalTaskFile(repoPath: string, task: TaskRecord): void {
   mkdirSync(repoBacklogDir(repoPath), { recursive: true });
   writeMdAtomic(
     taskFilePath(repoPath, task.slug),
@@ -90,11 +105,6 @@ function writeTaskFile(repoPath: string, task: TaskRecord): void {
       title: task.title,
       mode: task.mode,
       status: task.status,
-      issue_number: task.issueNumber,
-      issue_url: task.issueUrl,
-      issue_author: task.issueAuthor,
-      issue_updated_at: task.issueUpdatedAt,
-      issue_pending: task.issuePending || undefined,
       latest_run_id: task.latestRunId,
       created_at: task.createdAt,
       updated_at: task.updatedAt,
@@ -106,13 +116,18 @@ function writeTaskFile(repoPath: string, task: TaskRecord): void {
 export function listTasks(projectSlug: string): TaskRecord[] {
   const proj = getProject(projectSlug);
   if (!proj) return [];
+
+  if (proj.config.backlog === "github") {
+    return readGithubCache(projectSlug).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
   const dir = repoBacklogDir(proj.path);
   if (!existsSync(dir)) return [];
 
   const tasks: TaskRecord[] = [];
   for (const file of readdirSync(dir)) {
     if (!file.endsWith(".md")) continue;
-    const t = loadTaskFile(projectSlug, proj.path, file.slice(0, -3));
+    const t = loadLocalTaskFile(projectSlug, proj.path, file.slice(0, -3));
     if (t) tasks.push(t);
   }
   return tasks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -121,7 +136,10 @@ export function listTasks(projectSlug: string): TaskRecord[] {
 export function getTask(projectSlug: string, taskSlug: string): TaskRecord | null {
   const proj = getProject(projectSlug);
   if (!proj) return null;
-  return loadTaskFile(projectSlug, proj.path, taskSlug);
+  if (proj.config.backlog === "github") {
+    return readGithubCache(projectSlug).find((t) => t.slug === taskSlug) ?? null;
+  }
+  return loadLocalTaskFile(projectSlug, proj.path, taskSlug);
 }
 
 export interface CreateTaskInput {
@@ -138,6 +156,43 @@ export async function createTask(projectSlug: string, input: CreateTaskInput): P
   if (!title) throw new Error("Task title is required.");
 
   return withLock(`backlog:${projectSlug}`, async () => {
+    const now = new Date().toISOString();
+    const doneWhen = (input.doneWhen ?? []).map((s) => s.trim()).filter(Boolean);
+
+    // GitHub-backed project: create issue directly on the project's configured GitHub repo
+    // and NEVER write markdown files into `<repo>/.factory/backlog/`.
+    if (proj.config.backlog === "github") {
+      if (!proj.repo) {
+        throw new Error(`Project "${proj.name}" is set to GitHub Issues backlog, but has no GitHub repo configured.`);
+      }
+      const created = await createGithubIssue(
+        proj.repo,
+        title,
+        formatTaskBody(input.body ?? "", doneWhen),
+        proj.config.backlogLabel,
+      );
+      const task: TaskRecord = {
+        slug: `gh-${created.number}-${slugify(title).slice(0, 40)}`,
+        project: projectSlug,
+        title,
+        body: (input.body ?? "").trim(),
+        mode: input.mode === "goal" ? "goal" : "normal",
+        status: "backlog",
+        doneWhen,
+        issueNumber: created.number,
+        issueUrl: created.url,
+        issueUpdatedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const cache = readGithubCache(projectSlug).filter((t) => t.issueNumber !== created.number);
+      cache.unshift(task);
+      writeGithubCache(projectSlug, cache);
+      bus.emit({ type: "tasks:updated", project: projectSlug });
+      return task;
+    }
+
+    // Local markdown backlog inside `<repo>/.factory/backlog/`
     const baseSlug = slugify(title);
     let slug = baseSlug;
     let suffix = 2;
@@ -145,7 +200,6 @@ export async function createTask(projectSlug: string, input: CreateTaskInput): P
       slug = `${baseSlug}-${suffix++}`;
     }
 
-    const now = new Date().toISOString();
     const task: TaskRecord = {
       slug,
       project: projectSlug,
@@ -153,29 +207,12 @@ export async function createTask(projectSlug: string, input: CreateTaskInput): P
       body: (input.body ?? "").trim(),
       mode: input.mode === "goal" ? "goal" : "normal",
       status: "backlog",
-      doneWhen: (input.doneWhen ?? []).map((s) => s.trim()).filter(Boolean),
+      doneWhen,
       createdAt: now,
       updatedAt: now,
     };
 
-    if (proj.config.backlog === "github" && proj.repo) {
-      try {
-        const created = await createGithubIssue(
-          proj.repo,
-          task.title,
-          formatTaskBody(task.body, task.doneWhen),
-          proj.config.backlogLabel,
-        );
-        task.issueNumber = created.number;
-        task.issueUrl = created.url;
-        task.issueUpdatedAt = now;
-      } catch {
-        // Offline or gh hiccup: mark pending so next sync opens it automatically
-        task.issuePending = true;
-      }
-    }
-
-    writeTaskFile(proj.path, task);
+    writeLocalTaskFile(proj.path, task);
     bus.emit({ type: "tasks:updated", project: projectSlug });
     return task;
   });
@@ -190,9 +227,36 @@ export async function updateTask(
   if (!proj) throw new Error(`Project not found: ${projectSlug}`);
 
   return withLock(`backlog:${projectSlug}`, async () => {
-    const existing = loadTaskFile(projectSlug, proj.path, taskSlug);
+    if (proj.config.backlog === "github") {
+      const cache = readGithubCache(projectSlug);
+      const idx = cache.findIndex((t) => t.slug === taskSlug);
+      if (idx === -1) throw new Error(`Task not found: ${taskSlug}`);
+      const existing = cache[idx];
+      const prevStatus = existing.status;
+
+      const updated: TaskRecord = {
+        ...existing,
+        ...(patch.title !== undefined ? { title: patch.title.trim() || existing.title } : {}),
+        ...(patch.body !== undefined ? { body: patch.body } : {}),
+        ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.doneWhen !== undefined ? { doneWhen: patch.doneWhen.map((s) => s.trim()).filter(Boolean) } : {}),
+        ...(patch.latestRunId !== undefined ? { latestRunId: patch.latestRunId } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      cache[idx] = updated;
+      writeGithubCache(projectSlug, cache);
+
+      if (prevStatus !== "done" && updated.status === "done" && proj.repo && updated.issueNumber) {
+        await closeGithubIssue(proj.repo, updated.issueNumber, "Completed in Factory.").catch(() => {});
+      }
+
+      bus.emit({ type: "tasks:updated", project: projectSlug });
+      return updated;
+    }
+
+    const existing = loadLocalTaskFile(projectSlug, proj.path, taskSlug);
     if (!existing) throw new Error(`Task not found: ${taskSlug}`);
-    const prevStatus = existing.status;
 
     const updated: TaskRecord = {
       ...existing,
@@ -205,13 +269,7 @@ export async function updateTask(
       updatedAt: new Date().toISOString(),
     };
 
-    writeTaskFile(proj.path, updated);
-
-    // If manually moved to done and linked to a GitHub issue, close it once
-    if (prevStatus !== "done" && updated.status === "done" && proj.config.backlog === "github" && proj.repo && updated.issueNumber) {
-      await closeGithubIssue(proj.repo, updated.issueNumber, "Completed in Factory.").catch(() => {});
-    }
-
+    writeLocalTaskFile(proj.path, updated);
     bus.emit({ type: "tasks:updated", project: projectSlug });
     return updated;
   });
@@ -220,6 +278,24 @@ export async function updateTask(
 export async function deleteTask(projectSlug: string, taskSlug: string): Promise<boolean> {
   const proj = getProject(projectSlug);
   if (!proj) return false;
+
+  if (proj.config.backlog === "github") {
+    return withLock(`backlog:${projectSlug}`, async () => {
+      const cache = readGithubCache(projectSlug);
+      const target = cache.find((t) => t.slug === taskSlug);
+      if (!target) return false;
+      if (proj.repo && target.issueNumber) {
+        await closeGithubIssue(proj.repo, target.issueNumber, "Closed from Factory.").catch(() => {});
+      }
+      writeGithubCache(
+        projectSlug,
+        cache.filter((t) => t.slug !== taskSlug),
+      );
+      bus.emit({ type: "tasks:updated", project: projectSlug });
+      return true;
+    });
+  }
+
   const p = taskFilePath(proj.path, taskSlug);
   if (!existsSync(p)) return false;
   rmSync(p, { force: true });
@@ -228,7 +304,9 @@ export async function deleteTask(projectSlug: string, taskSlug: string): Promise
 }
 
 /**
- * Two-way sync between `<repo>/.factory/backlog/*.md` and GitHub Issues tagged with `backlogLabel` (default `factory`).
+ * Syncs issues labeled `backlogLabel` (default `factory`) strictly from `proj.repo` (the configured
+ * GitHub repository for this project) into Factory's local cache under `~/.factory/cache/github-backlog/`.
+ * Never writes synced issues into `<repo>/.factory/backlog/`.
  */
 export async function syncGithubBacklog(projectSlug: string): Promise<SyncStatus> {
   const proj = getProject(projectSlug);
@@ -238,37 +316,16 @@ export async function syncGithubBacklog(projectSlug: string): Promise<SyncStatus
 
   return withLock(`backlog:${projectSlug}`, async () => {
     try {
-      const existingTasks = listTasks(projectSlug);
-
-      // 1. Retry creating any pending local cards on GitHub
-      for (const t of existingTasks) {
-        if (t.issuePending && !t.issueNumber) {
-          try {
-            const created = await createGithubIssue(
-              proj.repo!,
-              t.title,
-              formatTaskBody(t.body, t.doneWhen),
-              proj.config.backlogLabel,
-            );
-            t.issueNumber = created.number;
-            t.issueUrl = created.url;
-            t.issuePending = false;
-            t.issueUpdatedAt = new Date().toISOString();
-            writeTaskFile(proj.path, t);
-          } catch {
-            // Keep pending for next tick
-          }
-        }
-      }
-
-      // 2. Pull GitHub issues labeled `factory`
       const issues = await listGithubIssues(proj.repo!, proj.config.backlogLabel);
+      const existing = readGithubCache(projectSlug);
       const byIssueNumber = new Map<number, TaskRecord>();
-      for (const t of listTasks(projectSlug)) {
+      for (const t of existing) {
         if (t.issueNumber) byIssueNumber.set(t.issueNumber, t);
       }
 
+      const nextList: TaskRecord[] = [];
       let changed = false;
+
       for (const issue of issues) {
         const card = byIssueNumber.get(issue.number);
         const isClosed = issue.state === "CLOSED";
@@ -276,11 +333,10 @@ export async function syncGithubBacklog(projectSlug: string): Promise<SyncStatus
         const modeFromLabels: TaskMode = issue.labels.some((l) => l.toLowerCase() === "goal") ? "goal" : "normal";
 
         if (!card) {
-          if (isClosed) continue; // Don't import already-closed historical issues
-          const slug = `gh-${issue.number}-${slugify(issue.title).slice(0, 40)}`;
+          if (isClosed) continue;
           const now = new Date().toISOString();
-          const newTask: TaskRecord = {
-            slug,
+          nextList.push({
+            slug: `gh-${issue.number}-${slugify(issue.title).slice(0, 40)}`,
             project: projectSlug,
             title: issue.title,
             body: cleanBody,
@@ -293,34 +349,34 @@ export async function syncGithubBacklog(projectSlug: string): Promise<SyncStatus
             issueUpdatedAt: issue.updatedAt,
             createdAt: now,
             updatedAt: now,
-          };
-          writeTaskFile(proj.path, newTask);
+          });
           changed = true;
           continue;
         }
 
-        // Update existing card when issue changed on GitHub
-        if (issue.updatedAt && issue.updatedAt !== card.issueUpdatedAt) {
-          card.title = issue.title;
-          card.body = cleanBody;
-          if (doneWhen.length) card.doneWhen = doneWhen;
-          card.issueUpdatedAt = issue.updatedAt;
-          card.updatedAt = new Date().toISOString();
+        const updated: TaskRecord = { ...card };
+        if (issue.updatedAt && issue.updatedAt !== updated.issueUpdatedAt) {
+          updated.title = issue.title;
+          updated.body = cleanBody;
+          if (doneWhen.length) updated.doneWhen = doneWhen;
+          updated.issueUpdatedAt = issue.updatedAt;
+          updated.updatedAt = new Date().toISOString();
           changed = true;
         }
-
-        if (isClosed && card.status !== "done" && card.status !== "active") {
-          card.status = "done";
-          card.updatedAt = new Date().toISOString();
+        if (isClosed && updated.status !== "done" && updated.status !== "active") {
+          updated.status = "done";
+          updated.updatedAt = new Date().toISOString();
           changed = true;
-        } else if (!isClosed && card.status === "done") {
-          card.status = "backlog";
-          card.updatedAt = new Date().toISOString();
+        } else if (!isClosed && updated.status === "done") {
+          updated.status = "backlog";
+          updated.updatedAt = new Date().toISOString();
           changed = true;
         }
-
-        if (changed) writeTaskFile(proj.path, card);
+        nextList.push(updated);
       }
+
+      if (nextList.length !== existing.length) changed = true;
+      writeGithubCache(projectSlug, nextList);
 
       const status: SyncStatus = { lastSyncAt: new Date().toISOString(), syncError: null };
       syncStatuses.set(projectSlug, status);
