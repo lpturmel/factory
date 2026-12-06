@@ -89,7 +89,7 @@ export interface TaskRecord {
   updatedAt: string;
 }
 
-export type RunStage = "spec" | "build" | "checks" | "review" | "merge";
+export type RunStage = "spec" | "build" | "checks" | "review" | "ci" | "merge";
 
 export type RunStatus =
   | "queued"
@@ -125,6 +125,27 @@ export interface CheckRunResult {
   passed: boolean;
   ranAt: string;
   checks: CheckItemResult[];
+}
+
+export interface CiWorkflowRunSummary {
+  name: string;
+  conclusion: string;
+  url?: string;
+  attempt?: number;
+}
+
+export interface CiGateResult {
+  iteration: number;
+  passed: boolean;
+  skipped?: boolean;
+  mode: "script" | "github" | "skipped";
+  headSha: string;
+  summary: string;
+  excerpt: string;
+  logFile?: string;
+  durationMs: number;
+  ranAt: string;
+  runs?: CiWorkflowRunSummary[];
 }
 
 export interface ChecklistItemResult {
@@ -178,6 +199,7 @@ export interface RunIterationRecord {
   buildSummary?: string;
   checks?: CheckRunResult;
   review?: ReviewResult;
+  ci?: CiGateResult;
 }
 
 export interface RunSummary {
@@ -223,6 +245,7 @@ export interface RunDetail extends RunSummary {
   whatChanged: string[];
   latestChecks: CheckRunResult | null;
   latestReview: ReviewResult | null;
+  latestCi: CiGateResult | null;
   iterations: RunIterationRecord[];
   timeline: RunTimelineEntry[];
 }

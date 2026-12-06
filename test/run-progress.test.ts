@@ -13,10 +13,10 @@ const retry = {
   iterations: [{ iteration: 1, checks }],
 } as const;
 
-test("a failed attempt skips review and its evidence does not leak into the retry", () => {
+test("a failed attempt skips review and CI and its evidence does not leak into the retry", () => {
   const run = { ...retry, iterations: [...retry.iterations] };
-  expect(progress(run, 1).states).toEqual(["Passed", "Passed", "Failed", "Skipped", "—"]);
-  expect(progress(run, 2).states).toEqual(["Passed", "Running", "Pending", "Pending", "Pending"]);
+  expect(progress(run, 1).states).toEqual(["Passed", "Passed", "Failed", "Skipped", "Skipped", "—"]);
+  expect(progress(run, 2).states).toEqual(["Passed", "Running", "Pending", "Pending", "Pending", "Pending"]);
 });
 
 test("passing a goal review still leaves the merge gate open", () => {
@@ -28,6 +28,16 @@ test("passing a goal review still leaves the merge gate open", () => {
         iteration: 2,
         checks: { ...checks, iteration: 2, passed: true },
         review: { iteration: 2, verdict: "PASS" as const, summary: "Done", findings: [], reviewedAt: "" },
+        ci: {
+          iteration: 2,
+          passed: true,
+          mode: "github" as const,
+          headSha: "abcdef1",
+          summary: "2 workflow run(s) passed",
+          excerpt: "",
+          durationMs: 12000,
+          ranAt: "",
+        },
       },
     ],
   };
@@ -36,9 +46,37 @@ test("passing a goal review still leaves the merge gate open", () => {
     "Passed",
     "Passed",
     "Passed",
+    "Passed",
     "Approval",
   ]);
-  expect(progress({ ...run, status: "done" }, 2).states[4]).toBe("Merged");
+  expect(progress({ ...run, status: "done" }, 2).states[5]).toBe("Merged");
+});
+
+test("a failed GitHub CI gate is reflected on the CI step instead of advancing to merge", () => {
+  const run = {
+    iteration: 2,
+    stage: "build" as const,
+    status: "running" as const,
+    specText: "Plan",
+    iterations: [
+      {
+        iteration: 1,
+        checks: { ...checks, iteration: 1, passed: true },
+        review: { iteration: 1, verdict: "PASS" as const, summary: "Looks good", findings: [], reviewedAt: "" },
+        ci: {
+          iteration: 1,
+          passed: false,
+          mode: "script" as const,
+          headSha: "1234567",
+          summary: "E2E (control tier) failure",
+          excerpt: "e2e/tests/billing.rs:1056",
+          durationMs: 60000,
+          ranAt: "",
+        },
+      },
+    ],
+  };
+  expect(progress(run, 1).states).toEqual(["Passed", "Passed", "Passed", "Passed", "Failed", "—"]);
 });
 
 test("only valid reported costs and unexpired usage windows are shown", () => {

@@ -1,6 +1,6 @@
 import { Check, Circle, Clock, Activity, CircleAlert } from "lucide-react";
 import type { RunStage, RunStatus } from "../../../shared/types.ts";
-import { stages } from "../runProgress.ts";
+import { stageLabel, stages } from "../runProgress.ts";
 
 export function StageTrack({ stage, status }: { stage: RunStage; status: RunStatus }) {
   const active = stages.indexOf(stage);
@@ -38,7 +38,7 @@ export function StageTrack({ stage, status }: { stage: RunStage; status: RunStat
               }
             >
               <Icon size={15} aria-hidden />
-              {name}
+              {stageLabel(name)}
               <span className="sr-only">{passed ? " passed" : current ? label[status] : " pending"}</span>
             </span>
           );

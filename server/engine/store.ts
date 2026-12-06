@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   CheckRunResult,
+  CiGateResult,
   DiffSummary,
   DispatchMergeOverride,
   MergePolicy,
@@ -47,6 +48,7 @@ export interface StoredRunData {
   worktree: string | null;
   prUrl: string | null;
   prNumber: number | null;
+  ciPushedSha?: string | null;
   issueNumber: number | null;
   activePid: number | null;
   sessions: Partial<Record<RunStage, string>>;
@@ -161,6 +163,7 @@ export function loadStoredRun(projectSlug: string, runId: string): { data: Store
     worktree: d.worktree ?? null,
     prUrl: d.prUrl ?? null,
     prNumber: typeof d.prNumber === "number" ? d.prNumber : null,
+    ciPushedSha: typeof d.ciPushedSha === "string" ? d.ciPushedSha : null,
     issueNumber: typeof d.issueNumber === "number" ? d.issueNumber : null,
     activePid: typeof d.activePid === "number" ? d.activePid : null,
     sessions: d.sessions ?? {},
@@ -254,9 +257,11 @@ function loadIterations(projectSlug: string, runId: string, maxIter: number): Ru
   for (let i = 1; i <= Math.max(1, maxIter); i++) {
     const checksPath = join(dir, `checks-${i}.json`);
     const reviewPath = join(dir, `review-${i}.json`);
+    const ciPath = join(dir, `ci-${i}.json`);
     const buildPath = join(dir, `build-${i}.md`);
     let checks: CheckRunResult | undefined;
     let review: ReviewResult | undefined;
+    let ci: CiGateResult | undefined;
     let buildSummary: string | undefined;
     if (existsSync(checksPath)) {
       try {
@@ -272,11 +277,18 @@ function loadIterations(projectSlug: string, runId: string, maxIter: number): Ru
         // ignore
       }
     }
+    if (existsSync(ciPath)) {
+      try {
+        ci = JSON.parse(readFileSync(ciPath, "utf8")) as CiGateResult;
+      } catch {
+        // ignore
+      }
+    }
     if (existsSync(buildPath)) {
       buildSummary = readFileSync(buildPath, "utf8").trim();
     }
-    if (checks || review || buildSummary) {
-      items.push({ iteration: i, buildSummary, checks, review });
+    if (checks || review || ci || buildSummary) {
+      items.push({ iteration: i, buildSummary, checks, review, ci });
     }
   }
   return items;
@@ -293,6 +305,7 @@ export function loadRunDetail(runId: string): RunDetail | null {
   const iterations = loadIterations(loc.projectSlug, loc.runId, loaded.data.iteration);
   const latestChecks = [...iterations].reverse().find((x) => x.checks)?.checks ?? null;
   const latestReview = [...iterations].reverse().find((x) => x.review)?.review ?? null;
+  const latestCi = [...iterations].reverse().find((x) => x.ci)?.ci ?? null;
 
   return {
     ...toRunSummary(loaded.data),
@@ -303,6 +316,7 @@ export function loadRunDetail(runId: string): RunDetail | null {
     whatChanged: loaded.data.whatChanged,
     latestChecks,
     latestReview,
+    latestCi,
     iterations,
     timeline: loaded.timeline,
   };

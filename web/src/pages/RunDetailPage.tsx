@@ -16,10 +16,11 @@ import {
 } from "lucide-react";
 import type { RunDetail, RunEventRecord } from "../../../shared/types.ts";
 import { api, formatElapsed } from "../api/client.ts";
-import { progress, stages } from "../runProgress.ts";
+import { progress, stageLabel, stages } from "../runProgress.ts";
 import { ProjectMark } from "../components/Sidebar.tsx";
 
 import { ChecksCard } from "../components/ChecksCard.tsx";
+import { CiCard } from "../components/CiCard.tsx";
 import { VisualGallery } from "../components/VisualGallery.tsx";
 import { DiffViewer } from "../components/DiffViewer.tsx";
 import type { Route } from "../components/Sidebar.tsx";
@@ -140,7 +141,7 @@ export function RunDetailPage({
     : {
         "ready-for-review": "Waiting for merge approval",
         "needs-input": "Spec needs your input",
-        running: run.stage[0].toUpperCase() + run.stage.slice(1) + " in progress",
+        running: stageLabel(run.stage) + " in progress",
         queued: "Queued",
         blocked: "Run blocked",
         interrupted: "Run interrupted",
@@ -177,7 +178,7 @@ export function RunDetailPage({
     const { states, record } = progress(run, n);
     const result = states.includes("Failed")
       ? "Failed"
-      : record?.review?.verdict === "PASS"
+      : record?.review?.verdict === "PASS" && record?.ci?.passed !== false
         ? "Passed"
         : n === run.iteration
           ? states[stages.indexOf(run.stage)]
@@ -186,10 +187,12 @@ export function RunDetailPage({
       n,
       result,
       summary:
-        record?.review?.summary ??
-        (record?.checks?.passed === false
-          ? "Named checks failed"
-          : (record?.buildSummary ?? (n === run.iteration ? run.currentActivity : ""))),
+        record?.ci?.passed === false
+          ? "GitHub CI failed: " + record.ci.summary
+          : (record?.review?.summary ??
+            (record?.checks?.passed === false
+              ? "Named checks failed"
+              : (record?.buildSummary ?? (n === run.iteration ? run.currentActivity : "")))),
     };
   });
   return (
@@ -246,7 +249,7 @@ export function RunDetailPage({
         <strong>{title}</strong>
         <small>
           {current
-            ? "Step " + (focus + 1) + " of 5 · " + formatElapsed(run.startedAt, run.finishedAt)
+            ? "Step " + (focus + 1) + " of " + stages.length + " · " + formatElapsed(run.startedAt, run.finishedAt)
             : "Latest iteration " + run.iteration}
         </small>
       </div>
@@ -256,15 +259,17 @@ export function RunDetailPage({
             key={j}
             aria-current={focus === j ? "step" : undefined}
             onClick={() => {
-              setTab((["Spec", "Changes", "Evidence", "Evidence", "Transcript"] as const)[j]);
+              setTab((["Spec", "Changes", "Evidence", "Evidence", "Evidence", "Transcript"] as const)[j]);
               requestAnimationFrame(() =>
-                document.getElementById(j === 2 ? "checks" : "inspection")?.scrollIntoView({ block: "nearest" }),
+                document
+                  .getElementById(j === 2 ? "checks" : j === 4 ? "ci" : "inspection")
+                  ?.scrollIntoView({ block: "nearest" }),
               );
             }}
           >
-            <span className="capitalize">
+            <span>
               <b>0{j + 1}</b>
-              {stages[j]}
+              {stageLabel(stages[j])}
             </span>
             <Status label={state} />
           </button>
@@ -485,6 +490,16 @@ export function RunDetailPage({
                   <div className="line">
                     <h2>Named checks</h2>
                     <small>{record?.checks ? "No checks configured" : states[2]}</small>
+                  </div>
+                )}
+              </div>
+              <div id="ci" className="mt-5">
+                {record?.ci ? (
+                  <CiCard key={iteration} runId={run.id} ci={record.ci} />
+                ) : (
+                  <div className="line">
+                    <h2>GitHub CI</h2>
+                    <small>{states[4]}</small>
                   </div>
                 )}
               </div>
