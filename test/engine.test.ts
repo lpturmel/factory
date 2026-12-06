@@ -341,4 +341,19 @@ describe("FactoryEngine end-to-end state machine", () => {
     expect(recovered.status).toBe("interrupted");
     expect(recovered.blockerReason).toContain("build");
   });
+
+  test("ignores legacy v3 run.md files instead of marking them interrupted", async () => {
+    const legacyDir = join(process.env.FACTORY_HOME!, "runs", "legacy-proj", "legacy-run-1");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(
+      join(legacyDir, "run.md"),
+      "---\nid: legacy-run-1\nproject: legacy-proj\ntask: old-task\nstate: done\n---\n\n- done\n",
+      "utf8",
+    );
+
+    const count = await reconcileInterruptedRuns();
+    expect(count).toBe(0);
+    expect(loadRunDetail("legacy-run-1")).toBeNull();
+  });
 });

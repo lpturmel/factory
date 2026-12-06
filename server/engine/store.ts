@@ -23,6 +23,7 @@ import { projectRunsDir, runDir, runEventsPath, runMdPath, runsRootDir } from ".
 import { bus } from "../core/bus.ts";
 
 export interface StoredRunData {
+  schemaVersion?: number;
   id: string;
   project: string;
   projectName: string;
@@ -118,7 +119,22 @@ export function loadStoredRun(projectSlug: string, runId: string): { data: Store
   const parsed = readMd<Record<string, any>>(runMdPath(projectSlug, runId));
   if (!parsed) return null;
   const d = parsed.data;
+  const VALID_STATUSES: RunStatus[] = [
+    "queued",
+    "running",
+    "needs-input",
+    "ready-for-review",
+    "blocked",
+    "interrupted",
+    "done",
+    "cancelled",
+  ];
+  // Ignore legacy v3 run.md files (which used `state:` instead of `status:` and lacked `taskSlug`)
+  if (d.schemaVersion !== 4 && (!VALID_STATUSES.includes(d.status) || !d.taskSlug)) {
+    return null;
+  }
   const data: StoredRunData = {
+    schemaVersion: 4,
     id: String(d.id ?? runId),
     project: String(d.project ?? projectSlug),
     projectName: String(d.projectName ?? projectSlug),
@@ -126,7 +142,7 @@ export function loadStoredRun(projectSlug: string, runId: string): { data: Store
     taskTitle: String(d.taskTitle ?? ""),
     mode: (d.mode === "goal" ? "goal" : "normal") as TaskMode,
     stage: (d.stage ?? "spec") as RunStage,
-    status: (d.status ?? "queued") as RunStatus,
+    status: d.status as RunStatus,
     iteration: Number(d.iteration ?? 1),
     maxIterations: Number(d.maxIterations ?? 3),
     mergePolicy: d.mergePolicy ?? null,
@@ -167,6 +183,7 @@ export async function saveStoredRun(
   emitEvent = true,
 ): Promise<void> {
   await withLock(`run:${data.project}:${data.id}`, () => {
+    data.schemaVersion = 4;
     data.updatedAt = new Date().toISOString();
     writeMdAtomic(runMdPath(data.project, data.id), data as unknown as Record<string, unknown>, formatTimeline(timeline));
   });
