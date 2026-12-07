@@ -98,7 +98,9 @@ export async function runNamedChecks(opts: RunChecksOptions): Promise<CheckRunRe
 }
 
 export function classifyFailure(exit: number, output: string): CheckItemResult["failure"] {
-  if (exit === 124 || /\[timed out after \d+ms\]/i.test(output)) return "timeout";
+  // A worker RPC timeout invalidates the suite even if Vitest also reports a slow test.
+  // A test's own timeout without a worker failure remains a code failure.
+  if (exit === 124 || /\[timed out after \d+ms\]|\[vitest-worker\]: Timeout calling "onTaskUpdate"/i.test(output)) return "timeout";
   if (exit === 126 || exit === 127 ||
       /FAILED: ensure_database_url|cannot connect to the docker daemon|docker: error response from daemon|could not create shared memory segment|no space left on device|command not found|\.factory\/scripts\/.*: No such file or directory|could not resolve host|authentication failed|bad credentials/i.test(output)) {
     return "infrastructure";

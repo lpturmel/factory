@@ -604,7 +604,7 @@ export class FactoryEngine {
           checkRun = await this.executeChecks(options);
           if (signal.aborted) return;
           const failures = checkRun.checks.filter(c => !c.passed);
-          if (failures.length && failures.every(c => c.exitCode === 124)) {
+          if (failures.length && failures.every(c => c.failure === "timeout" || c.exitCode === 124)) {
             log("checks", "info", "Check timed out. Retrying once with double the time budget.");
             const unchanged = key && key === await checkKey(options);
             const checks = unchanged ? options.checks.filter((_, i) => !checkRun.checks[i]?.passed) : options.checks;
@@ -629,7 +629,7 @@ export class FactoryEngine {
               d.checksPassed = passedCount;
               d.checksTotal = checkRun.checks.length;
             });
-            throw new StageBlock(blocked.name + (blocked.exitCode === 124 ? " timed out twice" : " environment failure") +
+            throw new StageBlock(blocked.name + (blocked.failure === "timeout" || blocked.exitCode === 124 ? " timed out twice" : " environment failure") +
               ". Resume to retry checks. " + blocked.excerpt.slice(-500));
           }
           await rememberFailure(["checks", ...failedNames]);
