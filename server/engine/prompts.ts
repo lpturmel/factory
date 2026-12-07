@@ -102,7 +102,7 @@ export function buildBuilderPrompt(params: {
     `## Rules`,
     "- Never push, never merge PRs, never switch branches, never modify `.factory/` config.",
     "- Never weaken, skip, or delete tests to make checks pass.",
-    "- Run focused tests for your edits. Factory alone runs full named checks, pushes and waits for CI. Do not repeat those suites. Report unavailable dependencies with a standalone Blocked: <reason> line.",
+    "- Run focused tests for your edits. Verify the test selector is nonempty before invoking the runner. Never launch simultaneous copies of a suite or weaken unrelated timeouts. Factory alone runs full named checks, pushes and waits for CI. Do not repeat those suites. Report unavailable dependencies with a standalone Blocked: <reason> line.",
     ...(project.config.visual
       ? [
           `- This is a **visual/UI app**. If you changed visible UI, start the local dev server${project.config.devUrl ? ` (${project.config.devUrl})` : ""}, test with Playwright/browser tools, and capture screenshots with \`factory screenshot <local-url> --name <label>\` (saves to \`${screenshotDir}\`). Stop any background dev server before exiting.`,

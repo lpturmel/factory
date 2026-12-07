@@ -760,6 +760,27 @@ describe("FactoryEngine end-to-end state machine", () => {
     expect(loadRunDetail(id)).toMatchObject({ status: "ready-for-review", iteration: 1 });
   });
 
+  test("PR recovery retries a Vitest worker RPC timeout without asking Builder to edit a slow test", async () => {
+    const { project, task, path } = await fixture([
+      'echo ran >> "$FACTORY_PROJECT_ROOT/count"',
+      'if test "$(wc -l < "$FACTORY_PROJECT_ROOT/count")" -eq 1; then',
+      '  echo "Error: Test timed out in 5000ms."',
+      '  echo \'Error: [vitest-worker]: Timeout calling "onTaskUpdate"\' >&2',
+      '  exit 1',
+      'fi',
+    ].join("\n"));
+    const engine = makeEngine(spec => {
+      if (spec.readOnly) return ready;
+      if (!spec.prompt.startsWith("You are the **Builder")) return pass;
+      writeFileSync(join(spec.cwd, "value.txt"), "updated");
+      return complete;
+    });
+    const { id } = await engine.dispatch(project.slug, { taskSlug: task.slug });
+    await engine.waitForRun(id);
+    expect(loadRunDetail(id)).toMatchObject({ status: "ready-for-review", iteration: 1 });
+    expect(readFileSync(join(path, "count"), "utf8")).toBe("ran\nran\n");
+  });
+
   test("review findings survive intervening check failures and only the builder resumes", async () => {
     const { path, project, task } = await fixture("! grep -q broken value.txt");
     writeFileSync(join(path, ".factory/verify.md"), "- [ ] Project staging proof\n");
