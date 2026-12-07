@@ -78,11 +78,11 @@ describe("FactoryEngine end-to-end state machine", () => {
 
     const calls: string[] = [];
     const engine = makeEngine((spec) => {
-      if (spec.prompt.includes("Spec Writer")) {
+      if (spec.prompt.startsWith("You are the **Spec Writer**")) {
         calls.push("spec");
         return "Verdict: READY\nMerge: auto-merge\nScope-Reason: Tiny 1-line edit.\n\n## Plan\n- Update value.txt";
       }
-      if (spec.prompt.includes("Builder")) {
+      if (spec.prompt.startsWith("You are the **Builder**")) {
         calls.push("build");
         writeFileSync(join(spec.cwd, "value.txt"), "updated\n", "utf8");
         return "Verdict: COMPLETE\n## What changed\n- Updated value.txt";
@@ -116,11 +116,11 @@ describe("FactoryEngine end-to-end state machine", () => {
     const calls: string[] = [];
     let buildAttempt = 0;
     const engine = makeEngine((spec) => {
-      if (spec.prompt.includes("Spec Writer")) {
+      if (spec.prompt.startsWith("You are the **Spec Writer**")) {
         calls.push("spec");
         return "Verdict: READY\nMerge: auto-merge\nScope-Reason: Small fix.";
       }
-      if (spec.prompt.includes("Builder")) {
+      if (spec.prompt.startsWith("You are the **Builder**")) {
         buildAttempt++;
         calls.push(`build-${buildAttempt}`);
         writeFileSync(join(spec.cwd, "value.txt"), buildAttempt === 1 ? "broken\n" : "fixed\n", "utf8");
@@ -273,10 +273,10 @@ describe("FactoryEngine end-to-end state machine", () => {
     const task = await createTask(proj.slug, { title: "Small refactor" });
 
     const engine = makeEngine((spec) => {
-      if (spec.prompt.includes("Spec Writer")) {
+      if (spec.prompt.startsWith("You are the **Spec Writer**")) {
         return "Verdict: READY\nMerge: auto-merge\nScope-Reason: Thought to be tiny.";
       }
-      if (spec.prompt.includes("Builder")) {
+      if (spec.prompt.startsWith("You are the **Builder**")) {
         writeFileSync(join(spec.cwd, "value.txt"), "big-diff\n", "utf8");
         return "Verdict: COMPLETE\n## What changed\n- Refactored core engine";
       }
@@ -304,14 +304,14 @@ describe("FactoryEngine end-to-end state machine", () => {
 
     let specCalls = 0;
     const engine = makeEngine((spec) => {
-      if (spec.prompt.includes("Spec Writer")) {
+      if (spec.prompt.startsWith("You are the **Spec Writer**")) {
         specCalls++;
         if (specCalls === 1) {
           return "Verdict: NEEDS-INFO\nMerge: human-review\nScope-Reason: New feature.\n\n## Questions\n1. Which format?\n- JSON\n- CSV";
         }
         return "Verdict: READY\nMerge: auto-merge\nScope-Reason: Simple JSON exporter.";
       }
-      if (spec.prompt.includes("Builder")) {
+      if (spec.prompt.startsWith("You are the **Builder**")) {
         writeFileSync(join(spec.cwd, "value.txt"), "json\n", "utf8");
         return "Verdict: COMPLETE\n## What changed\n- Added JSON export";
       }
@@ -340,7 +340,7 @@ describe("FactoryEngine end-to-end state machine", () => {
     const task = await createTask(proj.slug, { title: "Crash test" });
 
     const engine = makeEngine((spec) => {
-      if (spec.prompt.includes("Spec Writer")) {
+      if (spec.prompt.startsWith("You are the **Spec Writer**")) {
         return "Verdict: NEEDS-INFO\nMerge: human-review\nScope-Reason: Wait.\n\n## Questions\n1. Wait?\n- Yes";
       }
       return "";
@@ -757,6 +757,31 @@ describe("FactoryEngine end-to-end state machine", () => {
     await engine.resumeRun(id);
     await engine.waitForRun(id);
     expect(builds).toBe(1);
+    expect(loadRunDetail(id)).toMatchObject({ status: "ready-for-review", iteration: 1 });
+  });
+
+  test("resumed review can find browser evidence even without the project-wide visual flag", async () => {
+    const { project, task } = await fixture();
+    let reviews = 0;
+    const engine = makeEngine(spec => {
+      if (spec.readOnly) return ready;
+      if (spec.prompt.startsWith("You are the **Builder")) {
+        writeFileSync(join(spec.cwd, "value.txt"), "updated");
+        return complete;
+      }
+      if (++reviews === 1) return "Blocked: Firefox could not launch";
+      const evidence = join(spec.env!.FACTORY_SCREENSHOT_DIR!, "firefox.txt");
+      if (!spec.prompt.includes(spec.env!.FACTORY_SCREENSHOT_DIR!) || readFileSync(evidence, "utf8") !== "thin") {
+        return "Blocked: missing evidence";
+      }
+      return pass;
+    });
+    const { id } = await engine.dispatch(project.slug, { taskSlug: task.slug });
+    await engine.waitForRun(id);
+    expect(loadRunDetail(id)).toMatchObject({ status: "blocked", stage: "review" });
+    writeFileSync(join(process.env.FACTORY_HOME!, "runs", project.slug, id, ".shots-staging/iter-1/firefox.txt"), "thin");
+    await engine.resumeRun(id);
+    await engine.waitForRun(id);
     expect(loadRunDetail(id)).toMatchObject({ status: "ready-for-review", iteration: 1 });
   });
 
