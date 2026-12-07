@@ -1,7 +1,7 @@
 import type { ChecklistItemResult, MergePolicy, SpecQuestion } from "../../shared/types.ts";
 
 export interface ParsedSpecOutput {
-  verdict: "READY" | "NEEDS-INFO";
+  verdict: "READY" | "NEEDS-INFO" | "INVALID";
   mergePolicy: MergePolicy;
   scopeReason: string;
   definitionOfDone: string[];
@@ -10,9 +10,8 @@ export interface ParsedSpecOutput {
 }
 
 export function parseSpecOutput(text: string): ParsedSpecOutput {
-  const verdictMatch = /^\s*Verdict\s*:\s*(READY|NEEDS-INFO)\b/im.exec(text);
-  const verdict: "READY" | "NEEDS-INFO" =
-    verdictMatch && verdictMatch[1].toUpperCase() === "NEEDS-INFO" ? "NEEDS-INFO" : "READY";
+  const headers = [...text.matchAll(/^Verdict:[ \t]*(READY|NEEDS-INFO)[ \t]*$/gim)];
+  const verdict = headers.length === 1 && text.match(/^Verdict:/gim)?.length === 1 ? headers[0][1].toUpperCase() : "INVALID";
 
   const mergeMatch = /^\s*Merge\s*:\s*(auto-merge|human-review)\b/im.exec(text);
   // Conservative default: if spec didn't explicitly flag auto-merge, ask human for review.
@@ -30,7 +29,8 @@ export function parseSpecOutput(text: string): ParsedSpecOutput {
   const questions = parseQuestionsSection(text);
 
   return {
-    verdict: questions.length > 0 && verdict === "NEEDS-INFO" ? "NEEDS-INFO" : verdict,
+    verdict: verdict === "NEEDS-INFO" && questions.length ? "NEEDS-INFO"
+      : verdict === "READY" && !questions.length ? "READY" : "INVALID",
     mergePolicy,
     scopeReason,
     definitionOfDone,
@@ -107,6 +107,7 @@ export function parseBuildWhatChanged(text: string): string[] {
 }
 
 export interface ParsedReviewOutput {
+  valid: boolean;
   verdict: "PASS" | "FAIL";
   summary: string;
   findings: ChecklistItemResult[];
@@ -115,7 +116,8 @@ export interface ParsedReviewOutput {
 }
 
 export function parseReviewOutput(text: string, requiredItems: string[] = []): ParsedReviewOutput {
-  const verdictMatch = /^\s*Verdict\s*:\s*(PASS|FAIL)\b/im.exec(text);
+  const headers = [...text.matchAll(/^Verdict:[ \t]*(PASS|FAIL)[ \t]*$/gim)];
+  const verdictMatch = headers.length === 1 && text.match(/^Verdict:/gim)?.length === 1 ? headers[0] : undefined;
   const summaryMatch = /^\s*Summary\s*:\s*(.+)$/im.exec(text);
   const downgradeMatch = /^\s*Scope-Downgrade\s*:\s*(.+)$/im.exec(text);
 
@@ -138,20 +140,25 @@ export function parseReviewOutput(text: string, requiredItems: string[] = []): P
     }
   }
 
-  // In Goal Loop mode, every required checklist item must be accounted for and passed.
-  let allRequiredPassed = true;
-  if (requiredItems.length > 0) {
-    if (findings.length === 0) {
-      allRequiredPassed = false;
-    } else {
-      allRequiredPassed = findings.every((f) => f.passed) && findings.length >= requiredItems.length;
+  // Bind findings to the frozen list, never to the number of checkboxes.
+  const covered = new Set<number>();
+  let invalidCoverage = false;
+  for (const f of findings) {
+    const id = /^G([1-9]\d*)$/.exec(f.item);
+    const index = id ? Number(id[1]) - 1 : requiredItems.indexOf(f.item);
+    if (index < 0 || index >= requiredItems.length) {
+      if (requiredItems.length && id) invalidCoverage = true;
+      continue;
     }
+    if (covered.has(index)) invalidCoverage = true;
+    covered.add(index);
+    f.item = requiredItems[index];
   }
-
-  let verdict: "PASS" | "FAIL" = verdictMatch && verdictMatch[1].toUpperCase() === "PASS" ? "PASS" : "FAIL";
-  if (findings.some((f) => !f.passed) || !allRequiredPassed) {
-    verdict = "FAIL";
-  }
+  const allRequiredPassed = !invalidCoverage && covered.size === requiredItems.length;
+  const hasFailure = findings.some(f => !f.passed);
+  const valid = !!verdictMatch && findings.length > 0 && allRequiredPassed &&
+    findings.every(f => !!f.finding) && (verdictMatch[1].toUpperCase() === "FAIL") === hasFailure;
+  const verdict = valid && !hasFailure ? "PASS" : "FAIL";
 
   const downgradeVal = downgradeMatch?.[1]?.trim();
   const downgradedToHumanReview = Boolean(
@@ -167,7 +174,7 @@ export function parseReviewOutput(text: string, requiredItems: string[] = []): P
   } else if (!verdictMatch && findings.length === 0) {
     fallbackSummary = "Reviewer output could not be parsed (missing Verdict and checklist findings).";
   } else if (!allRequiredPassed && requiredItems.length > 0) {
-    fallbackSummary = `Incomplete review (${findings.length}/${requiredItems.length} required Definition of Done items verified).`;
+    fallbackSummary = `Incomplete review (${covered.size}/${requiredItems.length} required Definition of Done items verified).`;
   } else {
     fallbackSummary = "Reviewer returned FAIL without specific unchecked items.";
   }
@@ -175,6 +182,7 @@ export function parseReviewOutput(text: string, requiredItems: string[] = []): P
   const summary = summaryMatch?.[1]?.trim() || fallbackSummary;
 
   return {
+    valid,
     verdict,
     summary,
     findings,

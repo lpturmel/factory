@@ -43,6 +43,7 @@ export async function startServer(opts?: {
   }
   if (!opts?.skipPoller) {
     startBacklogPoller();
+    engine.restoreQuotaWaits();
     startScheduler(engine);
   }
 

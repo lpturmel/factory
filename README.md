@@ -43,3 +43,18 @@ bun run build
 ```
 
 Factory v3 is archived on branch `archive/v3` (tag `v3-final`).
+
+## Iteration and recovery
+
+Builders keep their session across attempts and run focused tests. Factory runs the named checks and owns the push and CI gate. A follow-up review starts independently with the previous reviewed commit and findings. It checks the new diff and revisits evidence affected by the changes. Goal runs freeze the spec checklist, task criteria and project `.factory/verify.md` together. A review must account for each goal item once.
+
+Factory asks once for a corrected response when a stage returns incomplete output. A missing prerequisite, failed push or exhausted timeout pauses the affected stage. Repair the environment and use Resume without guidance to retry that stage. A quota error with a known reset time resumes automatically, including after a server restart. An unknown reset time requires manual resume. Repeating the same failure on the same tree pauses the loop for diagnosis.
+
+Named checks default to a one-hour wall limit and a 15-minute silence limit per command. Override either in the YAML front matter of `.factory/project.md` using positive seconds.
+
+```yaml
+check_timeout_seconds: 3600
+check_idle_seconds: 900
+```
+
+Factory retries timeouts once with both budgets doubled. It reuses successful checks only within a running loop on a clean, unchanged tree and base with matching check commands, project scripts and supplied environment. Restarting clears this in-memory cache. GitHub CI remains an independent gate.

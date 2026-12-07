@@ -18,6 +18,9 @@ export interface RunChecksOptions {
   env?: Record<string, string>;
   secretValues?: string[];
   timeoutMs?: number;
+  idleMs?: number;
+  signal?: AbortSignal;
+  retry?: boolean;
   onCheckDone?: (item: CheckItemResult) => void;
 }
 
@@ -29,7 +32,7 @@ export interface RunChecksOptions {
 export async function runNamedChecks(opts: RunChecksOptions): Promise<CheckRunResult> {
   const dir = runDir(opts.projectSlug, opts.runId);
   const results: CheckItemResult[] = [];
-  const timeoutMs = opts.timeoutMs ?? 15 * 60 * 1000;
+  const timeoutMs = opts.timeoutMs ?? 60 * 60 * 1000;
   const env = {
     ...opts.env,
     FACTORY_PROJECT_ROOT: opts.projectRoot,
@@ -42,13 +45,17 @@ export async function runNamedChecks(opts: RunChecksOptions): Promise<CheckRunRe
   };
 
   for (const check of opts.checks) {
+    opts.signal?.throwIfAborted();
     const res = await localHost.exec(["bash", "-e", "-o", "pipefail", "-c", check.command], {
       cwd: opts.worktree,
       env,
       timeoutMs,
+      idleMs: opts.idleMs,
+      processGroup: true,
+      signal: opts.signal,
     });
     const passed = res.exitCode === 0;
-    const logRel = `logs/iter-${opts.iteration}-${slugify(check.name)}.log`;
+    const logRel = `logs/iter-${opts.iteration}-${slugify(check.name)}${opts.retry ? "-retry" : ""}.log`;
     const secretVals = opts.secretValues ?? [];
     const fullLog = redactSecrets(
       [
@@ -66,6 +73,7 @@ export async function runNamedChecks(opts: RunChecksOptions): Promise<CheckRunRe
     writeFileAtomic(join(dir, logRel), fullLog);
 
     const item: CheckItemResult = {
+      failure: passed ? undefined : classifyFailure(res.exitCode, res.stdout + "\n" + res.stderr),
       name: check.name,
       command: check.command,
       passed,
@@ -87,4 +95,13 @@ export async function runNamedChecks(opts: RunChecksOptions): Promise<CheckRunRe
 
   writeFileAtomic(join(dir, `checks-${opts.iteration}.json`), JSON.stringify(checkRun, null, 2));
   return checkRun;
+}
+
+export function classifyFailure(exit: number, output: string): CheckItemResult["failure"] {
+  if (exit === 124 || /\[timed out after \d+ms\]/i.test(output)) return "timeout";
+  if (exit === 126 || exit === 127 ||
+      /FAILED: ensure_database_url|cannot connect to the docker daemon|docker: error response from daemon|could not create shared memory segment|no space left on device|command not found|\.factory\/scripts\/.*: No such file or directory|could not resolve host|authentication failed|bad credentials/i.test(output)) {
+    return "infrastructure";
+  }
+  return "code";
 }

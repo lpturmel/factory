@@ -24,6 +24,10 @@ import { projectRunsDir, runDir, runEventsPath, runMdPath, runsRootDir } from ".
 import { bus } from "../core/bus.ts";
 
 export interface StoredRunData {
+  retryAt?: number;
+  retryStage?: boolean;
+  specAnswers?: string;
+  lastFailure?: string;
   costUsd?: number;
   schemaVersion?: number;
   id: string;
@@ -140,6 +144,10 @@ export function loadStoredRun(projectSlug: string, runId: string): { data: Store
   }
   const data: StoredRunData = {
     schemaVersion: 4,
+    retryAt: d.retryAt,
+    retryStage: d.retryStage,
+    specAnswers: d.specAnswers,
+    lastFailure: d.lastFailure,
     id: String(d.id ?? runId),
     costUsd: typeof d.costUsd === "number" ? d.costUsd : undefined,
     project: String(d.project ?? projectSlug),

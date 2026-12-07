@@ -1,9 +1,12 @@
+import { reportUsage } from "../server/harness/usage.ts";
+import { checkKey } from "../server/engine/recovery.ts";
+import { mkdirSync } from "node:fs";
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { localHost } from "../server/core/host.ts";
-import { onboardProject, getProject } from "../server/projects/store.ts";
+import { onboardProject, getProject, updateProjectSettings } from "../server/projects/store.ts";
 import { createTask, getTask, updateTask } from "../server/projects/backlog.ts";
 import { FactoryEngine } from "../server/engine/engine.ts";
 import { loadRunDetail, reconcileInterruptedRuns, updateRun } from "../server/engine/store.ts";
@@ -81,7 +84,7 @@ describe("FactoryEngine end-to-end state machine", () => {
       if (spec.prompt.includes("Builder")) {
         calls.push("build");
         writeFileSync(join(spec.cwd, "value.txt"), "updated\n", "utf8");
-        return "## What changed\n- Updated value.txt";
+        return "Verdict: COMPLETE\n## What changed\n- Updated value.txt";
       }
       calls.push("review");
       return "Verdict: PASS\nSummary: Clean 1-line change.\nScope-Downgrade: none\n\n- [x] Spec adherence — exact match";
@@ -120,7 +123,7 @@ describe("FactoryEngine end-to-end state machine", () => {
         buildAttempt++;
         calls.push(`build-${buildAttempt}`);
         writeFileSync(join(spec.cwd, "value.txt"), buildAttempt === 1 ? "broken\n" : "fixed\n", "utf8");
-        return "## What changed\n- Attempt " + buildAttempt;
+        return "Verdict: COMPLETE\n## What changed\n- Attempt " + buildAttempt;
       }
       calls.push("review");
       return "Verdict: PASS\nSummary: Fixed cleanly.\nScope-Downgrade: none\n\n- [x] Tests — green";
@@ -154,7 +157,7 @@ describe("FactoryEngine end-to-end state machine", () => {
         writeFileSync(join(spec.cwd, "value.txt"), "new-header\n", "utf8");
         const shotDir = spec.env?.FACTORY_SCREENSHOT_DIR;
         if (shotDir) writeFileSync(join(shotDir, "header-1280.png"), TINY_PNG);
-        return "## What changed\n- Built new header component";
+        return "Verdict: COMPLETE\n## What changed\n- Built new header component";
       }
       return "Verdict: PASS\nSummary: Header looks crisp.\nScope-Downgrade: none\n\n- [x] Visual check — verified at 1280px";
     });
@@ -224,7 +227,7 @@ describe("FactoryEngine end-to-end state machine", () => {
       }
       if (spec.prompt.startsWith("You are the **Builder**")) {
         writeFileSync(join(spec.cwd, "value.txt"), `iter-${reviewCalls + 1}\n`, "utf8");
-        return "## What changed\n- Progress toward goal";
+        return "Verdict: COMPLETE\n## What changed\n- Progress toward goal";
       }
       reviewCalls++;
       if (reviewCalls === 1) {
@@ -274,7 +277,7 @@ describe("FactoryEngine end-to-end state machine", () => {
       }
       if (spec.prompt.includes("Builder")) {
         writeFileSync(join(spec.cwd, "value.txt"), "big-diff\n", "utf8");
-        return "## What changed\n- Refactored core engine";
+        return "Verdict: COMPLETE\n## What changed\n- Refactored core engine";
       }
       return [
         "Verdict: PASS",
@@ -309,7 +312,7 @@ describe("FactoryEngine end-to-end state machine", () => {
       }
       if (spec.prompt.includes("Builder")) {
         writeFileSync(join(spec.cwd, "value.txt"), "json\n", "utf8");
-        return "## What changed\n- Added JSON export";
+        return "Verdict: COMPLETE\n## What changed\n- Added JSON export";
       }
       return "Verdict: PASS\nSummary: Clean.\nScope-Downgrade: none\n- [x] Spec — matches";
     });
@@ -403,7 +406,7 @@ describe("FactoryEngine end-to-end state machine", () => {
         if (spec.prompt.startsWith("You are the **Builder**")) {
           calls.push("build");
           writeFileSync(join(spec.cwd, "value.txt"), "built\n", "utf8");
-          return { exitCode: 0, finalText: "## What changed\n- Built feature", allText: "", pid: 999999 };
+          return { exitCode: 0, finalText: "Verdict: COMPLETE\n## What changed\n- Built feature", allText: "", pid: 999999 };
         }
         reviewAttempt++;
         calls.push(`review-${reviewAttempt}`);
@@ -482,7 +485,7 @@ describe("FactoryEngine end-to-end state machine", () => {
         if (spec.prompt.startsWith("You are the **Builder**")) {
           calls.push("build");
           writeFileSync(join(spec.cwd, "value.txt"), "ok\n", "utf8");
-          return { exitCode: 0, finalText: "## What changed\n- Done", allText: "", pid: 999999 };
+          return { exitCode: 0, finalText: "Verdict: COMPLETE\n## What changed\n- Done", allText: "", pid: 999999 };
         }
         calls.push("review");
         return {
@@ -550,7 +553,7 @@ describe("FactoryEngine end-to-end state machine", () => {
             sawCiFailureInPrompt = true;
           }
           writeFileSync(join(spec.cwd, "value.txt"), `iter-${buildIter}\n`, "utf8");
-          return { exitCode: 0, finalText: `## What changed\n- Build ${buildIter}`, allText: "", pid: 999999 };
+          return { exitCode: 0, finalText: `Verdict: COMPLETE\n## What changed\n- Build ${buildIter}`, allText: "", pid: 999999 };
         }
         calls.push(`review-${buildIter}`);
         return {
@@ -647,7 +650,7 @@ describe("FactoryEngine end-to-end state machine", () => {
         }
         if (spec.prompt.startsWith("You are the **Builder**")) {
           writeFileSync(join(spec.cwd, "value.txt"), `v-${Date.now()}\n`, "utf8");
-          return { exitCode: 0, finalText: "## What changed\n- Edit", allText: "", pid: 999999 };
+          return { exitCode: 0, finalText: "Verdict: COMPLETE\n## What changed\n- Edit", allText: "", pid: 999999 };
         }
         return { exitCode: 0, finalText: "Verdict: PASS\nSummary: Ok.\nScope-Downgrade: none\n- [x] Spec — ok", allText: "", pid: 999999 };
       },
@@ -688,4 +691,181 @@ describe("FactoryEngine end-to-end state machine", () => {
     expect(detail.blockerReason).toContain("GitHub CI failed at max iterations");
     expect(pushPrCalled).toBe(false);
   });
+
+  const ready = "Verdict: READY\nMerge: human-review\n## Plan\n- Change value";
+  const complete = "Verdict: COMPLETE\n## What changed\n- Updated value";
+  const pass = "Verdict: PASS\n- [x] Spec — verified";
+  async function fixture(command = "true") {
+    const path = await makeTempGitRepo(tmpRoot, "replay");
+    const project = await onboardProject({ path, backlog: "local", checks: [{ name: "checks", command }] });
+    const task = await createTask(project.slug, { title: "Reproduce run" });
+    return { path, project, task };
+  }
+
+  test("volumes: prose NEEDS-INFO and an empty goal never reach implementation", async () => {
+    const { project, task } = await fixture();
+    const turns: string[] = [];
+    const engine = makeEngine(spec => {
+      turns.push(spec.prompt.split("\n")[0]);
+      return turns.length === 1
+        ? "The three questions are unchanged.\nspec NEEDS-INFO: 3 questions (billing prerequisites unmerged, no E2E runtime tier, slice size)"
+        : "Verdict: READY\nMerge: human-review\n## Definition of Done\n";
+    });
+    const { id } = await engine.dispatch(project.slug, { taskSlug: task.slug, mode: "goal" });
+    await engine.waitForRun(id);
+    expect(turns).toHaveLength(2);
+    expect(turns.every(t => t.includes("Spec Writer"))).toBe(true);
+    expect(loadRunDetail(id)).toMatchObject({ status: "blocked", stage: "spec", iteration: 1 });
+  });
+
+  test("volumes: a progress update waiting on agents cannot trigger a commit or checks", async () => {
+    const { project, task } = await fixture("touch $FACTORY_PROJECT_ROOT/checked");
+    const engine = makeEngine(spec => {
+      if (spec.readOnly) return ready;
+      writeFileSync(join(spec.cwd, "value.txt"), "partial");
+      return "I'm waiting on two background agents.\n## What changed\n- Partial control plane";
+    });
+    const { id } = await engine.dispatch(project.slug, { taskSlug: task.slug });
+    await engine.waitForRun(id);
+    const detail = loadRunDetail(id)!;
+    expect(detail).toMatchObject({ status: "blocked", stage: "build", iteration: 1 });
+    expect(existsSync(join(project.path, "checked"))).toBe(false);
+    expect((await localHost.exec(["git", "show", "HEAD:value.txt"], { cwd: detail.worktree! })).stdout).toBe("initial\n");
+  });
+
+  for (const [reason, failure] of [
+    ["missing root", 'bash /.factory/scripts/checks.sh'],
+    ["PostgreSQL provisioning", 'echo "FAILED: ensure_database_url"; exit 1'],
+    ["shared memory", 'echo "could not create shared memory segment: No space left on device"; exit 1'],
+    ["timeout after passing tests", 'echo "1247 passed"; exit 124'],
+  ]) test("blocked checks retry without a build: " + reason, async () => {
+    const { project, task, path } = await fixture('echo run >> "$FACTORY_PROJECT_ROOT/count"; if ! test -f "$FACTORY_PROJECT_ROOT/repaired"; then ' + failure + '; fi');
+    let builds = 0;
+    const engine = makeEngine(spec => {
+      if (spec.readOnly) return ready;
+      if (!spec.prompt.startsWith("You are the **Builder")) return pass;
+      builds++;
+      writeFileSync(join(spec.cwd, "value.txt"), "updated");
+      return complete;
+    });
+    const { id } = await engine.dispatch(project.slug, { taskSlug: task.slug });
+    await engine.waitForRun(id);
+    expect(loadRunDetail(id)).toMatchObject({ status: "blocked", stage: "checks", iteration: 1 });
+    expect(readFileSync(join(path, "count"), "utf8")).toBe(failure.includes("124") ? "run\nrun\n" : "run\n");
+    writeFileSync(join(path, "repaired"), "");
+    await engine.resumeRun(id);
+    await engine.waitForRun(id);
+    expect(builds).toBe(1);
+    expect(loadRunDetail(id)).toMatchObject({ status: "ready-for-review", iteration: 1 });
+  });
+
+  test("review findings survive intervening check failures and only the builder resumes", async () => {
+    const { path, project, task } = await fixture("! grep -q broken value.txt");
+    writeFileSync(join(path, ".factory/verify.md"), "- [ ] Project staging proof\n");
+    const builders: TurnSpec[] = [], reviews: TurnSpec[] = [];
+    const engine = makeEngine(spec => {
+      if (spec.readOnly) return ready + "\n## Definition of Done\n- [ ] Volume pinning";
+      if (spec.prompt.startsWith("You are the **Builder")) {
+        builders.push(spec);
+        writeFileSync(join(spec.cwd, "value.txt"), ["partial", "broken", "fixed"][builders.length - 1]);
+        return complete;
+      }
+      reviews.push(spec);
+      if (reviews.length === 1) return "Verdict: FAIL\n- [ ] G1 — missing host pinning\n- [x] G2 — staged";
+      if (reviews.length === 2) return "Verdict: PASS\n- [x] G1 — fixed\n- [x] G1 — duplicate";
+      return "Verdict: PASS\n- [x] G1 — fixed\n- [x] G2 — staged";
+    });
+    const { id } = await engine.dispatch(project.slug, { taskSlug: task.slug, mode: "goal" });
+    await engine.waitForRun(id);
+    expect(builders.map(s => s.resumeSession)).toEqual([undefined, "sess-1", "sess-1"]);
+    expect(builders[2].prompt).toContain("missing host pinning");
+    expect(builders[2].env?.FACTORY_PROJECT_ROOT).toBe(path);
+    expect(reviews[1].resumeSession).toBeUndefined();
+    expect(reviews[1].prompt).toMatch(/git diff [a-f0-9]{40}\.\.HEAD/);
+    expect(reviews[1].prompt).toContain("missing host pinning");
+    expect(reviews[1].prompt).toContain("Project staging proof");
+    expect(reviews).toHaveLength(3);
+    expect(loadRunDetail(id)).toMatchObject({ status: "ready-for-review", iteration: 3 });
+  });
+
+  test("unchanged work reuses verification and repeated review failures stop the loop", async () => {
+    const { path, project, task } = await fixture('echo ran >> "$FACTORY_PROJECT_ROOT/count"');
+    const engine = makeEngine(spec => {
+      if (spec.readOnly) return ready;
+      if (!spec.prompt.startsWith("You are the **Builder")) return "Verdict: FAIL\n- [ ] API — missing route";
+      writeFileSync(join(spec.cwd, "value.txt"), "same");
+      return complete;
+    });
+    const { id } = await engine.dispatch(project.slug, { taskSlug: task.slug });
+    await engine.waitForRun(id);
+    expect(loadRunDetail(id)).toMatchObject({ status: "blocked", stage: "review", iteration: 2 });
+    expect(readFileSync(join(path, "count"), "utf8")).toBe("ran\n");
+  });
+
+  test("billing: a successful process carrying a quota error wakes only the failed stage after restart", async () => {
+    const { project, task } = await fixture();
+    let attempts = 0;
+    const handler = (spec: TurnSpec) => {
+      if (spec.readOnly) return ready;
+      if (!spec.prompt.startsWith("You are the **Builder")) return pass;
+      if (++attempts === 1) {
+        reportUsage(spec.runner.harness, 100, (Date.now() + 500) / 1000);
+        return "You've hit your 5-hour limit · resets 2am (America/Toronto)";
+      }
+      writeFileSync(join(spec.cwd, "value.txt"), "updated");
+      return complete;
+    };
+    const first = makeEngine(handler);
+    const { id } = await first.dispatch(project.slug, { taskSlug: task.slug });
+    await first.waitForRun(id);
+    expect(loadRunDetail(id)).toMatchObject({ status: "blocked", stage: "build", iteration: 1 });
+    await first.shutdown();
+    const restarted = makeEngine(handler);
+    restarted.restoreQuotaWaits();
+    for (let i = 0; i < 100 && attempts < 2; i++) await Bun.sleep(20);
+    await restarted.waitForRun(id);
+    expect(loadRunDetail(id)).toMatchObject({ status: "ready-for-review", iteration: 1 });
+    expect(attempts).toBe(2);
+    await restarted.shutdown();
+  });
+
+  test("verification keys reject changed scripts, commands, bases and uncommitted edits", async () => {
+    const path = await makeTempGitRepo(tmpRoot, "keys");
+    const scripts = join(tmpRoot, ".factory/scripts");
+    mkdirSync(scripts, { recursive: true });
+    const script = join(scripts, "checks.sh");
+    writeFileSync(script, "true");
+    const opts = { worktree: path, projectRoot: tmpRoot, checks: [{ name: "test", command: "true" }],
+      projectSlug: "demo", runId: "demo", baseBranch: "main", baseRef: "main", iteration: 1 };
+    const key = await checkKey(opts);
+    expect(key).toBeTruthy();
+    expect(await checkKey({ ...opts, checks: [] })).not.toBe(key);
+    expect(await checkKey({ ...opts, baseRef: "missing" })).toBeUndefined();
+    writeFileSync(script, "false");
+    expect(await checkKey(opts)).not.toBe(key);
+    writeFileSync(join(path, "value.txt"), "dirty");
+    expect(await checkKey(opts)).toBeUndefined();
+  });
+
+  test("a configured timeout retries with more time and keeps the passing checks", async () => {
+    const { project, task, path } = await fixture();
+    await updateProjectSettings(project.slug, {
+      config: { checkTimeoutSeconds: 1, checkIdleSeconds: 3 },
+      checks: [
+        { name: "quick", command: 'echo ran >> "$FACTORY_PROJECT_ROOT/quick"' },
+        { name: "slow", command: 'echo ran >> "$FACTORY_PROJECT_ROOT/slow"; sleep 1.25' },
+      ],
+    });
+    const engine = makeEngine(spec => {
+      if (spec.readOnly) return ready;
+      if (!spec.prompt.startsWith("You are the **Builder")) return pass;
+      writeFileSync(join(spec.cwd, "value.txt"), "updated");
+      return complete;
+    });
+    const { id } = await engine.dispatch(project.slug, { taskSlug: task.slug });
+    await engine.waitForRun(id);
+    expect(loadRunDetail(id)).toMatchObject({ status: "ready-for-review", iteration: 1, checksPassed: 2 });
+    expect(readFileSync(join(path, "quick"), "utf8")).toBe("ran\n");
+    expect(readFileSync(join(path, "slow"), "utf8")).toBe("ran\nran\n");
+  }, 10000);
 });
