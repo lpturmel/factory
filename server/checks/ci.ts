@@ -30,6 +30,7 @@ export interface StartCiOptions {
 }
 
 export interface StartCiResult {
+  mergeConflict?: boolean;
   passed: boolean;
   mode: CiGateMode;
   headSha: string;
@@ -234,6 +235,8 @@ export async function startCiGate(opts: StartCiOptions): Promise<StartCiResult> 
     }
 
     const passed = res.exitCode === 0;
+    // Platform's push script checks mergeability after successfully creating a draft.
+    const mergeConflict = !passed && /the pull request for [^\r\n]+ conflicts with its base\b/i.test(fullLog);
     const excerpt = passed ? "" : redactSecrets(extractFailureExcerpt(res.stdout, res.stderr), secretVals);
     return {
       passed,
@@ -241,7 +244,8 @@ export async function startCiGate(opts: StartCiOptions): Promise<StartCiResult> 
       headSha,
       prUrl: pr.prUrl,
       prNumber: pr.prNumber,
-      summary: passed ? `Pushed ${headSha.slice(0, 7)} and started GitHub CI` : `CI push failed (exit ${res.exitCode})`,
+      mergeConflict,
+      summary: mergeConflict ? "PR has merge conflicts with base branch" : passed ? `Pushed ${headSha.slice(0, 7)} and started GitHub CI` : `CI push failed (exit ${res.exitCode})`,
       excerpt,
       logFile: logRel,
       durationMs: Date.now() - started,
@@ -332,6 +336,7 @@ export async function startCiGate(opts: StartCiOptions): Promise<StartCiResult> 
         headSha,
         prUrl: pr.prUrl,
         prNumber: pr.prNumber,
+        mergeConflict: true,
         summary: "PR has merge conflicts with base branch",
         excerpt: msg,
         logFile: logRel,

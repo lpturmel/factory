@@ -226,7 +226,7 @@ export async function mergeGithubPr(
   repoSlug: string,
   prNumber: number,
   issueNumber: number | null,
-): Promise<{ merged: boolean; autoMergeEnabled?: boolean; error?: string }> {
+): Promise<{ merged: boolean; autoMergeEnabled?: boolean; mergeConflict?: boolean; error?: string }> {
   // Try immediate squash-merge first
   const res = await localHost.exec([
     "gh",
@@ -243,6 +243,13 @@ export async function mergeGithubPr(
       await closeGithubIssue(repoSlug, issueNumber, `Merged via PR #${prNumber}.`).catch(() => {});
     }
     return { merged: true };
+  }
+  // Base can advance after green CI. Only a confirmed conflict is fixable by Builder.
+  const state = await localHost.exec([
+    "gh", "pr", "view", String(prNumber), "--repo", repoSlug, "--json", "mergeable", "-q", ".mergeable",
+  ]);
+  if (state.exitCode === 0 && state.stdout.trim() === "CONFLICTING") {
+    return { merged: false, mergeConflict: true, error: "PR conflicts with its base" };
   }
   // If repo requires CI checks, fall back to GitHub auto-merge
   const auto = await localHost.exec([

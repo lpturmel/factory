@@ -1,3 +1,4 @@
+import { startCiGate } from "../server/checks/ci.ts";
 import { reportUsage } from "../server/harness/usage.ts";
 import { checkKey } from "../server/engine/recovery.ts";
 import { mkdirSync } from "node:fs";
@@ -868,4 +869,97 @@ describe("FactoryEngine end-to-end state machine", () => {
     expect(readFileSync(join(path, "quick"), "utf8")).toBe("ran\n");
     expect(readFileSync(join(path, "slow"), "utf8")).toBe("ran\nran\n");
   }, 10000);
+
+  for (const scenario of ["script", "native", "late", "approval", "unchanged", "auth"]) {
+    test("PR #327 recovery: " + scenario, async () => {
+      const path = await makeTempGitRepo(tmpRoot, "pr-conflict");
+      const project = await onboardProject({
+        path, repo: "acme/repo", backlog: "local",
+        checks: [{ name: "check", command: 'echo ran >> "$FACTORY_PROJECT_ROOT/check-count"' }],
+      });
+      const task = await createTask(project.slug, { title: "Scroll in build logs" });
+      if (scenario !== "native") {
+        mkdirSync(join(path, ".factory/scripts"), { recursive: true });
+        writeFileSync(join(path, ".factory/scripts/ci.sh"), "#!/bin/sh\n");
+      }
+      const builders: TurnSpec[] = [];
+      const reviews: number[] = [];
+      const waits: number[] = [];
+      let merges = 0;
+      const pr = { prNumber: 327, prUrl: "https://github.com/acme/repo/pull/327" };
+      const engine = new FactoryEngine({
+        getProject, getTask, updateTaskStatus: async () => {},
+        executeTurn: async spec => {
+          let finalText = "Verdict: READY\nMerge: auto-merge\nScope-Reason: local change";
+          if (spec.prompt.startsWith("You are the **Builder")) {
+            builders.push(spec);
+            const fixed = builders.length > 1 && scenario !== "unchanged";
+            writeFileSync(join(spec.cwd, "value.txt"), fixed ? "base and scroll" : "scroll");
+            finalText = complete;
+          } else if (!spec.readOnly) {
+            reviews.push(builders.length);
+            finalText = pass;
+          }
+          return { exitCode: 0, sessionId: "original-builder", finalText, allText: "", pid: 123 };
+        },
+        startCi: async opts => startCiGate({ ...opts, exec: async argv => {
+          const conflict = scenario === "unchanged" || (!["late", "approval"].includes(scenario) && opts.iteration === 1);
+          const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: "", durationMs: 1 });
+          if (argv[0] === "git") return ok("abc" + opts.iteration);
+          if (argv[0] === "gh" && argv.includes("number,url,state")) return ok(JSON.stringify({ number: 327, url: pr.prUrl, state: "OPEN" }));
+          if (argv[0] === "gh") return ok(conflict ? "CONFLICTING" : "MERGEABLE");
+          const stdout = "==> ensure_draft_pr\n" + pr.prUrl + "\n==> require_mergeable_pr";
+          if (!conflict) return ok(stdout);
+          const stderr = scenario === "auth" ? "Authentication failed" :
+            "the pull request for " + opts.branch + " conflicts with its base, so GitHub runs no CI for it.\nMerge origin/main into the branch, resolve the conflicts and commit.";
+          return { exitCode: 1, stdout, stderr, durationMs: 1 };
+        }}),
+        waitCi: async opts => {
+          waits.push(opts.iteration);
+          return { iteration: opts.iteration, passed: true, mode: "github", headSha: opts.pushedSha!,
+            summary: "All green", excerpt: "", durationMs: 1, ranAt: new Date().toISOString() };
+        },
+        pushPr: async () => pr,
+        mergePr: async () => {
+          if (++merges === 1 && ["late", "approval"].includes(scenario)) return { merged: false, mergeConflict: true };
+          return { merged: true };
+        },
+      });
+      const { id } = await engine.dispatch(project.slug, {
+        taskSlug: task.slug, mergeOverride: scenario === "approval" ? "force-human-review" : "auto",
+      });
+      await engine.waitForRun(id);
+      if (scenario === "approval") {
+        expect(loadRunDetail(id)?.status).toBe("ready-for-review");
+        await engine.approveAndMerge(id);
+        await engine.waitForRun(id);
+      }
+      const detail = loadRunDetail(id)!;
+      expect(detail.prNumber).toBe(327);
+      if (scenario === "auth") {
+        expect(detail).toMatchObject({ status: "blocked", stage: "checks", iteration: 1 });
+        expect(builders).toHaveLength(1);
+        expect(merges).toBe(0);
+        return;
+      }
+      expect(builders).toHaveLength(2);
+      expect(builders[1].resumeSession).toBe("original-builder");
+      expect(builders[1].prompt).toContain("merge origin/main");
+      if (scenario === "unchanged") {
+        expect(detail.status).toBe("blocked");
+        expect(detail.blockerReason).toContain("without a new commit");
+        expect(merges).toBe(0);
+        return;
+      }
+      expect(readFileSync(join(path, "check-count"), "utf8")).toBe("ran\nran\n");
+      expect(reviews).toEqual(["late", "approval"].includes(scenario) ? [1, 2] : [2]);
+      expect(waits).toEqual(reviews);
+      if (scenario === "approval") {
+        expect(detail).toMatchObject({ status: "ready-for-review", iteration: 2 });
+        expect(merges).toBe(1);
+      } else {
+        expect(detail).toMatchObject({ status: "done", iteration: 2, mergedVia: "auto-merged" });
+      }
+    });
+  }
 });
