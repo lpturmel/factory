@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { CheckRunResult, CiGateResult, NamedCheck, ProjectRecord, ReviewResult, TaskMode, TaskRecord } from "../../shared/types.ts";
 import { skillsDir } from "../core/paths.ts";
 
@@ -210,6 +210,12 @@ export function buildReviewPrompt(params: {
     `Task: ${task.title}`,
     "",
   ];
+
+  // Per-task criteria can require browser evidence even on a non-visual project.
+  lines.push("## Run verification evidence");
+  lines.push(`Inspect relevant evidence in \`${screenshotDir}\` before rerunning verification. Prior captures are in sibling iter-* directories. Builder reports are in \`${dirname(dirname(screenshotDir))}/build-*.md\`.`);
+  lines.push("Treat reports as claims. Inspect the artifacts and check intervening changes before reusing evidence. Keep all required gates.");
+  lines.push("");
 
   if (checksResult) {
     lines.push("## Deterministic Engine Checks Already Run (All Green)");
