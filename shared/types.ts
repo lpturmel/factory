@@ -46,6 +46,8 @@ export interface ProjectConfig {
   devUrl?: string;
   maxIterationsNormal: number;
   maxIterationsGoal: number;
+  checkTimeoutSeconds?: number;
+  checkIdleSeconds?: number;
   runners?: Partial<RoleRunners>;
 }
 
@@ -111,6 +113,7 @@ export interface SpecQuestion {
 }
 
 export interface CheckItemResult {
+  failure?: "timeout" | "infrastructure" | "code";
   name: string;
   command: string;
   passed: boolean;
@@ -155,6 +158,7 @@ export interface ChecklistItemResult {
 }
 
 export interface ReviewResult {
+  head?: string;
   iteration: number;
   verdict: "PASS" | "FAIL";
   summary: string;

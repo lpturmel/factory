@@ -30,7 +30,7 @@ Every item MUST be concrete, binary (pass/fail), and independently verifiable by
   - MUST include an item requiring interactive browser verification (using Playwright / headless browser tools) of the affected flows with **zero console errors and zero failed network requests**.
   - MUST include an item requiring `factory screenshot` captures of the affected views (e.g. desktop `1280px` and mobile `390px`) inspected and verified visually clean (no clipping, overlap, or broken layout).
 - **CI verification (mandatory whenever the repo has CI workflows on GitHub)**:
-  - MUST include an item requiring CI checks to pass on the PR/branch (pushing and waiting for CI workflows via `gh pr checks --watch` or verifying every CI job passes before marking done).
+  - Factory owns push and CI as a separate mandatory gate. Do not add CI waiting to the reviewer checklist.
 - **No regressions / security hygiene**: No secrets leaked, no unintended edits outside task scope, clean git diff.
 - **Preserve any user-supplied `Done when` items**: If the task already includes specific `Done when` criteria from the user, include every single one verbatim or strengthened — never drop them.
 
@@ -46,7 +46,6 @@ Include a `## Definition of Done` section in your spec with `- [ ] <verifiable i
 - [ ] All automated tests, typecheck, and build checks pass with new test coverage for this change
 - [ ] (If UI touched) Verified interactive flows in browser via Playwright/headless Chromium with zero console/network errors
 - [ ] (If UI touched) Captured desktop (1280px) and mobile (390px) screenshots via `factory screenshot` and verified layout cleanly
-- [ ] (If CI exists) GitHub Actions CI checks pass cleanly on the PR branch
 ```
 
 Keep items crisp (1 line each), objective, and directly verifiable — no vague items like "code looks good".

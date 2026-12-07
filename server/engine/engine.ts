@@ -1,3 +1,8 @@
+import { localHost } from "../core/host.ts";
+import { StageBlock, checkKey, formatProblem, lastReview, quotaReset, reviewContext } from "./recovery.ts";
+import { usageWindows } from "../harness/usage.ts";
+import { repoVerifyPath } from "../core/paths.ts";
+import { parseVerifyMd } from "../checks/parser.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -19,9 +24,10 @@ import type {
 import { resolveRunners } from "../core/settings.ts";
 import { factoryBinDir, runDir } from "../core/paths.ts";
 import { runHarnessTurn, type TurnCallbacks, type TurnRunResult, type TurnSpec } from "../harness/index.ts";
-import { runNamedChecks, type RunChecksOptions } from "../checks/runner.ts";
+import { classifyFailure, runNamedChecks, type RunChecksOptions } from "../checks/runner.ts";
 import { hasCiGate, startCiGate, waitCiGate, type StartCiOptions, type StartCiResult, type WaitCiOptions } from "../checks/ci.ts";
 import {
+  getHeadSha,
   commitDirtyWorktree,
   commitsAhead,
   computeDiffSummary,
@@ -36,6 +42,7 @@ import { collectScreenshots } from "./screenshots.ts";
 import {
   appendRunEvent,
   findRunLocation,
+  listRuns,
   loadStoredRun,
   saveRunFile,
   saveStoredRun,
@@ -84,14 +91,57 @@ export class FactoryEngine {
     this.deps = deps;
   }
 
-  private async executeTurn(project: string, runId: string, spec: TurnSpec, callbacks: TurnCallbacks) {
+  private async executeTurn(run: StoredRunData, stage: "spec" | "build" | "review", spec: TurnSpec, callbacks: TurnCallbacks) {
     const execute = this.deps.executeTurn ?? runHarnessTurn;
-    const result = await execute(spec, callbacks);
-    const cost = result.costUsd;
-    if (cost != null) {
-      await updateRun(project, runId, d => { d.costUsd = (d.costUsd ?? 0) + cost; }, false);
+    for (let attempt = 0; ; attempt++) {
+      callbacks.signal?.throwIfAborted();
+      const result = await execute(spec, callbacks);
+      callbacks.signal?.throwIfAborted();
+      await updateRun(run.project, run.id, d => {
+        if (result.costUsd != null) d.costUsd = (d.costUsd ?? 0) + result.costUsd;
+        if (result.sessionId && stage !== "review") d.sessions[stage] = result.sessionId;
+        d.activePid = null;
+      }, false);
+      const text = result.finalText.trim();
+      const error = result.error || text || result.allText;
+      if (/^(?:you['’]ve hit your .*limit|rate limit (?:exceeded|reached)|usage limit reached)/i.test(error.trim())) {
+        const reset = usageWindows().find(w => w.harness === spec.runner.harness && w.percent >= 100)?.resetsAt;
+        throw new StageBlock(error, reset ?? quotaReset(error));
+      }
+      if (result.error || result.exitCode !== 0) {
+        throw new StageBlock(stage + " failed: " + (result.error || "exit " + result.exitCode));
+      }
+      const blocked = /^Blocked:[ \t]*(.+)$/im.exec(text);
+      if (blocked) throw new StageBlock(blocked[1]);
+      const problem = formatProblem(stage, text, run.mode === "goal", run.definitionOfDone);
+      if (!problem) return result;
+      if (attempt) throw new StageBlock("Invalid " + stage + " response. " + problem);
+      appendRunEvent(run.project, run.id, stage, "info", problem + " Retrying this stage.", run.iteration);
+      spec = { ...spec, resumeSession: result.sessionId ?? spec.resumeSession,
+        prompt: spec.prompt + "\n\nCorrect your last response. Do not repeat completed work. " + problem };
     }
-    return result;
+  }
+
+  private wakeups = new Map<string, ReturnType<typeof setTimeout>>();
+
+  restoreQuotaWaits() {
+    for (const run of listRuns({ status: "blocked" })) {
+      const at = loadStoredRun(run.project, run.id)?.data.retryAt;
+      if (at) this.scheduleRetry(run.project, run.id, at);
+    }
+  }
+
+  private scheduleRetry(project: string, id: string, at: number) {
+    clearTimeout(this.wakeups.get(id));
+    const timer = setTimeout(() => {
+      this.wakeups.delete(id);
+      const run = loadStoredRun(project, id)?.data;
+      if (run?.status !== "blocked" || run.retryAt !== at) return;
+      if (Date.now() < at) return this.scheduleRetry(project, id, at);
+      void this.resumeRun(id, undefined, at).catch(err => console.error("Quota retry failed", err));
+    }, Math.min(2_000_000_000, Math.max(0, at - Date.now())));
+    timer.unref();
+    this.wakeups.set(id, timer);
   }
 
   private get executeChecks() {
@@ -202,22 +252,29 @@ export class FactoryEngine {
     return toRunSummary(data);
   }
 
-  private launchLoop(projectSlug: string, runId: string, opts?: { answeredQuestions?: string }): void {
+  private launchLoop(projectSlug: string, runId: string): void {
     const controller = new AbortController();
     this.controllers.set(runId, controller);
 
-    const promise = this.runPipeline(projectSlug, runId, controller.signal, opts)
+    const promise = this.runPipeline(projectSlug, runId, controller.signal)
       .catch(async (err) => {
         if (controller.signal.aborted) return;
-        const msg = err instanceof Error ? err.message : String(err);
+        const { values } = await resolveProjectSecrets(projectSlug, runId).catch(() => ({ values: [] }));
+        const msg = redactSecrets(err instanceof Error ? err.message : String(err), values);
         appendRunEvent(projectSlug, runId, "system", "error", msg);
         await updateRun(projectSlug, runId, (d, tl) => {
           d.status = "blocked";
           d.activePid = null;
           d.currentActivity = null;
           d.blockerReason = msg;
+          d.retryStage = err instanceof StageBlock;
+          if (err instanceof StageBlock && err.retryAt) {
+            d.retryAt = err.retryAt;
+            d.blockerReason += " — automatic retry " + new Date(err.retryAt).toISOString();
+          }
           tl.push({ at: new Date().toISOString(), stage: "system", message: `Error: ${msg}` });
         });
+        if (err instanceof StageBlock && err.retryAt) this.scheduleRetry(projectSlug, runId, err.retryAt);
       })
       .finally(() => {
         if (this.controllers.get(runId) === controller) this.controllers.delete(runId);
@@ -234,12 +291,15 @@ export class FactoryEngine {
   }
 
   async shutdown(): Promise<void> {
+    for (const timer of this.wakeups.values()) clearTimeout(timer);
+    this.wakeups.clear();
     for (const ctrl of this.controllers.values()) ctrl.abort();
     await Promise.allSettled([...this.runningLoops.values()]);
   }
 
   private buildAgentEnv(
-    worktree: string,
+    run: StoredRunData,
+    project: ProjectRecord,
     screenshotDir: string,
     secretEnv: Record<string, string> = {},
   ): Record<string, string> {
@@ -248,7 +308,11 @@ export class FactoryEngine {
     return {
       ...secretEnv,
       PATH: `${binDir}:${curPath}`,
-      FACTORY_WORKTREE: worktree,
+      FACTORY_WORKTREE: run.worktree!,
+      FACTORY_PROJECT_ROOT: project.path,
+      FACTORY_RUN_ID: run.id,
+      FACTORY_BASE_REF: run.baseRef,
+      FACTORY_BASE_BRANCH: project.config.baseBranch,
       FACTORY_SCREENSHOT_DIR: screenshotDir,
     };
   }
@@ -257,9 +321,8 @@ export class FactoryEngine {
     projectSlug: string,
     runId: string,
     signal: AbortSignal,
-    opts?: { answeredQuestions?: string },
   ): Promise<void> {
-    let answeredQuestions = opts?.answeredQuestions;
+    let cached: { key: string; result: CheckRunResult } | undefined;
 
     while (!signal.aborted) {
       const loaded = loadStoredRun(projectSlug, runId);
@@ -267,6 +330,10 @@ export class FactoryEngine {
       const run = loaded.data;
       if (run.status !== "running") return;
 
+      if (run.mode === "goal" && run.stage !== "spec" && !run.definitionOfDone.length) {
+        await updateRun(projectSlug, runId, d => { d.stage = "spec"; });
+        continue;
+      }
       const project = this.deps.getProject(projectSlug);
       const task = this.deps.getTask(projectSlug, run.taskSlug);
       if (!project || !task) throw new Error("Project or task no longer exists.");
@@ -283,6 +350,16 @@ export class FactoryEngine {
       const log = (stage: RunStage, kind: RunEventRecord["kind"], text: string) =>
         appendRunEvent(projectSlug, runId, stage, kind, redact(text), run.iteration);
 
+      const rememberFailure = async (signature: string[]) => {
+        const tree = await localHost.exec(["git", "rev-parse", "HEAD^{tree}"], { cwd: run.worktree! });
+        if (tree.exitCode) return;
+        const fingerprint = JSON.stringify([tree.stdout.trim(), ...signature]);
+        if (run.lastFailure === fingerprint) {
+          throw new StageBlock("Repeated " + signature.join(", ") + " failure on an unchanged tree. Diagnose before retrying.");
+        }
+        await updateRun(projectSlug, runId, d => { d.lastFailure = fingerprint; }, false);
+      };
+
       // ---------------- STAGE 1: SPEC WRITER ----------------
       if (run.stage === "spec") {
         log("spec", "stage", "Starting Spec Writer…");
@@ -290,11 +367,10 @@ export class FactoryEngine {
           d.currentActivity = `Spec Writer (${d.runners.spec.harness}/${d.runners.spec.model})`;
         });
 
-        const prompt = buildSpecPrompt({ project, task, mode: run.mode, answeredQuestions });
-        answeredQuestions = undefined;
+        const prompt = buildSpecPrompt({ project, task, mode: run.mode, answeredQuestions: run.specAnswers });
 
         const res = await this.executeTurn(
-          projectSlug, runId,
+          run, "spec",
           {
             runner: run.runners.spec,
             cwd: run.worktree,
@@ -320,17 +396,13 @@ export class FactoryEngine {
         );
 
         if (signal.aborted) return;
-        if (res.error || res.exitCode !== 0) {
-          throw new Error(`Spec Writer failed: ${res.error ?? `exit ${res.exitCode}`}`);
-        }
 
-        const parsed = parseSpecOutput(res.finalText || res.allText);
+        const parsed = parseSpecOutput(res.finalText);
         saveRunFile(projectSlug, runId, "spec.md", parsed.rawText);
 
         if (parsed.verdict === "NEEDS-INFO" && parsed.questions.length > 0) {
           await updateRun(projectSlug, runId, (d, tl) => {
             d.activePid = null;
-            if (res.sessionId) d.sessions.spec = res.sessionId;
             d.status = "needs-input";
             d.currentActivity = null;
             d.questions = parsed.questions;
@@ -343,14 +415,15 @@ export class FactoryEngine {
         const policy = effectiveMergePolicy(parsed.mergePolicy, run.mergeOverride);
         // Merge box-goal's strict Definition of Done with any user-supplied Done When criteria
         const dodSet = new Set<string>(parsed.definitionOfDone);
-        for (const item of task.doneWhen) {
+        const verifyPath = repoVerifyPath(project.path);
+        const verification = run.mode === "goal" && existsSync(verifyPath) ? parseVerifyMd(readFileSync(verifyPath, "utf8")) : [];
+        for (const item of [...task.doneWhen, ...verification]) {
           if (![...dodSet].some((x) => x.toLowerCase() === item.toLowerCase())) dodSet.add(item);
         }
         const finalDod = run.mode === "goal" ? [...dodSet] : [];
 
         await updateRun(projectSlug, runId, (d, tl) => {
           d.activePid = null;
-          if (res.sessionId) d.sessions.spec = res.sessionId;
           d.mergePolicy = policy;
           d.scopeReason = parsed.scopeReason;
           d.definitionOfDone = finalDod;
@@ -380,17 +453,13 @@ export class FactoryEngine {
 
         const specText = existsSync(join(rDir, "spec.md")) ? readFileSync(join(rDir, "spec.md"), "utf8") : task.body;
         let previousChecks: CheckRunResult | undefined;
-        let previousReview: ReviewResult | undefined;
+        const previousReview = lastReview(rDir, run.iteration);
         let previousCi: CiGateResult | undefined;
         if (run.iteration > 1) {
           const prevChecksFile = join(rDir, `checks-${run.iteration - 1}.json`);
-          const prevReviewFile = join(rDir, `review-${run.iteration - 1}.json`);
           const prevCiFile = join(rDir, `ci-${run.iteration - 1}.json`);
           if (existsSync(prevChecksFile)) {
             try { previousChecks = JSON.parse(readFileSync(prevChecksFile, "utf8")); } catch { /* ignore */ }
-          }
-          if (existsSync(prevReviewFile)) {
-            try { previousReview = JSON.parse(readFileSync(prevReviewFile, "utf8")); } catch { /* ignore */ }
           }
           if (existsSync(prevCiFile)) {
             try { previousCi = JSON.parse(readFileSync(prevCiFile, "utf8")); } catch { /* ignore */ }
@@ -413,13 +482,14 @@ export class FactoryEngine {
         });
 
         const res = await this.executeTurn(
-          projectSlug, runId,
+          run, "build",
           {
             runner: run.runners.build,
+            resumeSession: run.sessions.build,
             cwd: run.worktree,
             prompt,
             readOnly: false,
-            env: this.buildAgentEnv(run.worktree, shotStageDir, secretEnv),
+            env: this.buildAgentEnv(run, project, shotStageDir, secretEnv),
           },
           {
             signal,
@@ -439,11 +509,8 @@ export class FactoryEngine {
         );
 
         if (signal.aborted) return;
-        if (res.error || res.exitCode !== 0) {
-          throw new Error(`Builder failed: ${res.error ?? `exit ${res.exitCode}`}`);
-        }
 
-        const buildText = res.finalText || res.allText;
+        const buildText = res.finalText;
         saveRunFile(projectSlug, runId, `build-${run.iteration}.md`, buildText);
         const bullets = parseBuildWhatChanged(buildText);
 
@@ -455,7 +522,6 @@ export class FactoryEngine {
 
         await updateRun(projectSlug, runId, (d, tl) => {
           d.activePid = null;
-          if (res.sessionId) d.sessions.build = res.sessionId;
           if (bullets.length) d.whatChanged = bullets;
           d.diffSummary = diffSummary;
           if (newShots.length) d.screenshots = this.mergeScreenshots(d.screenshots, newShots);
@@ -475,7 +541,10 @@ export class FactoryEngine {
       if (run.stage === "checks") {
         log("checks", "stage", `Running ${project.checks.length} check(s)…`);
 
-        const checkRun = await this.executeChecks({
+        const options: RunChecksOptions = {
+          timeoutMs: Math.min(1_000_000, project.config.checkTimeoutSeconds ?? 3600) * 1000,
+          idleMs: Math.min(1_000_000, project.config.checkIdleSeconds ?? 900) * 1000,
+          signal,
           projectSlug,
           runId,
           iteration: run.iteration,
@@ -493,14 +562,46 @@ export class FactoryEngine {
               `${item.name}: ${item.passed ? "PASS" : `FAIL (exit ${item.exitCode})`} (${(item.durationMs / 1000).toFixed(1)}s)`,
             );
           },
-        });
-
-        if (signal.aborted) return;
+        };
+        const key = await checkKey(options);
+        let checkRun: CheckRunResult;
+        if (key && cached?.key === key) {
+          checkRun = { ...cached.result, iteration: run.iteration };
+          log("checks", "check", "Reused verified checks from iteration " + cached.result.iteration + " on the unchanged tree.");
+          saveRunFile(projectSlug, runId, "checks-" + run.iteration + ".json", JSON.stringify(checkRun, null, 2));
+        } else {
+          checkRun = await this.executeChecks(options);
+          if (signal.aborted) return;
+          const failures = checkRun.checks.filter(c => !c.passed);
+          if (failures.length && failures.every(c => c.exitCode === 124)) {
+            log("checks", "info", "Check timed out. Retrying once with double the time budget.");
+            const unchanged = key && key === await checkKey(options);
+            const checks = unchanged ? options.checks.filter((_, i) => !checkRun.checks[i]?.passed) : options.checks;
+            const retry = await this.executeChecks({ ...options, checks, retry: true,
+              timeoutMs: options.timeoutMs! * 2, idleMs: options.idleMs! * 2 });
+            let i = 0;
+            checkRun = unchanged ? { ...retry, checks: checkRun.checks.map(c => c.passed ? c : retry.checks[i++]) } : retry;
+            saveRunFile(projectSlug, runId, "checks-" + run.iteration + ".json", JSON.stringify(checkRun, null, 2));
+          }
+          if (signal.aborted) return;
+          if (checkRun.passed && key && key === await checkKey(options)) cached = { key, result: checkRun };
+        }
 
         const passedCount = checkRun.checks.filter((c) => c.passed).length;
         const failedNames = checkRun.checks.filter((c) => !c.passed).map((c) => c.name);
 
         if (!checkRun.passed) {
+          const failures = checkRun.checks.filter(c => !c.passed);
+          const blocked = failures.find(c => (c.failure ?? classifyFailure(c.exitCode, c.excerpt)) !== "code");
+          if (blocked) {
+            await updateRun(projectSlug, runId, d => {
+              d.checksPassed = passedCount;
+              d.checksTotal = checkRun.checks.length;
+            });
+            throw new StageBlock(blocked.name + (blocked.exitCode === 124 ? " timed out twice" : " environment failure") +
+              ". Resume to retry checks. " + blocked.excerpt.slice(-500));
+          }
+          await rememberFailure(["checks", ...failedNames]);
           if (run.iteration < run.maxIterations) {
             await updateRun(projectSlug, runId, (d, tl) => {
               d.checksPassed = passedCount;
@@ -578,42 +679,7 @@ export class FactoryEngine {
             saveRunFile(projectSlug, runId, `ci-${run.iteration}.json`, JSON.stringify(failedCi, null, 2));
             log("ci", "error", `${startedCi.summary}${startedCi.excerpt ? `\n${startedCi.excerpt}` : ""}`);
 
-            if (run.iteration < run.maxIterations) {
-              await updateRun(projectSlug, runId, (d, tl) => {
-                d.activePid = null;
-                d.checksPassed = passedCount;
-                d.checksTotal = checkRun.checks.length;
-                if (startedCi?.prUrl) d.prUrl = startedCi.prUrl;
-                if (startedCi?.prNumber) d.prNumber = startedCi.prNumber;
-                d.iteration += 1;
-                d.stage = "build";
-                d.currentActivity = `CI push failed (${startedCi?.summary}) — looping back to Builder (${d.iteration}/${d.maxIterations})…`;
-                tl.push({
-                  at: new Date().toISOString(),
-                  stage: "ci",
-                  message: `CI start failed: ${startedCi?.summary}. Returning to Builder (attempt ${d.iteration}/${d.maxIterations}).`,
-                });
-              });
-              continue;
-            }
-
-            await updateRun(projectSlug, runId, (d, tl) => {
-              d.activePid = null;
-              d.checksPassed = passedCount;
-              d.checksTotal = checkRun.checks.length;
-              if (startedCi?.prUrl) d.prUrl = startedCi.prUrl;
-              if (startedCi?.prNumber) d.prNumber = startedCi.prNumber;
-              d.status = "blocked";
-              d.stage = "ci";
-              d.currentActivity = null;
-              d.blockerReason = `CI start failed after ${d.maxIterations} attempts: ${startedCi?.summary}`;
-              tl.push({
-                at: new Date().toISOString(),
-                stage: "ci",
-                message: `Blocked: CI start failed (${startedCi?.summary}) at max iterations.`,
-              });
-            });
-            return;
+            throw new StageBlock("CI start failed. Resume to retry push. " + startedCi.summary + " " + startedCi.excerpt.slice(-500));
           }
         }
 
@@ -665,16 +731,16 @@ export class FactoryEngine {
           currentMergePolicy: currentPolicy,
           screenshotDir: shotStageDir,
           ciRunning: Boolean(run.ciPushedSha),
-        });
+        }) + reviewContext(lastReview(rDir, run.iteration));
 
         const res = await this.executeTurn(
-          projectSlug, runId,
+          run, "review",
           {
             runner: run.runners.review,
             cwd: run.worktree,
             prompt,
             readOnly: false, // Needs git diff & optional `factory screenshot`
-            env: this.buildAgentEnv(run.worktree, shotStageDir, secretEnv),
+            env: this.buildAgentEnv(run, project, shotStageDir, secretEnv),
           },
           {
             signal,
@@ -692,15 +758,13 @@ export class FactoryEngine {
         );
 
         if (signal.aborted) return;
-        if (res.error || res.exitCode !== 0) {
-          throw new Error(`Reviewer failed: ${res.error ?? `exit ${res.exitCode}`}`);
-        }
 
         const requiredItems = run.mode === "goal" ? run.definitionOfDone : [];
-        const reviewText = res.finalText || res.allText;
+        const reviewText = res.finalText;
         const parsed = parseReviewOutput(reviewText, requiredItems);
 
         const reviewRecord: ReviewResult = {
+          head: await getHeadSha(run.worktree),
           iteration: run.iteration,
           verdict: parsed.verdict,
           summary: parsed.summary,
@@ -718,6 +782,7 @@ export class FactoryEngine {
         const checklistTotal = parsed.findings.length;
 
         if (parsed.verdict === "FAIL") {
+          await rememberFailure(["review", ...parsed.findings.filter(f => !f.passed).map(f => f.item)]);
           const failedCount = parsed.findings.filter((f) => !f.passed).length;
           if (run.iteration < run.maxIterations) {
             await updateRun(projectSlug, runId, (d, tl) => {
@@ -836,6 +901,11 @@ export class FactoryEngine {
         );
 
         if (!ciResult.passed) {
+          if (/timed out waiting|exit 124|exit 127/i.test(ciResult.summary) ||
+              classifyFailure(1, ciResult.excerpt) !== "code") {
+            throw new StageBlock("CI unavailable. Resume to retry CI. " + ciResult.summary);
+          }
+          await rememberFailure(["ci", ciResult.summary]);
           if (run.iteration < run.maxIterations) {
             await updateRun(projectSlug, runId, (d, tl) => {
               d.activePid = null;
@@ -1054,11 +1124,12 @@ export class FactoryEngine {
       if (d.status !== "needs-input") throw new Error("Run is not waiting for answers.");
       d.status = "running";
       d.questions = [];
+      d.specAnswers = [d.specAnswers, answers].filter(Boolean).join("\n");
       d.blockerReason = null;
       d.currentActivity = "Resuming Spec Writer with your answers…";
       tl.push({ at: new Date().toISOString(), stage: "spec", message: "Human answered spec questions — resuming." });
     });
-    this.launchLoop(loc.projectSlug, loc.runId, { answeredQuestions: answers });
+    this.launchLoop(loc.projectSlug, loc.runId);
     return toRunSummary(updated);
   }
 
@@ -1114,10 +1185,11 @@ export class FactoryEngine {
     return toRunSummary(updated);
   }
 
-  async resumeRun(runId: string, guidance?: string): Promise<RunSummary> {
+  async resumeRun(runId: string, guidance?: string, quotaResetAt?: number): Promise<RunSummary> {
     const loc = findRunLocation(runId);
     if (!loc) throw new Error(`Run not found: ${runId}`);
     const updated = await updateRun(loc.projectSlug, loc.runId, (d, tl) => {
+      if (quotaResetAt && d.retryAt !== quotaResetAt) throw new Error("Superseded quota retry");
       if (d.status !== "interrupted" && d.status !== "blocked") {
         throw new Error(`Cannot resume run in status: ${d.status}`);
       }
@@ -1126,7 +1198,9 @@ export class FactoryEngine {
       }
       if (d.status === "blocked") {
         const hasGuidance = Boolean(guidance?.trim());
-        if (d.stage === "spec") {
+        if (d.retryStage && !hasGuidance) {
+          // Infrastructure or malformed output: retry exactly where we stopped.
+        } else if (d.stage === "spec") {
           // Retry Spec Writer without skipping straight to Build.
         } else if (hasGuidance) {
           if (d.stage !== "build" || d.iteration >= d.maxIterations) {
@@ -1161,13 +1235,17 @@ export class FactoryEngine {
       }
       d.status = "running";
       d.blockerReason = null;
+      d.retryAt = undefined;
+      d.retryStage = false;
       d.currentActivity = `Resuming ${d.stage} stage…`;
       tl.push({
         at: new Date().toISOString(),
         stage: "system",
-        message: `Resumed by human${guidance?.trim() ? ` with guidance` : ""}.`,
+        message: quotaResetAt ? "Automatically resumed after quota reset." : `Resumed by human${guidance?.trim() ? ` with guidance` : ""}.`,
       });
     });
+    clearTimeout(this.wakeups.get(runId));
+    this.wakeups.delete(runId);
     this.launchLoop(loc.projectSlug, loc.runId);
     return toRunSummary(updated);
   }
@@ -1175,6 +1253,8 @@ export class FactoryEngine {
   async cancelRun(runId: string): Promise<RunSummary> {
     const loc = findRunLocation(runId);
     if (!loc) throw new Error(`Run not found: ${runId}`);
+    clearTimeout(this.wakeups.get(runId));
+    this.wakeups.delete(runId);
     const ctrl = this.controllers.get(runId);
     if (ctrl) ctrl.abort();
 
@@ -1185,6 +1265,7 @@ export class FactoryEngine {
     }
 
     const updated = await updateRun(loc.projectSlug, loc.runId, (d, tl) => {
+      d.retryAt = undefined;
       d.status = "cancelled";
       d.activePid = null;
       d.worktree = null;

@@ -11,6 +11,8 @@ export interface ExecOptions {
   cwd?: string;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
+  idleMs?: number;
+  processGroup?: boolean;
   signal?: AbortSignal;
   onSpawn?: (pid: number) => void;
 }
@@ -48,6 +50,7 @@ export class LocalHostAdapter implements HostAdapter {
     const started = Date.now();
     const proc = Bun.spawn(argv, {
       cwd: opts.cwd,
+      detached: opts.processGroup,
       env: cleanEnv(opts.env),
       stdout: "pipe",
       stderr: "pipe",
@@ -55,11 +58,20 @@ export class LocalHostAdapter implements HostAdapter {
     if (proc.pid) opts.onSpawn?.(proc.pid);
 
     let timedOut = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let forceTimer: ReturnType<typeof setTimeout> | undefined;
+    let idle = false;
     let aborted = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const killProc = () => {
+      if (forceTimer) return;
       try {
-        proc.kill("SIGTERM");
+        if (opts.processGroup) {
+          process.kill(-proc.pid, "SIGTERM");
+          forceTimer = setTimeout(() => {
+            try { process.kill(-proc.pid, "SIGKILL"); } catch { /* exited */ }
+          }, 2000);
+        } else proc.kill("SIGTERM");
       } catch {
         // ignore
       }
@@ -82,18 +94,38 @@ export class LocalHostAdapter implements HostAdapter {
       }, opts.timeoutMs);
     }
 
+    function activity() {
+      if (!opts.idleMs || timedOut || aborted) return;
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idle = timedOut = true;
+        killProc();
+      }, opts.idleMs);
+    }
+    activity();
+    const collect = async (stream: ReadableStream<Uint8Array>) => {
+      if (!opts.idleMs) return new Response(stream).text();
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of stream) {
+        activity();
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks).toString();
+    };
     const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      collect(proc.stdout),
+      collect(proc.stderr),
       proc.exited,
     ]);
+    clearTimeout(idleTimer);
+    clearTimeout(forceTimer);
     if (timer) clearTimeout(timer);
     if (opts.signal) opts.signal.removeEventListener("abort", onAbort);
 
     return {
       exitCode: aborted ? 130 : timedOut ? 124 : exitCode,
       stdout,
-      stderr: timedOut ? `${stderr}\n[timed out after ${opts.timeoutMs}ms]`.trim() : stderr,
+      stderr: timedOut ? `${stderr}\n[timed out after ${idle ? opts.idleMs : opts.timeoutMs}ms]`.trim() : stderr,
       durationMs: Date.now() - started,
     };
   }

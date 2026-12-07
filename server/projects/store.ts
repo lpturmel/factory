@@ -54,6 +54,8 @@ function parseProjectConfig(repoPath: string): ProjectConfig {
     devCommand: typeof d.dev_command === "string" && d.dev_command.trim() ? d.dev_command.trim() : undefined,
     devUrl: typeof d.dev_url === "string" && d.dev_url.trim() ? d.dev_url.trim() : undefined,
     maxIterationsNormal: typeof d.max_iterations_normal === "number" ? d.max_iterations_normal : 3,
+    checkTimeoutSeconds: Number.isSafeInteger(d.check_timeout_seconds) && d.check_timeout_seconds > 0 ? d.check_timeout_seconds : undefined,
+    checkIdleSeconds: Number.isSafeInteger(d.check_idle_seconds) && d.check_idle_seconds > 0 ? d.check_idle_seconds : undefined,
     maxIterationsGoal: typeof d.max_iterations_goal === "number" ? d.max_iterations_goal : 8,
     runners: Object.keys(runners).length ? runners : undefined,
   };
@@ -77,6 +79,8 @@ function saveProjectConfig(repoPath: string, config: ProjectConfig): void {
       dev_url: config.devUrl,
       max_iterations_normal: config.maxIterationsNormal,
       max_iterations_goal: config.maxIterationsGoal,
+      check_timeout_seconds: config.checkTimeoutSeconds,
+      check_idle_seconds: config.checkIdleSeconds,
       runners: Object.keys(runnersOut).length ? runnersOut : undefined,
     },
     "# Factory Project Config\n",

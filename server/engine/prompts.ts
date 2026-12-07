@@ -39,12 +39,13 @@ export function buildSpecPrompt(params: {
     ...(answeredQuestions ? ["## Human Answers to Your Previous Questions", answeredQuestions, ""] : []),
     "## Rules",
     "- Ground every step in actual files and symbols that exist in this repo.",
-    "- Bias strongly toward action: make sensible defaults for minor details and list them under `## Assumptions`. Do NOT stall.",
+    "- For oversized goals, identify independently verifiable milestones and unresolved dependencies. Preserve the entire requested scope. Bias strongly toward action: make sensible defaults for minor details and list them under `## Assumptions`. Do NOT stall.",
     "- ONLY return `Verdict: NEEDS-INFO` if there is a genuine blocking product/architecture decision with no safe default (at most 3 concrete questions, each with 2–3 bullet options).",
     "- Classify merge scope honestly:",
     "  - `Merge: auto-merge` ONLY for small, low-risk, isolated changes (e.g., typo/copy fixes, localized bug fixes, small self-contained helpers or tests).",
     "  - `Merge: human-review` for new features, multi-file refactors, schema/API/auth/security changes, UI redesigns, or anything non-trivial.",
     "",
+    "Return the actual spec in your final message, even after delegated work. A plan-file reference or status update is insufficient.",
     "## Required Output Format (follow these exact header lines at the top)",
     "```",
     "Verdict: READY | NEEDS-INFO",
@@ -56,7 +57,7 @@ export function buildSpecPrompt(params: {
     "- `## Plan` (exact files to touch and concrete changes)",
     ...(isGoal
       ? [
-          "- `## Definition of Done` (REQUIRED for Goal Loops: strict, task-specific `- [ ]` checklist per `box-goal` — including Playwright/browser testing + screenshots if UI is touched, waiting for CI if CI workflows exist, and all behavioral & test checks)",
+          "- `## Definition of Done` (REQUIRED for Goal Loops: strict, task-specific `- [ ]` checklist per `box-goal` — including Playwright/browser testing + screenshots if UI is touched, leaving push and CI to the engine, and all behavioral & test checks)",
         ]
       : ["- `## Acceptance Criteria` (verifiable outcomes)"]),
     "- `## Assumptions` (defaults chosen, if any)",
@@ -95,12 +96,12 @@ export function buildBuilderPrompt(params: {
 
   const lines: string[] = [
     `You are the **Builder** for Factory (iteration ${iteration}) on project "${project.name}".`,
-    `Work ONLY inside the current git worktree. Implement the spec cleanly, run checks, and commit your work with clear commit message(s). Leave the worktree clean.`,
+    `Work ONLY inside the current git worktree. Implement the spec cleanly, run focused tests, and commit your work with clear commit message(s). Leave the worktree clean.`,
     "",
     `## Rules`,
-    "- Never push unless a Goal Loop Definition of Done item explicitly requires CI verification on the run branch, never merge PRs, never switch branches, never modify `.factory/` config.",
+    "- Never push, never merge PRs, never switch branches, never modify `.factory/` config.",
     "- Never weaken, skip, or delete tests to make checks pass.",
-    "- Before finishing, run the project's checks (or `factory check`) and ensure they pass.",
+    "- Run focused tests for your edits. Factory alone runs full named checks, pushes and waits for CI. Do not repeat those suites. Report unavailable dependencies with a standalone Blocked: <reason> line.",
     ...(project.config.visual
       ? [
           `- This is a **visual/UI app**. If you changed visible UI, start the local dev server${project.config.devUrl ? ` (${project.config.devUrl})` : ""}, test with Playwright/browser tools, and capture screenshots with \`factory screenshot <local-url> --name <label>\` (saves to \`${screenshotDir}\`). Stop any background dev server before exiting.`,
@@ -127,7 +128,7 @@ export function buildBuilderPrompt(params: {
   }
 
   if (previousReview && previousReview.verdict === "FAIL") {
-    lines.push("## Reviewer Feedback From Previous Iteration (FIX EVERY UNCHECKED ITEM)");
+    lines.push("## Outstanding Reviewer Feedback (FIX EVERY UNCHECKED ITEM)");
     lines.push(`Summary: ${previousReview.summary}`);
     for (const f of previousReview.findings.filter((x) => !x.passed)) {
       lines.push(`- [ ] ${f.item}${f.finding ? ` — ${f.finding}` : ""}`);
@@ -148,23 +149,23 @@ export function buildBuilderPrompt(params: {
 
   if (mode === "goal" && definitionOfDone.length) {
     lines.push("## Goal Loop Definition of Done (ALL items must pass)");
-    for (const item of definitionOfDone) lines.push(`- [ ] ${item}`);
+    definitionOfDone.forEach((item, i) => lines.push("- [ ] G" + (i + 1) + " — " + item));
     lines.push("");
   }
 
   if (checks.length) {
-    lines.push("## Project Named Checks");
+    lines.push("## Engine-owned checks (for reference only, do not run)");
     for (const c of checks) lines.push(`- **${c.name}**: \`${c.command}\``);
     lines.push("");
   }
 
   lines.push(`## Task: ${task.title} (${mode === "goal" ? "Goal Loop" : "Normal Task"})`);
   lines.push("");
-  lines.push("## Approved Spec");
+  lines.push("## Implementation Spec");
   lines.push(specText);
   lines.push("");
   lines.push("## Required Final Output");
-  lines.push("Finish with a short `## What changed` section containing 2–5 crisp bullet points summarizing your changes.");
+  lines.push("Only when implementation is complete and all background work has finished, return a standalone Verdict: COMPLETE line followed by a short `## What changed` section containing 2–5 crisp bullet points summarizing your changes.");
 
   return lines.join("\n");
 }
@@ -215,7 +216,7 @@ export function buildReviewPrompt(params: {
 
   if (mode === "goal" && definitionOfDone.length) {
     lines.push("## Required Goal Definition of Done (you MUST output one `- [x]` or `- [ ]` line for EVERY item below)");
-    for (const item of definitionOfDone) lines.push(`- [ ] ${item}`);
+    definitionOfDone.forEach((item, i) => lines.push("- [ ] G" + (i + 1) + " — " + item));
     lines.push("");
   } else {
     lines.push("## Normal Review Criteria (output one `- [x]` or `- [ ]` line per item)");
@@ -240,6 +241,7 @@ export function buildReviewPrompt(params: {
   lines.push(specText);
   lines.push("");
 
+  lines.push("Reuse valid evidence. Run focused verification only for missing or invalidated evidence. Report unavailable dependencies with a standalone Blocked: <reason> line. For goals use exactly one finding per criterion in the form - [x] G1 — evidence or - [ ] G1 — file:line fix. Never mark missing evidence passed.");
   lines.push("## Scope Safety Check");
   lines.push(`Current merge policy from Spec: \`${currentMergePolicy}\`.`);
   if (currentMergePolicy === "auto-merge") {
