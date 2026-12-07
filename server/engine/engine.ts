@@ -144,6 +144,35 @@ export class FactoryEngine {
     this.wakeups.set(id, timer);
   }
 
+  private async recoverConflict(run: StoredRunData, prUrl: string | null, prNumber: number | null) {
+    const head = run.worktree ? await getHeadSha(run.worktree) : "";
+    const updated = await updateRun(run.project, run.id, (d, tl) => {
+      d.prNumber = prNumber ?? d.prNumber;
+      d.prUrl = prUrl ?? d.prUrl;
+      d.activePid = null;
+      d.ciPushedSha = null;
+      d.resolvingConflict = true;
+      d.checksPassed = 0;
+      d.checklistPassed = 0;
+      const label = d.prNumber ? "PR #" + d.prNumber : "Run branch";
+      if (!head || head === d.conflictHead || d.iteration >= d.maxIterations) {
+        d.status = "blocked";
+        d.currentActivity = null;
+        d.blockerReason = label + " still conflicts with " + d.baseRef +
+          (d.iteration >= d.maxIterations ? " at the iteration limit." : " without a new commit.");
+        tl.push({ at: new Date().toISOString(), stage: d.stage, message: d.blockerReason });
+        return;
+      }
+      d.conflictHead = head;
+      d.iteration++;
+      d.stage = "build";
+      d.status = "running";
+      d.currentActivity = label + " conflicts with " + d.baseRef + ". Returning to Builder to merge and resolve conflicts.";
+      tl.push({ at: new Date().toISOString(), stage: "build", message: d.currentActivity });
+    });
+    return updated;
+  }
+
   private get executeChecks() {
     return this.deps.executeChecks ?? runNamedChecks;
   }
@@ -477,6 +506,7 @@ export class FactoryEngine {
           previousChecks,
           previousReview,
           previousCi,
+          conflictBase: run.resolvingConflict ? "origin/" + project.config.baseBranch : undefined,
           humanFeedback: run.userFeedback.length ? run.userFeedback : undefined,
           screenshotDir: shotStageDir,
         });
@@ -526,6 +556,7 @@ export class FactoryEngine {
           d.diffSummary = diffSummary;
           if (newShots.length) d.screenshots = this.mergeScreenshots(d.screenshots, newShots);
           d.userFeedback = [];
+          d.resolvingConflict = false;
           d.stage = "checks";
           d.currentActivity = `Running ${project.checks.length} named check(s)…`;
           tl.push({
@@ -679,6 +710,14 @@ export class FactoryEngine {
             saveRunFile(projectSlug, runId, `ci-${run.iteration}.json`, JSON.stringify(failedCi, null, 2));
             log("ci", "error", `${startedCi.summary}${startedCi.excerpt ? `\n${startedCi.excerpt}` : ""}`);
 
+            if (startedCi.mergeConflict) {
+              await this.recoverConflict(run, startedCi.prUrl, startedCi.prNumber);
+              continue;
+            }
+            await updateRun(projectSlug, runId, d => {
+              d.prUrl = startedCi?.prUrl ?? d.prUrl;
+              d.prNumber = startedCi?.prNumber ?? d.prNumber;
+            });
             throw new StageBlock("CI start failed. Resume to retry push. " + startedCi.summary + " " + startedCi.excerpt.slice(-500));
           }
         }
@@ -1012,6 +1051,10 @@ export class FactoryEngine {
 
           if (policy === "auto-merge") {
             const mergeRes = await this.executeMergePr(project.repo, prNumber, run.issueNumber);
+            if (mergeRes.mergeConflict) {
+              await this.recoverConflict(run, prUrl, prNumber);
+              continue;
+            }
             if (!mergeRes.merged) {
               await updateRun(projectSlug, runId, (d, tl) => {
                 d.prUrl = prUrl;
@@ -1145,6 +1188,14 @@ export class FactoryEngine {
 
     if (project.repo && run.prNumber) {
       const res = await this.executeMergePr(project.repo, run.prNumber, run.issueNumber);
+      if (res.mergeConflict) {
+        const updated = await this.recoverConflict(run, run.prUrl, run.prNumber);
+        if (updated.status === "running") {
+          await this.deps.updateTaskStatus(run.project, run.taskSlug, "active", runId);
+          this.launchLoop(run.project, run.id);
+        }
+        return toRunSummary(updated);
+      }
       if (!res.merged) throw new Error(res.error ?? "Failed to merge PR");
     } else {
       const res = await mergeLocalBranch(project.path, project.config.baseBranch, run.branch, run.taskTitle);

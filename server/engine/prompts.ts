@@ -76,6 +76,7 @@ export function buildBuilderPrompt(params: {
   previousChecks?: CheckRunResult;
   previousReview?: ReviewResult;
   previousCi?: CiGateResult;
+  conflictBase?: string;
   humanFeedback?: string[];
   screenshotDir: string;
 }): string {
@@ -136,7 +137,11 @@ export function buildBuilderPrompt(params: {
     lines.push("");
   }
 
-  if (previousCi && !previousCi.passed) {
+  if (params.conflictBase) {
+    lines.push("## Resolve the PR merge conflict before retrying CI");
+    lines.push(`Fetch origin and merge ${params.conflictBase} into this run branch. Resolve every conflict preserving the latest base and the requested behavior. Inspect the staged diff and commit the merge. Do not rebase, force-push or discard either side. Run focused tests and reuse prior verification where still applicable. Factory will push and rerun the gates.`);
+    lines.push("");
+  } else if (previousCi && !previousCi.passed) {
     lines.push("## Failing GitHub CI From Previous Attempt (FIX THESE)");
     lines.push(`Summary: ${previousCi.summary}`);
     if (previousCi.excerpt) {

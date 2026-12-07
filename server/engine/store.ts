@@ -28,6 +28,8 @@ export interface StoredRunData {
   retryStage?: boolean;
   specAnswers?: string;
   lastFailure?: string;
+  conflictHead?: string;
+  resolvingConflict?: boolean;
   costUsd?: number;
   schemaVersion?: number;
   id: string;
@@ -148,6 +150,8 @@ export function loadStoredRun(projectSlug: string, runId: string): { data: Store
     retryStage: d.retryStage,
     specAnswers: d.specAnswers,
     lastFailure: d.lastFailure,
+    conflictHead: d.conflictHead,
+    resolvingConflict: d.resolvingConflict,
     id: String(d.id ?? runId),
     costUsd: typeof d.costUsd === "number" ? d.costUsd : undefined,
     project: String(d.project ?? projectSlug),
